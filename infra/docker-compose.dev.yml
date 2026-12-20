@@ -1,0 +1,76 @@
+# 本地开发依赖编排：MySQL 8、Redis，以及可选的 MinIO（profile: minio）。
+# 用法：make dev-up（= docker compose -f infra/docker-compose.dev.yml --env-file infra/.env up -d）
+# 说明：
+#   - 变量默认值仅用于本地开发；实际值来自 infra/.env（由 infra/.env.example 复制生成，已 .gitignore）。
+#   - 生产编排（api/worker/caddy/备份 cron）由后续任务交付 infra/docker-compose.prod.yml，本文件不包含生产配置。
+#   - 可选 MinIO：docker compose -f infra/docker-compose.dev.yml --env-file infra/.env --profile minio up -d
+
+name: deliciousfood-dev
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+      - --max-connections=200
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change-me-dev-only-root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-deliciousfood}
+      MYSQL_USER: ${MYSQL_USER:-deliciousfood}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-deliciousfood}
+      TZ: UTC
+    ports:
+      - '${MYSQL_PORT:-3306}:3306'
+    volumes:
+      - mysql_data:/var/lib/mysql
+      # 首次初始化时创建测试库 <MYSQL_DATABASE>_test 并授权给 MYSQL_USER（集成测试使用）
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes', '--save', '60', '1']
+    ports:
+      - '${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # 可选对象存储（BLOB_STORE=s3 时使用）：--profile minio 启用
+  minio:
+    image: minio/minio:latest
+    profiles: ['minio']
+    restart: unless-stopped
+    command: ['server', '/data', '--console-address', ':9001']
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change-me-dev-only-minio}
+    ports:
+      - '${MINIO_API_PORT:-9000}:9000'
+      - '${MINIO_CONSOLE_PORT:-9001}:9001'
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ['CMD', 'mc', 'ready', 'local']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  mysql_data:
+  redis_data:
+  minio_data:
