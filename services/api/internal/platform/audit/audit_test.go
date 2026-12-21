@@ -69,3 +69,18 @@ func TestNullableString(t *testing.T) {
 		t.Fatalf("应 trim: %v", got)
 	}
 }
+
+func TestRecordStandaloneValidationAndNilDB(t *testing.T) {
+	ctx := context.Background()
+	// 非法事件（空 action）先于 DB 检查报错。
+	if err := RecordStandalone(ctx, nil, Event{}); err == nil {
+		t.Fatal("空 action 应报错")
+	}
+	if err := RecordStandalone(ctx, nil, Event{Action: "authz.denied", ActorType: "bogus"}); err == nil {
+		t.Fatal("非法 actor_type 应报错")
+	}
+	// 合法事件但无 DB 连接 → 报错。
+	if err := RecordStandalone(ctx, nil, Event{Action: "authz.denied", ActorType: ActorTypeUser}); err == nil {
+		t.Fatal("nil DB 应报错")
+	}
+}

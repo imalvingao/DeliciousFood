@@ -171,6 +171,21 @@ func (r *Repo) RevokeActiveSessionsByUser(ctx context.Context, userID string, no
 	return res.RowsAffected, res.Error
 }
 
+// GetActiveSessionByTokenHash 按令牌摘要查询有效会话（未吊销且未过期）；不存在返回 nil, nil。
+func (r *Repo) GetActiveSessionByTokenHash(ctx context.Context, tokenHash string, now time.Time) (*AuthSession, error) {
+	var s AuthSession
+	err := r.conn(ctx).
+		Where("token_hash = ? AND revoked_at IS NULL AND expires_at > ?", tokenHash, now).
+		First(&s).Error
+	if err == gorm.ErrRecordNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
 // ---- merchant_customer ----
 
 // GetMerchantCustomer 按 (merchant_id, user_id) 查询商户-顾客关系。

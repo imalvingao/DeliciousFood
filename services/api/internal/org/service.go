@@ -3,6 +3,7 @@ package org
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 	"time"
@@ -249,6 +250,47 @@ func blankToNil(p *string) *string {
 }
 
 func strPtr(s string) *string { return &s }
+
+// txRetry 标记事务内遇到的瞬时并发错误（死锁 1213 / 锁等待超时 1205 / 并发首次创建同一行的唯一键冲突），
+// 由 withWriteTx 以全新事务重试；重试耗尽时返回 mapped（业务错误）。
+type txRetry struct {
+	raw    error
+	mapped *apperr.E
+}
+
+func (r *txRetry) Error() string { return r.raw.Error() }
+
+// writeTxMaxAttempts 是写事务遇到瞬时并发错误时的最大尝试次数（含首次）。
+const writeTxMaxAttempts = 5
+
+// withWriteTx 以新事务执行 fn；遇到 txRetry 时重试，耗尽后返回业务错误。
+func (s *service) withWriteTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	var err error
+	for attempt := 0; attempt < writeTxMaxAttempts; attempt++ {
+		err = db.WithTx(ctx, s.gdb, fn)
+		var r *txRetry
+		if err == nil || !errors.As(err, &r) {
+			return err
+		}
+	}
+	var r *txRetry
+	if errors.As(err, &r) {
+		return r.mapped
+	}
+	return err
+}
+
+// mapWriteErr 将事务内错误映射为业务错误；瞬时并发错误改为 txRetry 触发外层重试。
+func mapWriteErr(err error, conflictMsg, fkViolationMsg string, retryDuplicate bool) error {
+	if err == nil {
+		return nil
+	}
+	mapped := dberr.Map(err, conflictMsg, fkViolationMsg)
+	if dberr.IsRetryable(err) || (retryDuplicate && dberr.IsDuplicate(err)) {
+		return &txRetry{raw: err, mapped: mapped}
+	}
+	return mapped
+}
 
 func validateTimezone(tz string) *apperr.E {
 	if strings.TrimSpace(tz) == "" {
@@ -1333,12 +1375,12 @@ func (s *service) PutFlag(ctx context.Context, actor Actor, in FeatureFlagUpdate
 		return nil, appErr
 	}
 	var out *FeatureFlag
-	err := db.WithTx(ctx, s.gdb, func(tx *gorm.DB) error {
+	err := s.withWriteTx(ctx, func(tx *gorm.DB) error {
 		ctx := db.TxContext(ctx, tx)
 		now := s.now()
 		cur, err := s.repo.LockFlag(ctx, dbScopeType, scopeID, in.FeatureKey)
 		if err != nil {
-			return dberr.Map(err, "", "")
+			return mapWriteErr(err, "", "", false)
 		}
 		var beforeState *flagState
 		var flag *FeatureFlag
@@ -1363,7 +1405,8 @@ func (s *service) PutFlag(ctx context.Context, actor Actor, in FeatureFlagUpdate
 				flag.ConfigJSON = b
 			}
 			if err := s.repo.CreateFlag(ctx, flag); err != nil {
-				return dberr.Map(err, "功能开关已存在", "关联资源不存在或归属不一致")
+				// 并发首次创建同一 (scope, key) 时唯一键冲突：以新事务重试，重试后走更新分支。
+				return mapWriteErr(err, "功能开关已存在", "关联资源不存在或归属不一致", true)
 			}
 		} else {
 			bs := flagSnapshot(cur)
@@ -1383,7 +1426,7 @@ func (s *service) PutFlag(ctx context.Context, actor Actor, in FeatureFlagUpdate
 				next.ConfigJSON = nil
 			}
 			if err := s.repo.UpdateFlag(ctx, &next); err != nil {
-				return dberr.Map(err, "", "")
+				return mapWriteErr(err, "", "", false)
 			}
 			flag = &next
 		}
@@ -1411,9 +1454,13 @@ func (s *service) PutFlag(ctx context.Context, actor Actor, in FeatureFlagUpdate
 			h.Reason = strPtr(reason)
 		}
 		if err := s.repo.CreateFlagHistory(ctx, h); err != nil {
-			return dberr.Map(err, "", "")
+			return mapWriteErr(err, "", "", false)
 		}
-		ev := actor.event(flag.ScopeType, flag.ScopeID, "feature_flag.update", EntityFeatureFlag, flag.ID, beforeJSON, afterJSON)
+		var beforeSnapshot any
+		if beforeState != nil {
+			beforeSnapshot = *beforeState
+		}
+		ev := actor.event(flag.ScopeType, flag.ScopeID, "feature_flag.update", EntityFeatureFlag, flag.ID, beforeSnapshot, afterState)
 		if err := audit.Record(ctx, tx, ev); err != nil {
 			return err
 		}
@@ -1462,12 +1509,12 @@ func (s *service) KillFlag(ctx context.Context, actor Actor, key, reason string)
 		return nil, validationErr("原因长度不能超过 255 个字符", map[string]string{"reason": "长度超出限制"})
 	}
 	var out *FeatureFlag
-	err := db.WithTx(ctx, s.gdb, func(tx *gorm.DB) error {
+	err := s.withWriteTx(ctx, func(tx *gorm.DB) error {
 		ctx := db.TxContext(ctx, tx)
 		now := s.now()
 		cur, err := s.repo.LockFlag(ctx, ScopePlatform, "", key)
 		if err != nil {
-			return dberr.Map(err, "", "")
+			return mapWriteErr(err, "", "", false)
 		}
 		var beforeState *flagState
 		var flag *FeatureFlag
@@ -1485,7 +1532,7 @@ func (s *service) KillFlag(ctx context.Context, actor Actor, key, reason string)
 				UpdatedAt:     now,
 			}
 			if err := s.repo.CreateFlag(ctx, flag); err != nil {
-				return dberr.Map(err, "功能开关已存在", "")
+				return mapWriteErr(err, "功能开关已存在", "", true)
 			}
 		} else {
 			bs := flagSnapshot(cur)
@@ -1496,7 +1543,7 @@ func (s *service) KillFlag(ctx context.Context, actor Actor, key, reason string)
 			next.UpdatedBy = strPtr(actor.ID)
 			next.UpdatedAt = now
 			if err := s.repo.UpdateFlag(ctx, &next); err != nil {
-				return dberr.Map(err, "", "")
+				return mapWriteErr(err, "", "", false)
 			}
 			flag = &next
 		}
@@ -1522,9 +1569,13 @@ func (s *service) KillFlag(ctx context.Context, actor Actor, key, reason string)
 			UpdatedAt:     now,
 		}
 		if err := s.repo.CreateFlagHistory(ctx, h); err != nil {
-			return dberr.Map(err, "", "")
+			return mapWriteErr(err, "", "", false)
 		}
-		ev := actor.event(ScopePlatform, "", "feature_flag.kill", EntityFeatureFlag, flag.ID, beforeJSON, afterJSON)
+		var beforeSnapshot any
+		if beforeState != nil {
+			beforeSnapshot = *beforeState
+		}
+		ev := actor.event(ScopePlatform, "", "feature_flag.kill", EntityFeatureFlag, flag.ID, beforeSnapshot, afterState)
 		if err := audit.Record(ctx, tx, ev); err != nil {
 			return err
 		}
@@ -1547,18 +1598,18 @@ func (s *service) RollbackFlag(ctx context.Context, actor Actor, id string, vers
 		return nil, validationErr("原因长度不能超过 255 个字符", map[string]string{"reason": "长度超出限制"})
 	}
 	var out *FeatureFlag
-	err := db.WithTx(ctx, s.gdb, func(tx *gorm.DB) error {
+	err := s.withWriteTx(ctx, func(tx *gorm.DB) error {
 		ctx := db.TxContext(ctx, tx)
 		flag, err := s.repo.LockFlagByID(ctx, id)
 		if err != nil {
-			return dberr.Map(err, "", "")
+			return mapWriteErr(err, "", "", false)
 		}
 		if flag == nil {
 			return apperr.NotFound("功能开关不存在")
 		}
 		hist, err := s.repo.GetFlagHistoryByVersion(ctx, flag.ID, version)
 		if err != nil {
-			return dberr.Map(err, "", "")
+			return mapWriteErr(err, "", "", false)
 		}
 		if hist == nil {
 			return apperr.NotFound("目标版本不存在")
@@ -1585,7 +1636,7 @@ func (s *service) RollbackFlag(ctx context.Context, actor Actor, id string, vers
 		next.UpdatedBy = strPtr(actor.ID)
 		next.UpdatedAt = now
 		if err := s.repo.UpdateFlag(ctx, &next); err != nil {
-			return dberr.Map(err, "", "")
+			return mapWriteErr(err, "", "", false)
 		}
 		beforeJSON, _ := json.Marshal(before)
 		afterJSON, _ := json.Marshal(flagSnapshot(&next))
@@ -1607,9 +1658,9 @@ func (s *service) RollbackFlag(ctx context.Context, actor Actor, id string, vers
 			h.Reason = strPtr(reason)
 		}
 		if err := s.repo.CreateFlagHistory(ctx, h); err != nil {
-			return dberr.Map(err, "", "")
+			return mapWriteErr(err, "", "", false)
 		}
-		ev := actor.event(next.ScopeType, next.ScopeID, "feature_flag.rollback", EntityFeatureFlag, next.ID, beforeJSON, afterJSON)
+		ev := actor.event(next.ScopeType, next.ScopeID, "feature_flag.rollback", EntityFeatureFlag, next.ID, before, flagSnapshot(&next))
 		if err := audit.Record(ctx, tx, ev); err != nil {
 			return err
 		}
@@ -1665,7 +1716,7 @@ func (s *service) UpsertPilotWhitelist(ctx context.Context, actor Actor, in Pilo
 		return nil, validationErr("白名单参数校验失败", fields)
 	}
 	var out *PilotWhitelist
-	err := db.WithTx(ctx, s.gdb, func(tx *gorm.DB) error {
+	err := s.withWriteTx(ctx, func(tx *gorm.DB) error {
 		ctx := db.TxContext(ctx, tx)
 		switch in.ScopeType {
 		case "city":
@@ -1696,7 +1747,7 @@ func (s *service) UpsertPilotWhitelist(ctx context.Context, actor Actor, in Pilo
 		now := s.now()
 		cur, err := s.repo.LockPilotWhitelist(ctx, in.ScopeType, in.ScopeID)
 		if err != nil {
-			return dberr.Map(err, "", "")
+			return mapWriteErr(err, "", "", false)
 		}
 		var before, after map[string]any
 		var row *PilotWhitelist
@@ -1714,7 +1765,7 @@ func (s *service) UpsertPilotWhitelist(ctx context.Context, actor Actor, in Pilo
 				UpdatedAt: now,
 			}
 			if err := s.repo.CreatePilotWhitelist(ctx, row); err != nil {
-				return dberr.Map(err, "白名单已存在", "")
+				return mapWriteErr(err, "白名单已存在", "", true)
 			}
 		} else {
 			before = pilotSnapshot(cur)
@@ -1726,7 +1777,7 @@ func (s *service) UpsertPilotWhitelist(ctx context.Context, actor Actor, in Pilo
 			next.AddedBy = strPtr(actor.ID)
 			next.UpdatedAt = now
 			if err := s.repo.UpdatePilotWhitelist(ctx, &next); err != nil {
-				return dberr.Map(err, "", "")
+				return mapWriteErr(err, "", "", false)
 			}
 			row = &next
 		}
@@ -1753,18 +1804,18 @@ func (s *service) DeletePilotWhitelist(ctx context.Context, actor Actor, scopeTy
 	if scopeID == "" {
 		return validationErr("scope_id 不能为空", map[string]string{"scope_id": "必填"})
 	}
-	return db.WithTx(ctx, s.gdb, func(tx *gorm.DB) error {
+	return s.withWriteTx(ctx, func(tx *gorm.DB) error {
 		ctx := db.TxContext(ctx, tx)
 		cur, err := s.repo.LockPilotWhitelist(ctx, scopeType, scopeID)
 		if err != nil {
-			return dberr.Map(err, "", "")
+			return mapWriteErr(err, "", "", false)
 		}
 		if cur == nil {
 			return apperr.NotFound("白名单记录不存在")
 		}
 		before := pilotSnapshot(cur)
 		if err := s.repo.DeletePilotWhitelist(ctx, cur.ID); err != nil {
-			return dberr.Map(err, "", "")
+			return mapWriteErr(err, "", "", false)
 		}
 		return audit.Record(ctx, tx, actor.event(scopeType, scopeID, "pilot_whitelist.remove", EntityPilotWhitelist, cur.ID, before, nil))
 	})

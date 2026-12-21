@@ -15,7 +15,9 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/authz"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/db"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/featureflag"
 )
 
 // Deps 是路由装配所需依赖（显式注入，禁止全局单例，见架构 §8.1）。
@@ -34,6 +36,16 @@ type Deps struct {
 	Idempotency IdempotencyOptions
 	// ReadyCheck 可覆盖 /readyz 的依赖探测函数；为空时默认探测 DB Ping。
 	ReadyCheck ReadyCheck
+
+	// ---- T05 权限与功能开关依赖（均为 nil 时对应中间件完全 no-op，保证无 DB 场景可用） ----
+	// Authorizer 是 Authz.Require(permission, scope) 授权器（实时读 role_grant）。
+	Authorizer *authz.Authorizer
+	// FeatureFlags 是功能开关解析器（merchant > city > platform，killed 最高优先）。
+	FeatureFlags *featureflag.Resolver
+	// Pilot 是试点白名单校验器（pilot.whitelist_only）。
+	Pilot PilotChecker
+	// Audit 是审计日志写入连接；为空时使用 DB（DB 也为空则不写审计）。
+	Audit *gorm.DB
 }
 
 // ReadyCheck 是就绪探测的具体依赖检查函数。
@@ -72,7 +84,24 @@ func NewRouter(deps Deps) *gin.Engine {
 		}
 	}
 
-	r.Use(RequestID(), AccessLog(logger), Recovery(logger), Auth(deps.Auth), Idempotency(idemOpts))
+	auditDB := deps.Audit
+	if auditDB == nil {
+		auditDB = deps.DB
+	}
+	// 中间件顺序（架构 §3.1/§3.2，固定不可调换）：
+	// RequestID → AccessLog → Recovery → Auth → RouteAuthorizer → FeatureGuard → PilotWhitelist → Audit → Idempotency → handler
+	// 授权失败（403 FORBIDDEN）必须早于功能开关（403 FEATURE_DISABLED）。
+	r.Use(
+		RequestID(),
+		AccessLog(logger),
+		Recovery(logger),
+		Auth(deps.Auth),
+		RouteAuthorizer(deps.Authorizer, auditDB),
+		FeatureGuard(deps.FeatureFlags, auditDB),
+		PilotWhitelist(deps.Pilot, deps.Auth, auditDB),
+		Audit(auditDB),
+		Idempotency(idemOpts),
+	)
 
 	server := deps.Server
 	if server == nil {

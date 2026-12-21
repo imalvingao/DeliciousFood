@@ -62,6 +62,10 @@ func run() error {
 			DB:           gdb,
 			ReadyTimeout: 2 * time.Second,
 		})
+		// T05：认证会话解析、路由授权、功能开关（含 FEATURE_* 环境覆盖）、试点白名单与审计。
+		deps.Auth = app.NewSessionResolver(gdb)
+		deps.Authorizer, deps.FeatureFlags, deps.Pilot = app.RuntimeDeps(gdb, cfg.FeatureOverrides)
+		deps.Audit = gdb
 	}
 	router := httpapi.NewRouter(deps)
 

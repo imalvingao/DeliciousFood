@@ -24,6 +24,8 @@ const (
 	CodeTruncatedValue     = 1265
 	CodeIncorrectValue     = 1366
 	CodeNotNull            = 1048
+	CodeLockWaitTimeout    = 1205
+	CodeDeadlock           = 1213
 )
 
 // Map 将底层错误转换为 *apperr.E；非 MySQL 错误返回 apperr.Internal。
@@ -72,4 +74,14 @@ func Map(err error, conflictMsg, fkViolationMsg string) *apperr.E {
 func IsDuplicate(err error) bool {
 	var me *mysql.MySQLError
 	return errors.As(err, &me) && me.Number == CodeDuplicateEntry
+}
+
+// IsRetryable 判断是否为可安全以新事务重试的瞬时并发错误（死锁 1213 / 锁等待超时 1205）。
+// 调用方须在 dberr.Map 之前判断：Map 会把原始 MySQL 错误转换为不带 Unwrap 的业务错误。
+func IsRetryable(err error) bool {
+	var me *mysql.MySQLError
+	if !errors.As(err, &me) {
+		return false
+	}
+	return me.Number == CodeDeadlock || me.Number == CodeLockWaitTimeout
 }

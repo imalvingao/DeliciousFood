@@ -44,6 +44,7 @@
 - `role_grant.scope_type`：`platform`（`scope_id=''`）、`city`、`merchant`
 - `merchant_staff` 可用权限点：`trade.redeem`、`content.publish`、`session.edit`（默认 `trade.redeem`）
 - 功能开关 canonical keys（17）：`trade.payment`、`trade.booking`、`content.publish`、`content.creation`、`co_creation.enabled`、`channel.external`、`city_agent.enabled`、`city_official_account.enabled`、`billing.saas_fee`、`agent_revenue.enabled`、`ai.material`、`ai.business`、`ai.city`、`pilot.whitelist_only`、`review.enabled`、`moderation.auto_approve`、`booking.trial_no_payment`
+- `audit_log.action` 约定（T05）：访问审计 `http.post|put|patch|delete`；拒绝审计 `authz.denied`、`feature_flag.denied`、`pilot_whitelist.denied`；管理操作 `feature_flag.update|kill|rollback`、`pilot_whitelist.upsert|remove|auto_add`、`user.freeze`、`role_grant.grant|revoke`（字段与 `after_json` 结构见 `docs/api.md` §3.4）
 
 ## 4. 商户转移（架构 §4.5）
 

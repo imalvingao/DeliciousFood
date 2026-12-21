@@ -1,7 +1,11 @@
-// Package featureflag 定义功能开关的规范键名。
+// Package featureflag 定义功能开关的规范键名、注册表与解析器。
 //
-// T01 只固化键名常量与校验辅助；开关的存储、平台→城市→商户合并、审计/回滚/紧急关闭、
-// FeatureGuard 中间件由后续任务（T05）实现。
+//   - keys.go 固化 17 个规范开关键（禁止自造别名）；
+//   - registry.go 提供全部规范键的注册表元数据与默认值；
+//   - resolver.go 实现平台→城市→商户的覆盖合并、config_json 浅合并与 killed=true 最高优先；
+//   - policy.go 定义路由级 FeatureGuard 策略与 bypass_on_disable 例外。
+//
+// 管理端写操作（更新/紧急关闭/回滚/历史）与审计留痕由 internal/org 与 internal/platform/audit 承载。
 package featureflag
 
 import "sort"

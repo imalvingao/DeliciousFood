@@ -69,6 +69,29 @@ func Record(ctx context.Context, tx *gorm.DB, event Event) error {
 	if conn == nil {
 		return errors.New("audit: 缺少数据库事务连接（审计必须在业务事务内写入）")
 	}
+	return insert(ctx, conn, event)
+}
+
+// RecordStandalone 在业务事务之外追加一条 audit_log 记录（独立连接自动提交）。
+//
+// 用于中间件层对未能进入业务事务的事件留痕：越权尝试（authz.denied）、功能开关拒绝
+// （feature_flag.denied）、白名单拒绝（pilot_whitelist.denied）以及已完成请求的统一访问审计。
+// 敏感业务变更仍必须使用 Record 在业务事务内写入，以保证与业务回滚一致。
+func RecordStandalone(ctx context.Context, gdb *gorm.DB, event Event) error {
+	if err := event.Validate(); err != nil {
+		return err
+	}
+	if gdb == nil {
+		return errors.New("audit: 缺少数据库连接")
+	}
+	conn := db.Conn(ctx, gdb)
+	if conn == nil {
+		return errors.New("audit: 缺少数据库连接")
+	}
+	return insert(ctx, conn, event)
+}
+
+func insert(ctx context.Context, conn *gorm.DB, event Event) error {
 	if ctx != nil {
 		conn = conn.WithContext(ctx)
 	}
