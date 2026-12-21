@@ -1,0 +1,11 @@
+ignore:
+  - '**/node_modules/**'
+  - '**/dist/**'
+  - '**/coverage/**'
+rules:
+  # 信息性规则（非契约正确性问题）关闭，保持 lint 聚焦在结构/引用/命名错误上
+  info-license: off
+  operation-4xx-response: off
+  tags-alphabetical: off
+  info-contact: off
+  no-server-example.com: off
