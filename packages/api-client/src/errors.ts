@@ -107,6 +107,38 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 由已解析的响应体（或 openapi-fetch 返回的 error 原始值）构造 ApiError。
+ * 用于响应体已被 openapi-fetch 读取（response.text()）后无法再 clone/json 的场景。
+ */
+export function apiErrorFromBody(body: unknown, status: number, headerRequestId?: string | null): ApiError {
+  const requestId = headerRequestId || '';
+  // openapi-fetch 对非 JSON 文本响应会原样返回字符串；这里尝试再解析一次。
+  let candidate: unknown = body;
+  if (typeof candidate === 'string') {
+    try {
+      candidate = candidate.length > 0 ? JSON.parse(candidate) : undefined;
+    } catch {
+      candidate = undefined;
+    }
+  }
+  const parsed = parseApiErrorBody(candidate);
+  if (parsed) {
+    return new ApiError({
+      code: parsed.error.code,
+      message: parsed.error.message,
+      status,
+      details: parsed.error.details,
+      requestId: parsed.error.request_id || requestId,
+    });
+  }
+  return new ApiError({
+    code: status >= 500 ? 'INTERNAL_ERROR' : 'NETWORK_ERROR',
+    status,
+    requestId,
+  });
+}
+
 /** 将 fetch/openapi-fetch 响应转为 ApiError。 */
 export async function toApiError(response: Response): Promise<ApiError> {
   let body: unknown = undefined;
@@ -115,19 +147,5 @@ export async function toApiError(response: Response): Promise<ApiError> {
   } catch {
     body = undefined;
   }
-  const parsed = parseApiErrorBody(body);
-  if (parsed) {
-    return new ApiError({
-      code: parsed.error.code,
-      message: parsed.error.message,
-      status: response.status,
-      details: parsed.error.details,
-      requestId: parsed.error.request_id || response.headers.get('X-Request-Id') || '',
-    });
-  }
-  return new ApiError({
-    code: response.status >= 500 ? 'INTERNAL_ERROR' : 'NETWORK_ERROR',
-    status: response.status,
-    requestId: response.headers.get('X-Request-Id') || '',
-  });
+  return apiErrorFromBody(body, response.status, response.headers.get('X-Request-Id'));
 }

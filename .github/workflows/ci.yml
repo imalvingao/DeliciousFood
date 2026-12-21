@@ -3,7 +3,7 @@
 # Job 说明：
 #   backend  — Go vet / go test ./...（含依赖真实 MySQL 8 的集成测试） / 迁移 up→down→up
 #   openapi  — OpenAPI lint + packages/api-client 生成一致性检查（git diff --exit-code）
-#   frontend — pnpm typecheck / test / build（admin-web + miniapp weapp + miniapp h5）
+#   frontend — pnpm lint / typecheck / test / build（admin-web + miniapp weapp + miniapp h5）
 #
 # 说明：
 #   - 所有密钥均为 CI 专用占位值，不使用任何真实凭据。
@@ -122,7 +122,7 @@ jobs:
           git diff --exit-code -- packages/api-client/src/generated
 
   frontend:
-    name: Frontend (typecheck / test / build)
+    name: Frontend (lint / typecheck / test / build)
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -143,6 +143,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Lint (ESLint)
+        run: pnpm lint
 
       - name: Typecheck
         run: pnpm typecheck

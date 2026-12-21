@@ -1,16 +1,32 @@
 // 运营后台统一 API 客户端出口（架构 §8.2：createClient({baseUrl, getToken})）。
-// T01 仅提供客户端实例与登录态占位；T02 起在 api-client 中补全类型化模块方法。
+// 所有请求均经 packages/api-client 发出；禁止在页面/组件内直接调用 fetch 或硬编码接口路径。
+// 类型化业务模块方法后续在 api-client 中补齐后，在此扩展导出即可。
 
-import { createApiClient } from 'api-client';
+import {
+  createApiClient,
+  type ApiClient,
+  type HealthResponse,
+  type ReadyResponse,
+} from 'api-client';
+import { getAdminToken } from './auth';
 
-export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? '/api';
+/** API 基础地址：VITE_API_BASE_URL 优先，默认同源 /api（由 Vite dev server 代理到后端）。 */
+export const API_BASE_URL: string = (
+  (import.meta.env.VITE_API_BASE_URL ?? '').trim() || '/api'
+).replace(/\/+$/, '');
 
-/** 登录态占位：后续由管理后台认证模块（T05+）实现 token 存取。 */
-export function getAdminToken(): string | undefined {
-  return undefined;
+/** 全后台唯一 API 客户端实例（Authorization 由 api-client 中间件按令牌自动附加）。 */
+export const api: ApiClient = createApiClient({
+  baseUrl: API_BASE_URL,
+  getToken: () => getAdminToken(),
+});
+
+/** GET /healthz：进程存活探针（工作台连通性验证）。 */
+export function fetchHealth(): Promise<HealthResponse> {
+  return api.health.getHealthz();
 }
 
-export const api = createApiClient({
-  baseUrl: API_BASE_URL,
-  getToken: getAdminToken,
-});
+/** GET /readyz：就绪探针（依赖不可用时抛出 ApiError，code=DEPENDENCY_UNAVAILABLE）。 */
+export function fetchReadyz(): Promise<ReadyResponse> {
+  return api.health.getReadyz();
+}

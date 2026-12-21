@@ -6,7 +6,7 @@
 #   make seed          # 种子数据入口（T01 为占位；T04 起写入生产种子）
 #   make test          # Go 单元测试 + 集成测试（读取 infra/.env 的 TEST_DATABASE_URL）+ 前端测试
 #   make gen           # 由 openapi.yaml 生成 packages/api-client 类型
-#   make lint          # go vet + openapi lint + 前端 typecheck
+#   make lint          # go vet + openapi lint + 前端 eslint + typecheck
 #   make build         # Go 编译 + admin-web 构建 + miniapp（weapp/h5）构建
 #
 # 约定：
@@ -70,7 +70,7 @@ help:
 	@echo "  make test-integration  仅 Go 集成测试（需 TEST_DATABASE_URL）"
 	@echo "  make gen               生成 packages/api-client/src/generated/schema.d.ts"
 	@echo "  make gen-check         生成后校验工作区无差异（CI 一致性检查）"
-	@echo "  make lint              go vet + openapi lint + pnpm typecheck"
+	@echo "  make lint              go vet + openapi lint + pnpm lint + pnpm typecheck"
 	@echo "  make build             go build + admin-web + miniapp(weapp/h5) 构建"
 	@echo "  make ci                本地按 CI 顺序执行全部检查"
 
@@ -192,6 +192,7 @@ lint-openapi:
 	$(PNPM) lint:openapi
 
 lint-js:
+	$(PNPM) lint
 	$(PNPM) typecheck
 
 # ---------------------------------------------------------------------------
