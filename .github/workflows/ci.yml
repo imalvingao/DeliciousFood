@@ -50,7 +50,6 @@ jobs:
         ports:
           - 3306:3306
         options: >-
-          --log-bin-trust-function-creators=1
           --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pci-root-password --silent"
           --health-interval 5s
           --health-timeout 5s
@@ -81,6 +80,13 @@ jobs:
             GRANT ALL PRIVILEGES ON \`deliciousfood_test\`.* TO 'deliciousfood'@'%';
             FLUSH PRIVILEGES;
           "
+
+      # 迁移 0002 中的 audit_log 触发器在开启 binlog 时需要 log_bin_trust_function_creators=1；
+      # 该参数是 mysqld 服务端选项，不能放进 services.mysql.options（会被当作 docker 参数导致容器启动失败），
+      # 因此在 MySQL 就绪后以 root 通过 SET GLOBAL 设置（仅影响本次 CI 运行的临时容器）。
+      - name: Configure MySQL (log_bin_trust_function_creators)
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -uroot -pci-root-password -e "SET GLOBAL log_bin_trust_function_creators = 1; SELECT @@GLOBAL.log_bin_trust_function_creators;"
 
       - name: Go vet
         run: make lint-go
