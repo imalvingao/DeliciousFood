@@ -5,14 +5,14 @@
 #   make migrate       # 执行全部数据库迁移（= make migrate-up）
 #   make seed          # 种子数据入口（T01 为占位；T04 起写入生产种子）
 #   make test          # Go 单元测试 + 集成测试（读取 infra/.env 的 TEST_DATABASE_URL）+ 前端测试
-#   make gen           # 由 openapi.yaml 生成 packages/api-client 类型
+#   make gen           # 由 openapi.yaml 生成 Go 服务端骨架（oapi-codegen）与 packages/api-client 类型
 #   make lint          # go vet + openapi lint + 前端 typecheck
 #   make build         # Go 编译 + admin-web 构建 + miniapp（weapp/h5）构建
 #
 # 约定：
 #   - Go 工具位于 services/api 独立 module；前端为 pnpm workspace（apps/*、packages/*）。
 #   - infra/.env 已被 .gitignore 忽略；CI 中不创建该文件，而是直接使用 job 环境变量。
-#   - 可用变量覆盖：ENV_FILE、STEPS、GO、PNPM。
+#   - 可用变量覆盖：ENV_FILE、STEPS、GO、PNPM、OAPI_CODEGEN。
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
@@ -23,6 +23,9 @@ API_DIR := services/api
 
 GO ?= go
 PNPM ?= pnpm
+# oapi-codegen 版本固定，保障生成幂等（架构 §8.1）；本地已安装二进制时可覆盖为 OAPI_CODEGEN=oapi-codegen。
+OAPI_CODEGEN_VERSION ?= v2.4.1
+OAPI_CODEGEN ?= $(GO) run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@$(OAPI_CODEGEN_VERSION)
 
 # 在子 shell 中加载 infra/.env（存在时）：逐行解析 KEY=VALUE，去掉值两侧单引号，
 # 且只设置当前尚未存在的环境变量（命令行显式传入的变量优先，如 CI 中的 TEST_DATABASE_URL）。
@@ -68,7 +71,7 @@ help:
 	@echo "  make test              go test ./... + pnpm test"
 	@echo "  make test-unit         仅 Go 单元测试（不加载 infra/.env，不需要数据库）"
 	@echo "  make test-integration  仅 Go 集成测试（需 TEST_DATABASE_URL）"
-	@echo "  make gen               生成 packages/api-client/src/generated/schema.d.ts"
+	@echo "  make gen               生成 Go 服务端骨架（services/api/internal/httpapi/openapi.gen.go）与 api-client 类型"
 	@echo "  make gen-check         生成后校验工作区无差异（CI 一致性检查）"
 	@echo "  make lint              go vet + openapi lint + pnpm typecheck"
 	@echo "  make build             go build + admin-web + miniapp(weapp/h5) 构建"
@@ -168,15 +171,18 @@ test-js:
 	$(PNPM) test
 
 # ---------------------------------------------------------------------------
-# 代码生成（OpenAPI 唯一源 → api-client 类型）
+# 代码生成（OpenAPI 唯一源 → Go 服务端骨架 + api-client 类型）
 # ---------------------------------------------------------------------------
 gen:
 	$(PNPM) gen
+	cd $(API_DIR) && $(OAPI_CODEGEN) -config oapi-codegen.yaml openapi/openapi.yaml
 
 gen-check: gen
-	@if [ -n "$$(git status --porcelain -- packages/api-client/src/generated)" ]; then \
+	@GEN_PATHS="packages/api-client/src/generated services/api/internal/httpapi/openapi.gen.go"; \
+	if ! git diff --quiet -- $$GEN_PATHS || [ -n "$$(git ls-files --others --exclude-standard -- $$GEN_PATHS)" ]; then \
 		echo "生成产物与已提交文件不一致，请运行 make gen 并提交变更"; \
-		git status --porcelain -- packages/api-client/src/generated; \
+		git diff --stat -- $$GEN_PATHS; \
+		git ls-files --others --exclude-standard -- $$GEN_PATHS; \
 		exit 1; \
 	fi
 

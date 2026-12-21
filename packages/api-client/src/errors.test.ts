@@ -41,3 +41,16 @@ test('toApiError 对非 JSON 响应降级为 NETWORK_ERROR/INTERNAL_ERROR', asyn
   const e2 = await toApiError(new Response('oops', { status: 418 }));
   assert.equal(e2.code, 'NETWORK_ERROR');
 });
+
+test('NOT_IMPLEMENTED（501 占位）有中文提示且可解析', async () => {
+  assert.ok(ERROR_MESSAGES.NOT_IMPLEMENTED);
+  const res = new Response(
+    JSON.stringify({ error: { code: 'NOT_IMPLEMENTED', message: '接口尚未实现', request_id: 'r-501' } }),
+    { status: 501, headers: { 'Content-Type': 'application/json' } },
+  );
+  const err = await toApiError(res);
+  assert.equal(err.code, 'NOT_IMPLEMENTED');
+  assert.equal(err.status, 501);
+  assert.equal(err.requestId, 'r-501');
+  assert.equal(err.userMessage, ERROR_MESSAGES.NOT_IMPLEMENTED);
+});

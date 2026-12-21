@@ -103,14 +103,14 @@ make dev-up COMPOSE_PROFILES=minio
 | `make test-unit` | 仅 Go 单元测试（不加载 `infra/.env`，集成测试自动跳过） |
 | `make test-integration` | 仅 Go 集成测试（真实 MySQL） |
 | `make test-js` | 前端测试（miniapp node:test、api-client node:test、admin-web vitest） |
-| `make gen` | 由 `services/api/openapi/openapi.yaml` 生成 `packages/api-client/src/generated/schema.d.ts` |
+| `make gen` | 由 `services/api/openapi/openapi.yaml` 生成 `services/api/internal/httpapi/openapi.gen.go`（oapi-codegen v2.4.1）与 `packages/api-client/src/generated/schema.d.ts` |
 | `make gen-check` | 重新生成后校验工作区无差异（CI 使用） |
 | `make lint` | `go vet ./...` + OpenAPI lint（redocly）+ `pnpm typecheck` |
 | `make build` | `go build ./...` + admin-web 构建 + miniapp（weapp / h5）构建 |
 | `make ci` | 本地按 CI 顺序执行：lint → test → migrate-verify → gen-check → build |
 | `make clean` | 清理构建产物 |
 
-Makefile 变量覆盖：`ENV_FILE=infra/.env`、`GO=go`、`PNPM=pnpm`、`STEPS=2`、`COMPOSE_PROFILES=minio`。命令行显式传入的环境变量（如 `DATABASE_URL=...`）优先于 `infra/.env` 中的同名值。
+Makefile 变量覆盖：`ENV_FILE=infra/.env`、`GO=go`、`PNPM=pnpm`、`OAPI_CODEGEN`（默认 `go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.4.1`）、`STEPS=2`、`COMPOSE_PROFILES=minio`。命令行显式传入的环境变量（如 `DATABASE_URL=...`）优先于 `infra/.env` 中的同名值。
 
 ---
 
@@ -126,12 +126,14 @@ Makefile 变量覆盖：`ENV_FILE=infra/.env`、`GO=go`、`PNPM=pnpm`、`STEPS=2
 ├── services/api/
 │   ├── cmd/{api,worker,migrate,seed}/   # HTTP API / 空轮询 worker / 迁移 CLI / 种子占位
 │   ├── internal/
-│   │   ├── httpapi/             # 路由装配、中间件（请求 ID、访问日志、恢复、错误响应）
+│   │   ├── httpapi/             # 路由装配、中间件（请求 ID、访问日志、恢复、认证、幂等）、分页/校验辅助、契约测试、openapi.gen.go
 │   │   ├── platform/            # config, db, featureflag, idgen, clock, obs, apperr, testutil 及 redis/storage/outbox/auth/audit/notify 骨架
 │   │   ├── org/ user/ trade/ payment/ social/ channel/ ops/ billing/ ai/   # 领域模块骨架（doc.go）
 │   │   └── app/                 # 应用装配骨架
 │   ├── migrations/              # golang-migrate SQL（内嵌 go:embed）：0001_bootstrap.{up,down}.sql
-│   ├── openapi/openapi.yaml     # 契约唯一源（health/ready + 统一错误组件）
+│   ├── openapi/openapi.yaml     # 契约唯一源（169 路径 / 206 操作 + 统一错误/分页/安全组件）
+│   ├── openapi/templates/gin/   # oapi-codegen 用户模板（ServerInterface / AllOperations / PublicOperations / Unimplemented）
+│   ├── oapi-codegen.yaml        # oapi-codegen 配置（生成 internal/httpapi/openapi.gen.go）
 │   └── tests/                   # integration/（真实 MySQL 集成测试）；acceptance/ 由 QA 维护
 ├── infra/
 │   ├── docker-compose.dev.yml   # MySQL 8（utf8mb4_0900_ai_ci）、Redis、可选 MinIO
@@ -174,16 +176,22 @@ go run ./cmd/migrate up | down [n] | steps <n> | version | force <v>
 - 验证可重复性：`make migrate-verify`（内部依次执行 `up` → `down` 全部 → `up`），CI 必跑。
 - 生产库禁止执行 `down`；`make migrate-verify` 固定作用于 `TEST_DATABASE_URL`。
 
-### 5.3 OpenAPI 与 api-client
+### 5.3 OpenAPI 与代码生成（T02 起）
 
 ```bash
 # 修改 services/api/openapi/openapi.yaml 后：
-make gen           # 重新生成 packages/api-client/src/generated/schema.d.ts
+make gen           # 重新生成 Go 服务端骨架（oapi-codegen v2.4.1）与 packages/api-client 类型
+make gen-check     # 校验生成产物与已提交文件一致（CI 使用）
 make lint          # 含 redocly lint
 ```
 
-- OpenAPI 为唯一契约源；生成产物一并提交，CI 会执行 `pnpm gen && git diff --exit-code -- packages/api-client/src/generated`，不一致即失败。
+- OpenAPI 为唯一契约源（`services/api/openapi/openapi.yaml`，3.0.3）；生成配置见 `services/api/oapi-codegen.yaml` 与用户模板 `services/api/openapi/templates/gin/gin-interface.tmpl`。
+- 生成产物（均随代码提交，**禁止手改**）：
+  - `services/api/internal/httpapi/openapi.gen.go`：`ServerInterface`（206 操作/169 路径）、`AllOperations`、`PublicOperations`、`Unimplemented`（统一 501 占位）、参数绑定包装器与全部模型类型。
+  - `packages/api-client/src/generated/schema.d.ts`：前端类型。
+- CI 会执行 `make gen && git diff --exit-code -- packages/api-client/src/generated services/api/internal/httpapi/openapi.gen.go`，不一致即失败。
 - 页面一律通过 `packages/api-client`（`createClient({ baseUrl, getToken })`）请求，禁止手写 `fetch`。
+- 接口统一约定、错误码表、认证/幂等/分页中间件骨架与契约测试说明见 `docs/api.md`。
 
 ---
 
@@ -224,7 +232,7 @@ pnpm build              # admin-web dist + miniapp weapp + miniapp h5
 在 PR 到 `main` 与 push 到 `main` 时运行三个 job：
 
 1. **backend**：Go 1.23（`go.mod` 版本）、服务容器 `mysql:8.0`，创建 `deliciousfood_test` 库；执行 `make lint-go`（go vet）、`make test-go`（`go test ./...` 含集成测试）、`make migrate-verify`（up → down → up）。
-2. **openapi**：`pnpm install --frozen-lockfile`、`pnpm lint:openapi`、`pnpm gen` 后校验 `packages/api-client/src/generated` 无 diff。
+2. **openapi**：Go 1.23 + pnpm 10.28.2 + Node 22，`pnpm install --frozen-lockfile`、`pnpm lint:openapi`、`make gen` 后校验 `packages/api-client/src/generated` 与 `services/api/internal/httpapi/openapi.gen.go` 无 diff。
 3. **frontend**：`pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test`、`pnpm build`（admin-web + miniapp weapp + miniapp h5）。
 
 本地等价执行：`make ci`（需先 `make dev-up`，且 `infra/.env` 中的 `TEST_DATABASE_URL` 指向测试库）。
@@ -247,6 +255,6 @@ pnpm build              # admin-web dist + miniapp weapp + miniapp h5
 | `cmd/seed` | 占位入口（校验配置后退出，不写库） | T04 实现幂等生产/测试种子（产品名不写死、首期开关、660 分计费口径） |
 | `cmd/worker` | 空轮询骨架（SIGTERM 优雅退出） | T10+ 注册 outbox handler、超时释放、账单定时任务 |
 | 领域包 `internal/{org,user,trade,payment,social,channel,ops,billing,ai,app}` | `doc.go` 骨架 | 各任务按 OpenAPI 契约实现 |
-| `openapi.yaml` | 仅 `/healthz`、`/readyz` 与统一错误组件 | T02 补齐契约骨架与 oapi-codegen 流水线 |
+| `openapi.yaml` + `openapi.gen.go` + 中间件 | T02 已补齐 169 路径 / 206 操作契约骨架、oapi-codegen 流水线、统一错误/认证/幂等/分页/校验中间件；除 `/healthz`、`/readyz` 外处理器统一返回 501 `NOT_IMPLEMENTED` | 各业务任务按 OpenAPI 契约替换占位实现；T05/T06 接入鉴权与令牌解析、幂等持久化存储 |
 | `apps/miniapp`、`apps/admin-web` | 最小可构建首页占位 | 前端开发按路由清单补齐页面与测试 |
 | `infra/docker-compose.prod.yml`、Dockerfile、备份脚本 | 未包含（T01 范围仅 dev 依赖） | 部署任务（T22） |

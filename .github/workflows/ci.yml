@@ -2,7 +2,7 @@
 #
 # Job 说明：
 #   backend  — Go vet / go test ./...（含依赖真实 MySQL 8 的集成测试） / 迁移 up→down→up
-#   openapi  — OpenAPI lint + packages/api-client 生成一致性检查（git diff --exit-code）
+#   openapi  — OpenAPI lint + Go 服务端骨架与 packages/api-client 生成一致性检查（git diff --exit-code）
 #   frontend — pnpm typecheck / test / build（admin-web + miniapp weapp + miniapp h5）
 #
 # 说明：
@@ -91,13 +91,19 @@ jobs:
         run: make migrate-verify
 
   openapi:
-    name: OpenAPI lint & api-client generation check
+    name: OpenAPI lint & generated code check (Go + api-client)
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: services/api/go.mod
+          cache-dependency-path: services/api/go.sum
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -116,10 +122,10 @@ jobs:
       - name: Lint OpenAPI
         run: pnpm lint:openapi
 
-      - name: Regenerate api-client and verify no diff
+      - name: Regenerate Go server & api-client, verify no diff
         run: |
-          pnpm gen
-          git diff --exit-code -- packages/api-client/src/generated
+          make gen
+          git diff --exit-code -- packages/api-client/src/generated services/api/internal/httpapi/openapi.gen.go
 
   frontend:
     name: Frontend (typecheck / test / build)

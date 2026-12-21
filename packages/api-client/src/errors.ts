@@ -22,6 +22,7 @@ export type ApiErrorCode =
   | 'RATE_LIMITED'
   | 'INTERNAL_ERROR'
   | 'DEPENDENCY_UNAVAILABLE'
+  | 'NOT_IMPLEMENTED'
   | 'NETWORK_ERROR';
 
 /** 服务端统一错误体（§5.2）：{"error":{"code","message","details","request_id"}} */
@@ -56,6 +57,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   RATE_LIMITED: '操作过于频繁，请稍后再试',
   INTERNAL_ERROR: '服务繁忙，请稍后再试',
   DEPENDENCY_UNAVAILABLE: '服务暂不可用，请稍后再试',
+  NOT_IMPLEMENTED: '功能开发中，敬请期待',
   NETWORK_ERROR: '网络异常，请检查网络后重试',
 };
 
