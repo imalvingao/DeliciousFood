@@ -1,0 +1,156 @@
+openapi: 3.0.3
+info:
+  title: 夜宵共创 API
+  version: 0.1.0
+  description: |
+    夜宵共创平台服务端 HTTP 契约（唯一源，架构 §5）。
+    T01 仅包含健康检查与统一错误响应组件骨架；各业务模块路径由后续任务按模块补齐
+    （先改本文件 → `make gen` 生成服务端与客户端产物，禁止手改生成文件）。
+    产品名称是配置项，当前占位“夜宵共创”。
+servers:
+  - url: http://localhost:8080
+    description: 本地开发
+  - url: /v1
+    description: 业务 API 基路径（后续任务启用）
+tags:
+  - name: system
+    description: 进程健康与就绪探针
+paths:
+  /healthz:
+    get:
+      operationId: getHealthz
+      tags: [system]
+      summary: 进程存活探针（不检查外部依赖）
+      responses:
+        '200':
+          description: 进程存活
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /readyz:
+    get:
+      operationId: getReadyz
+      tags: [system]
+      summary: 就绪探针（DB ping 等依赖检查）
+      responses:
+        '200':
+          description: 依赖就绪
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+        '503':
+          description: 依赖不可用（统一错误体 DEPENDENCY_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: session-token
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+          example: ok
+    ReadyResponse:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+          example: ok
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+          example:
+            db: ok
+    Error:
+      type: object
+      description: 统一错误对象（架构 §5.2）
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+          description: 稳定错误码（如 VALIDATION_FAILED / FORBIDDEN / FEATURE_DISABLED / STOCK_INSUFFICIENT）
+        message:
+          type: string
+          description: 面向用户的中文提示（不暴露底层错误）
+        details:
+          type: object
+          additionalProperties: true
+          description: 排查详情（不得含敏感数据）
+        request_id:
+          type: string
+          description: 请求追踪号，与响应头 X-Request-Id 一致
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+  responses:
+    BadRequest:
+      description: 参数校验失败（VALIDATION_FAILED）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: 未认证（UNAUTHENTICATED）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: 无权限 / 功能未开放 / 白名单限制（FORBIDDEN / FEATURE_DISABLED / WHITELIST_REQUIRED）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: 资源不存在（NOT_FOUND）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: 状态冲突 / 幂等冲突 / 库存或时段不足（CONFLICT / INVALID_STATE_TRANSITION / STOCK_INSUFFICIENT / SLOT_FULL / ALREADY_REDEEMED / IDEMPOTENCY_CONFLICT / BOOKING_EXPIRED / SESSION_NOT_OPEN / DUPLICATE_REVIEW）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnprocessableEntity:
+      description: 业务规则不满足（RULE_VIOLATION）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooManyRequests:
+      description: 触发限流（RATE_LIMITED）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalError:
+      description: 服务内部错误（INTERNAL_ERROR）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ServiceUnavailable:
+      description: 依赖不可用（DEPENDENCY_UNAVAILABLE）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
