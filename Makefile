@@ -3,7 +3,7 @@
 # 常用流程（全新 clone 后）：
 #   make dev-up        # 启动本地依赖（MySQL 8 / Redis；首次自动从 infra/.env.example 生成 infra/.env）
 #   make migrate       # 执行全部数据库迁移（= make migrate-up）
-#   make seed          # 种子数据入口（T01 为占位；T04 起写入生产种子）
+#   make seed          # 幂等种子数据（默认生产种子：1 平台 1 城市 1 商户 + 平台运营 + 商户管理员 + 首期开关）
 #   make test          # Go 单元测试 + 集成测试（读取 infra/.env 的 TEST_DATABASE_URL）+ 前端测试
 #   make gen           # 由 openapi.yaml 生成 Go 服务端骨架（oapi-codegen）与 packages/api-client 类型
 #   make lint          # go vet + openapi lint + 前端 typecheck
@@ -67,7 +67,8 @@ help:
 	@echo "  make migrate           执行全部待执行迁移（= make migrate-up）"
 	@echo "  make migrate-down [N]  回滚 N 步（默认 1）；make migrate-down-all 回滚全部（仅测试库）"
 	@echo "  make migrate-verify    up → 全量 down → up 可重复性验证（CI 使用）"
-	@echo "  make seed              种子入口（T01 占位）；seed-prod / seed-test 显式指定模式"
+	@echo "  make seed              幂等种子（默认生产种子；= make seed-prod；seed-test 仅建 TEST_ 隔离数据）"
+	@echo "  make seed-test         测试种子（TEST_ 前缀城市/商户；也可传 SEED_MODE=test 或 ./cmd/seed --env=test）"
 	@echo "  make test              go test ./... + pnpm test"
 	@echo "  make test-unit         仅 Go 单元测试（不加载 infra/.env，不需要数据库）"
 	@echo "  make test-integration  仅 Go 集成测试（需 TEST_DATABASE_URL）"
@@ -140,7 +141,10 @@ migrate-verify: env-file
 		echo "== migrate up (again)" && $(GO) run ./cmd/migrate up
 
 # ---------------------------------------------------------------------------
-# 种子数据（T01 占位；T04 实现幂等种子）
+# 幂等种子数据（T04）：按自然键幂等；管理员初始密码由 SEED_PLATFORM_ADMIN_PASSWORD /
+# SEED_MERCHANT_ADMIN_PASSWORD 注入（明文不落库不打印；身份已存在时无需提供）。
+#   make seed / make seed-prod：生产种子（1 平台 1 城市 1 商户 + 平台运营 + 商户管理员 + 首期开关）
+#   make seed-test：测试种子（仅创建 TEST_ 前缀隔离数据，不写生产种子）
 # ---------------------------------------------------------------------------
 seed: env-file
 	@$(WITH_ENV) cd $(API_DIR) && $(GO) run ./cmd/seed

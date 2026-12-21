@@ -29,33 +29,37 @@ const devSecretPlaceholder = "change-me"
 
 // Config 是服务端全部运行时配置。
 type Config struct {
-	AppEnv         string
-	HTTPAddr       string
-	DatabaseURL    string
-	RedisURL       string
-	JWTSecret      string
-	SessionSecret  string
-	BlobStore      string
-	S3Endpoint     string
-	S3Bucket       string
-	S3AccessKey    string
-	S3SecretKey    string
-	PublicBaseURL  string
-	AdminWebOrigin string
-	AIProvider     string
-	AIAPIBase      string
-	AIAPIKey       string
-	AIModel        string
-	WeChatAppID    string
-	WeChatAppSecret string
-	WeChatMchID    string
-	WeChatAPIV3Key string
-	WeChatCertSerial string
+	AppEnv            string
+	HTTPAddr          string
+	DatabaseURL       string
+	RedisURL          string
+	JWTSecret         string
+	SessionSecret     string
+	BlobStore         string
+	S3Endpoint        string
+	S3Bucket          string
+	S3AccessKey       string
+	S3SecretKey       string
+	PublicBaseURL     string
+	AdminWebOrigin    string
+	AIProvider        string
+	AIAPIBase         string
+	AIAPIKey          string
+	AIModel           string
+	WeChatAppID       string
+	WeChatAppSecret   string
+	WeChatMchID       string
+	WeChatAPIV3Key    string
+	WeChatCertSerial  string
 	MockPaymentSecret string
-	PaymentProvider string
+	PaymentProvider   string
 	// FeatureOverrides 来自 FEATURE_<KEY> 环境变量（如 FEATURE_TRADE_PAYMENT=false → trade.payment=false）。
 	FeatureOverrides map[string]bool
 	BackupDir        string
+	// ProductName 是产品名称配置项（占位默认“夜宵共创”，seed 平台名称取此值）。
+	ProductName string
+	// SeedCityCode 是生产/默认种子城市编码（默认 CITY001，可由环境变量覆盖）。
+	SeedCityCode string
 }
 
 // Load 从进程环境变量加载配置并校验。
@@ -91,6 +95,8 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		MockPaymentSecret: getenv("MOCK_PAYMENT_SECRET"),
 		PaymentProvider:   getenvDefault(getenv, "PAYMENT_PROVIDER", "mock"),
 		BackupDir:         getenvDefault(getenv, "BACKUP_DIR", "./backups"),
+		ProductName:       getenvDefault(getenv, "PRODUCT_NAME", "夜宵共创"),
+		SeedCityCode:      getenvDefault(getenv, "SEED_CITY_CODE", "CITY001"),
 	}
 	if c.DatabaseURL != "" {
 		c.DatabaseURL = NormalizeDSN(c.DatabaseURL)
@@ -126,6 +132,12 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.HTTPAddr) == "" {
 		return errors.New("config: HTTP_ADDR 不能为空")
+	}
+	if strings.TrimSpace(c.ProductName) == "" {
+		return errors.New("config: PRODUCT_NAME 不能为空")
+	}
+	if strings.TrimSpace(c.SeedCityCode) == "" {
+		return errors.New("config: SEED_CITY_CODE 不能为空")
 	}
 	switch c.BlobStore {
 	case "local", "s3":

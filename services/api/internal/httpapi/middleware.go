@@ -182,3 +182,8 @@ func parseBindErrorMessage(raw string) (field, message string) {
 		return "", "请求参数格式不正确"
 	}
 }
+
+// WriteError 将任意错误归一化为 §5.2 统一错误体输出（供各业务模块 handler 复用，不泄露底层错误）。
+func WriteError(c *gin.Context, err error) {
+	writeAppError(c, err)
+}

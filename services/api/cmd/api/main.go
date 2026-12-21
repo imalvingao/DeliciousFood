@@ -1,7 +1,8 @@
 // Command api 是 HTTP API 服务入口。
 //
-// T01 提供最小可运行骨架：GET /healthz 返回 {"status":"ok"}；GET /readyz 检查数据库连通性。
-// 业务路由由后续任务（T02+）在 internal/httpapi 中扩展。
+// 装配方式：internal/app.NewServer 显式构造 org/user 模块的 repo → service → handler 并组合为
+// httpapi.ServerInterface；/healthz 返回 {"status":"ok"}；/readyz 检查数据库连通性。
+// 尚未实现的接口由内嵌的 httpapi.Unimplemented 返回 501 NOT_IMPLEMENTED。
 package main
 
 import (
@@ -17,6 +18,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/imalvingao/DeliciousFood/services/api/internal/app"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/config"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/db"
@@ -49,11 +51,19 @@ func run() error {
 		// Ready 检查会在每次请求时 Ping，因此这里无需额外探活。
 	}
 
-	router := httpapi.NewRouter(httpapi.Deps{
+	deps := httpapi.Deps{
 		DB:           gdb,
 		Logger:       logger,
 		ReadyTimeout: 2 * time.Second,
-	})
+	}
+	if gdb != nil {
+		// DB 已打开时挂载 org/user 模块；DB 不可用时保留占位处理器（/healthz 可用，/readyz 503）。
+		deps.Server = app.NewServer(app.ServerDeps{
+			DB:           gdb,
+			ReadyTimeout: 2 * time.Second,
+		})
+	}
+	router := httpapi.NewRouter(deps)
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

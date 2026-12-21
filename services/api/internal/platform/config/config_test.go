@@ -29,6 +29,28 @@ func TestLoadDefaults(t *testing.T) {
 	if c.BackupDir != "./backups" {
 		t.Errorf("BackupDir = %q", c.BackupDir)
 	}
+	if c.ProductName != "夜宵共创" {
+		t.Errorf("ProductName = %q, want 夜宵共创", c.ProductName)
+	}
+	if c.SeedCityCode != "CITY001" {
+		t.Errorf("SeedCityCode = %q, want CITY001", c.SeedCityCode)
+	}
+}
+
+func TestLoadProductNameAndSeedCityCodeOverride(t *testing.T) {
+	c, err := LoadFrom(envMap(map[string]string{
+		"PRODUCT_NAME":   "测试产品",
+		"SEED_CITY_CODE": "CITY002",
+	}))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if c.ProductName != "测试产品" {
+		t.Errorf("ProductName = %q", c.ProductName)
+	}
+	if c.SeedCityCode != "CITY002" {
+		t.Errorf("SeedCityCode = %q", c.SeedCityCode)
+	}
 }
 
 func TestNormalizeDSN(t *testing.T) {
@@ -46,9 +68,9 @@ func TestNormalizeDSN(t *testing.T) {
 
 func TestLoadFeatureOverrides(t *testing.T) {
 	c, err := LoadFrom(envMap(map[string]string{
-		"FEATURE_BILLING_SAAS_FEE":             "true",
-		"FEATURE_CITY_AGENT_ENABLED":           "false",
-		"FEATURE_CO_CREATION_ENABLED":          "true",
+		"FEATURE_BILLING_SAAS_FEE":              "true",
+		"FEATURE_CITY_AGENT_ENABLED":            "false",
+		"FEATURE_CO_CREATION_ENABLED":           "true",
 		"FEATURE_CITY_OFFICIAL_ACCOUNT_ENABLED": "false",
 	}))
 	if err != nil {
@@ -77,10 +99,10 @@ func TestLoadInvalidFeatureOverride(t *testing.T) {
 
 func TestValidateRejectsProductionWithDevDefaults(t *testing.T) {
 	_, err := LoadFrom(envMap(map[string]string{
-		"APP_ENV":         "production",
-		"DATABASE_URL":    "u:p@tcp(db:3306)/x",
-		"JWT_SECRET":      "change-me-dev-only",
-		"SESSION_SECRET":  "change-me-dev-only",
+		"APP_ENV":          "production",
+		"DATABASE_URL":     "u:p@tcp(db:3306)/x",
+		"JWT_SECRET":       "change-me-dev-only",
+		"SESSION_SECRET":   "change-me-dev-only",
 		"PAYMENT_PROVIDER": "wechat",
 	}))
 	if err == nil {
@@ -106,16 +128,16 @@ func TestValidateProductionRejectsMockPayment(t *testing.T) {
 
 func TestValidateProductionOK(t *testing.T) {
 	_, err := LoadFrom(envMap(map[string]string{
-		"APP_ENV":            "production",
-		"DATABASE_URL":       "u:p@tcp(db:3306)/x",
-		"JWT_SECRET":         "real-jwt-secret",
-		"SESSION_SECRET":     "real-session-secret",
-		"PAYMENT_PROVIDER":   "wechat",
-		"BLOB_STORE":         "s3",
-		"S3_ENDPOINT":        "https://s3.example",
-		"S3_BUCKET":          "bucket",
-		"AI_PROVIDER":        "openai_compatible",
-		"AI_API_BASE":        "https://api.example/v1",
+		"APP_ENV":          "production",
+		"DATABASE_URL":     "u:p@tcp(db:3306)/x",
+		"JWT_SECRET":       "real-jwt-secret",
+		"SESSION_SECRET":   "real-session-secret",
+		"PAYMENT_PROVIDER": "wechat",
+		"BLOB_STORE":       "s3",
+		"S3_ENDPOINT":      "https://s3.example",
+		"S3_BUCKET":        "bucket",
+		"AI_PROVIDER":      "openai_compatible",
+		"AI_API_BASE":      "https://api.example/v1",
 	}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

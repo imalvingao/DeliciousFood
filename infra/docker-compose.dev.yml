@@ -16,6 +16,8 @@ services:
       - --collation-server=utf8mb4_0900_ai_ci
       - --default-time-zone=+00:00
       - --max-connections=200
+      # 允许非 SUPER 账号创建 audit_log 追加写触发器（迁移 0002_platform_org_auth）；生产需同等配置或由 DBA 预置触发器
+      - --log-bin-trust-function-creators=1
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change-me-dev-only-root}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-deliciousfood}

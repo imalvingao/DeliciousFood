@@ -14,8 +14,11 @@ func New() string {
 	return NewAt(time.Now().UTC(), rand.Reader)
 }
 
-// NewAt 返回指定时刻的 ULID 字符串；src 为熵源（生产用 crypto/rand.Reader，测试可固定）。
+// NewAt 返回指定时刻的 ULID 字符串；src 为熵源（nil 时回退 crypto/rand.Reader，禁止传 nil 导致空指针）。
 func NewAt(t time.Time, src io.Reader) string {
+	if src == nil {
+		src = rand.Reader
+	}
 	entropy := ulid.Monotonic(src, 0)
 	return ulid.MustNew(ulid.Timestamp(t.UTC()), entropy).String()
 }

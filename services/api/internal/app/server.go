@@ -1,0 +1,211 @@
+package app
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+
+	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/org"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/db"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/user"
+)
+
+// ReadyCheckFunc 与 httpapi.ReadyCheck 同义；此处保留以便 main 显式传入。
+type ReadyCheckFunc = httpapi.ReadyCheck
+
+// ServerDeps 是组合根使用的依赖集合。
+type ServerDeps struct {
+	DB           *gorm.DB
+	Clock        clock.Clock
+	ReadyTimeout time.Duration
+	ReadyCheck   ReadyCheckFunc
+}
+
+// Server 组合 org/user 模块处理器并实现 httpapi.ServerInterface：
+// 未覆写的方法由内嵌的 httpapi.Unimplemented 返回 501 NOT_IMPLEMENTED。
+type Server struct {
+	httpapi.Unimplemented
+	org   *org.Handler
+	user  *user.Handler
+	ready ReadyCheckFunc
+}
+
+var _ httpapi.ServerInterface = (*Server)(nil)
+
+// NewServer 显式构造并装配 org/user 模块（repo → service → handler）。
+// 事务、审计与错误映射均在模块内部完成；所有依赖显式传入，无全局单例。
+func NewServer(deps ServerDeps) *Server {
+	clk := deps.Clock
+	if clk == nil {
+		clk = clock.System{}
+	}
+	orgRepo := org.NewRepo(deps.DB)
+	orgSvc := org.NewService(orgRepo, deps.DB, clk)
+	userRepo := user.NewRepo(deps.DB)
+	userSvc := user.NewService(userRepo, deps.DB, clk)
+
+	timeout := deps.ReadyTimeout
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	check := deps.ReadyCheck
+	if check == nil && deps.DB != nil {
+		check = func(ctx context.Context) error { return db.Ping(ctx, deps.DB, timeout) }
+	}
+	return &Server{
+		org:   org.NewHandler(orgSvc),
+		user:  user.NewHandler(userSvc),
+		ready: check,
+	}
+}
+
+// ---- 健康检查（与 httpapi.defaultServer 行为一致） ----
+
+// GetHealthz 存活探针：不检查外部依赖，恒返回 200 {"status":"ok"}。
+func (s *Server) GetHealthz(c *gin.Context) {
+	c.JSON(http.StatusOK, httpapi.HealthResponse{Status: httpapi.HealthResponseStatusOk})
+}
+
+// GetReadyz 就绪探针：DB 可用 200 {"status":"ok","checks":{"db":"ok"}}；否则 503 统一错误体。
+func (s *Server) GetReadyz(c *gin.Context) {
+	if s.ready == nil {
+		c.JSON(http.StatusOK, httpapi.ReadyResponse{Status: httpapi.ReadyResponseStatusOk, Checks: map[string]string{}})
+		return
+	}
+	if err := s.ready(c.Request.Context()); err != nil {
+		httpapi.WriteError(c, apperr.DependencyUnavailable("依赖服务不可用").WithDetails(map[string]any{
+			"checks": map[string]string{"db": "unavailable"},
+		}))
+		return
+	}
+	c.JSON(http.StatusOK, httpapi.ReadyResponse{Status: httpapi.ReadyResponseStatusOk, Checks: map[string]string{"db": "ok"}})
+}
+
+// ---- org 模块转发 ----
+
+func (s *Server) GetCities(c *gin.Context) { s.org.GetCities(c) }
+func (s *Server) GetAdminCities(c *gin.Context, p httpapi.GetAdminCitiesParams) {
+	s.org.GetAdminCities(c, p)
+}
+func (s *Server) PostAdminCities(c *gin.Context) { s.org.PostAdminCities(c) }
+func (s *Server) PatchAdminCity(c *gin.Context, id string) {
+	s.org.PatchAdminCity(c, id)
+}
+func (s *Server) GetAdminMerchants(c *gin.Context, p httpapi.GetAdminMerchantsParams) {
+	s.org.GetAdminMerchants(c, p)
+}
+func (s *Server) GetAdminMerchant(c *gin.Context, id string) {
+	s.org.GetAdminMerchant(c, id)
+}
+func (s *Server) PostAdminMerchants(c *gin.Context) { s.org.PostAdminMerchants(c) }
+func (s *Server) PatchAdminMerchant(c *gin.Context, id string) {
+	s.org.PatchAdminMerchant(c, id)
+}
+func (s *Server) PostAdminMerchantBindAgent(c *gin.Context, id string) {
+	s.org.PostAdminMerchantBindAgent(c, id)
+}
+func (s *Server) PostAdminMerchantTransferCity(c *gin.Context, id string) {
+	s.org.PostAdminMerchantTransferCity(c, id)
+}
+func (s *Server) GetMerchant(c *gin.Context, id string) { s.org.GetMerchant(c, id) }
+
+func (s *Server) GetAdminAgents(c *gin.Context, p httpapi.GetAdminAgentsParams) {
+	s.org.GetAdminAgents(c, p)
+}
+func (s *Server) PostAdminAgents(c *gin.Context) { s.org.PostAdminAgents(c) }
+func (s *Server) PatchAdminAgent(c *gin.Context, id string) {
+	s.org.PatchAdminAgent(c, id)
+}
+func (s *Server) PostAdminAgentCities(c *gin.Context, id string) {
+	s.org.PostAdminAgentCities(c, id)
+}
+func (s *Server) DeleteAdminAgentCity(c *gin.Context, id string, cityID string) {
+	s.org.DeleteAdminAgentCity(c, id, cityID)
+}
+func (s *Server) GetAdminFeatureFlags(c *gin.Context, p httpapi.GetAdminFeatureFlagsParams) {
+	s.org.GetAdminFeatureFlags(c, p)
+}
+func (s *Server) PutAdminFeatureFlags(c *gin.Context) { s.org.PutAdminFeatureFlags(c) }
+func (s *Server) GetAdminFeatureFlagHistory(c *gin.Context, p httpapi.GetAdminFeatureFlagHistoryParams) {
+	s.org.GetAdminFeatureFlagHistory(c, p)
+}
+func (s *Server) PostAdminFeatureFlagKill(c *gin.Context) {
+	s.org.PostAdminFeatureFlagKill(c)
+}
+func (s *Server) PostAdminFeatureFlagRollback(c *gin.Context, id string) {
+	s.org.PostAdminFeatureFlagRollback(c, id)
+}
+func (s *Server) GetAdminPilotWhitelist(c *gin.Context, p httpapi.GetAdminPilotWhitelistParams) {
+	s.org.GetAdminPilotWhitelist(c, p)
+}
+func (s *Server) PostAdminPilotWhitelist(c *gin.Context) {
+	s.org.PostAdminPilotWhitelist(c)
+}
+func (s *Server) DeleteAdminPilotWhitelist(c *gin.Context, p httpapi.DeleteAdminPilotWhitelistParams) {
+	s.org.DeleteAdminPilotWhitelist(c, p)
+}
+func (s *Server) GetAdminAuditLogs(c *gin.Context, p httpapi.GetAdminAuditLogsParams) {
+	s.org.GetAdminAuditLogs(c, p)
+}
+
+// ---- user 模块转发 ----
+
+func (s *Server) GetAuthMe(c *gin.Context) { s.user.GetAuthMe(c) }
+func (s *Server) PostAuthLogout(c *gin.Context) {
+	s.user.PostAuthLogout(c)
+}
+func (s *Server) GetAuthIdentities(c *gin.Context) { s.user.GetAuthIdentities(c) }
+func (s *Server) DeleteAuthIdentity(c *gin.Context, id string) {
+	s.user.DeleteAuthIdentity(c, id)
+}
+func (s *Server) PostAuthBind(c *gin.Context) { s.user.PostAuthBind(c) }
+func (s *Server) GetUsersMeFollows(c *gin.Context, p httpapi.GetUsersMeFollowsParams) {
+	s.user.GetUsersMeFollows(c, p)
+}
+func (s *Server) PostMerchantFollow(c *gin.Context, id string) {
+	s.user.PostMerchantFollow(c, id)
+}
+func (s *Server) DeleteMerchantFollow(c *gin.Context, id string) {
+	s.user.DeleteMerchantFollow(c, id)
+}
+func (s *Server) GetMerchantProfile(c *gin.Context) { s.user.GetMerchantProfile(c) }
+func (s *Server) PatchMerchantProfile(c *gin.Context) {
+	s.user.PatchMerchantProfile(c)
+}
+func (s *Server) GetMerchantStaff(c *gin.Context) { s.user.GetMerchantStaff(c) }
+func (s *Server) PostMerchantStaff(c *gin.Context) {
+	s.user.PostMerchantStaff(c)
+}
+func (s *Server) PatchMerchantStaff(c *gin.Context, id string) {
+	s.user.PatchMerchantStaff(c, id)
+}
+func (s *Server) DeleteMerchantStaff(c *gin.Context, id string) {
+	s.user.DeleteMerchantStaff(c, id)
+}
+func (s *Server) GetAdminUsers(c *gin.Context, p httpapi.GetAdminUsersParams) {
+	s.user.GetAdminUsers(c, p)
+}
+func (s *Server) PostAdminUserFreeze(c *gin.Context, id string) {
+	s.user.PostAdminUserFreeze(c, id)
+}
+func (s *Server) PostAdminUserUnfreeze(c *gin.Context, id string) {
+	s.user.PostAdminUserUnfreeze(c, id)
+}
+func (s *Server) PostAdminUserGrant(c *gin.Context, id string) {
+	s.user.PostAdminUserGrant(c, id)
+}
+func (s *Server) GetAdminRoleGrants(c *gin.Context, p httpapi.GetAdminRoleGrantsParams) {
+	s.user.GetAdminRoleGrants(c, p)
+}
+func (s *Server) PostAdminRoleGrants(c *gin.Context) {
+	s.user.PostAdminRoleGrants(c)
+}
+func (s *Server) PostAdminRoleGrantRevoke(c *gin.Context, id string) {
+	s.user.PostAdminRoleGrantRevoke(c, id)
+}
