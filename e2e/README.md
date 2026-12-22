@@ -25,7 +25,8 @@ e2e/
    - `go run ./cmd/seed --prod`（平台/城市/商户/6 个首期开关/费率/白名单）
    - `SEED_PLATFORM_ADMIN_PASSWORD='TEST_Platform#Passw0rd' SEED_MERCHANT_ADMIN_PASSWORD='TEST_Merchant#Passw0rd' go run ./cmd/seed --test`
    - 导入 `apps/miniapp/tests/integration/fixtures/test-customer.sql` 与 `t12-customer-flow.sql`
-     （当前 `cmd/seed --test` 仅创建 `TEST_platform_admin` 与 `TEST_merchant_owner`；`TEST_customer` 由夹具补齐）
+     （当前 `cmd/seed --test` 仅创建 `TEST_platform_admin` 与 `TEST_merchant_owner`；`TEST_customer` 由夹具补齐）。
+     夹具含中文 `TEST_` 标题，使用 mysql CLI 导入时须加 `--default-character-set=utf8mb4`，否则中文会按默认字符集写入而出现页面乱码。
 2. 后端 API 可访问（默认 `http://127.0.0.1:8080`，需 `GET /healthz` 返回 200；`PAYMENT_PROVIDER=mock`、`APP_ENV=test`）。
 3. 前端可访问（推荐使用构建产物由静态服务器托管，`/api` 反向代理到 Go API）：
    - admin-web 默认 `http://127.0.0.1:5173`（`pnpm --filter admin-web build` 后托管 `apps/admin-web/dist`，或 `pnpm dev:admin`）
@@ -74,7 +75,7 @@ pnpm exec playwright test -c e2e/playwright.config.ts -g "6.60"
 - 登录接口限流 10 次/分钟/IP；脚本仅在必要的浏览器登录用例与 API 前置中登录，其余用例复用令牌注入。
 - `trade.payment` 与 `city_agent.enabled` 的紧急关闭用例会在结束时通过回滚恢复原状态；若中断导致残留，可执行回滚或重建测试库。
 - `GET /v1/merchant/dashboard` 当前返回 `501 NOT_IMPLEMENTED`，商户工作台与 admin-web 商户看板按降级提示验证（不视为缺陷）。
-- 全量共 12 个用例（admin-web 4、H5 顾客端 3、H5 商户端 5）。2026-12-22 集成环境首次全量执行结果：11 passed / 1 failed / 0 skipped。失败用例为 `merchant-h5.spec.ts` 的「商户输入核销凭证 redeem_token 应能完整提交并核销」：后端生成的 redeem_token 长 145 字符，而 `FieldInput` 未覆盖 Taro `Input` 默认 `maxLength=140`，H5 输入框将凭证截断，导致无法完整提交。该用例刻意保留失败断言以暴露缺陷，待开发修复后复跑通过再更新本说明。
+- 全量共 12 个用例（admin-web 4、H5 顾客端 3、H5 商户端 5）。2026-12-22 首轮执行 11 passed / 1 failed，失败用例为「商户输入核销凭证 redeem_token 应能完整提交并核销」（`FieldInput` 未覆盖 Taro `Input` 默认 `maxLength=140`，截断 145 字符凭证）；D-01 修复（`fix/i74-128-redeem-token-input`，`c584cab`）合入后复验 **12 passed / 0 failed / 0 skipped**（13.0s），该用例保留为凭证完整输入回归。
 
 ## BLOCKED 语义（未交付模块不伪造通过）
 

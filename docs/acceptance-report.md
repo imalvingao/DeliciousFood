@@ -1,7 +1,7 @@
 # T24 全量集成验收报告（I74-102，当前版本）
 
 > 任务：T24 / I74-102（测试工程师 QA）
-> 分支：`feat/i74-102-full-integration-acceptance`，基线 `d6707f0`（已合入链：T19 `b0e186d`、T21 `b270f0c`、T22 `5e486fc`、I74-111 `a6c8a9d`、T23 `150fe48`）
+> 分支：`feat/i74-102-full-integration-acceptance`，复验基线 `795db22`（已合入链：T19 `b0e186d`、T21 `b270f0c`、T22 `5e486fc`、I74-111 `a6c8a9d`、T23 `150fe48`；D-01 修复 `c584cab`/合并 `dcbf096`、D-02 修复 `4ba19fa`/合并 `795db22`）
 > 日期：2026-12-23（CST）/ 2026-12-22（UTC 执行日志）
 > 需求基线：I74-73《产品需求与验收标准基线》、I74-74《系统架构设计 v0.1》§4.5/§7/§10
 > 口径：SaaS 服务费 **6.6 元/有效营业日 = 660 分**（`fee_type=saas_day_fee`）；产品名占位“夜宵共创”；所有测试数据仅使用 `TEST_` 前缀或独立测试库；部署、迁移、seed、备份恢复全部在 T22 容器化栈内执行。
@@ -10,15 +10,16 @@
 
 ## 1. 验收结论
 
-**结论：不通过（1 个 P1 缺陷未闭环，AC-13 核销凭证路径未通过；其余核心集成链路与首期配置验证通过）。**
+**结论：通过（测试验收通过，无未解决的 P0/P1 缺陷；最终用户验收仍由 imalvingao 确认，不由 QA 代替）。**
 
 主要原因：
 
-1. **P1 缺陷 D-01（核销凭证在 H5 输入框被截断）**：后端 `redeem_token` 由 base64url 负载 + `.` + 64 位十六进制签名组成，实测长度 145；商户 H5 的 `FieldInput` 未设置 `maxLength`，使用 Taro `Input` 默认上限 140，导致 `redeem` 页与 `orders` 页输入完整凭证时被截断为 140 字符。Playwright 真实浏览器用例 `merchant-h5.spec.ts` 的「商户输入核销凭证 redeem_token 应能完整提交并核销」因此失败（期望 145 字符完整凭证，实际末尾缺少 5 字符）；提交被截断凭证时 API 返回 400 `VALIDATION_FAILED`（“核销凭证签名非法”）。`booking_no` 降级路径可用，因此不升为 P0，但核销凭证为 AC-13 关键验收路径，全部凭证均受影响。
-2. **其余验收项通过**：Go 验收脚本 22/22 PASS（AC-01~AC-16）；Playwright 12 个用例 11 PASS / 1 FAIL（仅 D-01）/ 0 SKIP；前端 lint/typecheck/单元测试/构建全通过；T22 容器化生产栈在隔离项目 `df-t24-verify` 中完成镜像构建、7 容器启动、迁移（9，dirty=false）、生产 seed（18 条，幂等）、首期配置核验、HTTPS 冒烟、备份/恢复演练、应急关闭 `trade.payment` 与回滚、AI 降级 Worker 链路、渠道只读/外部写拦截验证。
-3. **状态区分（如实报告）**：
-   - **开发完成**：T01–T23 交付链已合入本分支基线；模块与首期容器化部署可用，但 D-01 属前端实现缺陷尚未修复。
-   - **测试通过**：自动化验收、生产栈部署/备份恢复/应急关闭等非缺陷项已验证通过；**整体验收未通过**，D-01 未闭环前不能记为“测试通过”。
+1. **D-01（P1，核销凭证 H5 输入被截断）已修复并复核通过**：修复分支 `fix/i74-128-redeem-token-input`（`c584cab`，I74-128）为 `FieldInput` 增加可控 `maxLength` 透传，核销配置 `REDEEM_CODE_MAX_LENGTH=2048` 并同时覆盖 `redeem` 页与 `orders` 页输入；组件测试新增 145 字符凭证回归。合入后重新构建 H5，全量 Playwright E2E 的真实浏览器用例「商户输入核销凭证 redeem_token 应能完整提交并核销」通过，**E2E 12/12 PASS**。
+2. **D-02（P3，runbook 管理后台说明过时）已修复并复核通过**：修复分支 `fix/i74-129-runbook-admin-web`（`4ba19fa`，I74-129）更新 `docs/runbook.md` §4.1 与 `docs/deployment.md`，明确当前 `admin-web` 镜像已包含登录页、权限路由与功能开关 UI 路径，并补充 T24 容器化验证记录；与 T24 实际镜像及浏览器验收一致。
+3. **全量复验通过**：Go 验收脚本 **22/22 PASS**（AC-01~AC-16）；Playwright 12 个用例 **12 PASS / 0 FAIL / 0 SKIP**（admin-web 4/4、h5-customer 3/3、h5-merchant 5/5）；前端 lint/typecheck/单元测试（428 个用例）/构建全通过；T22 容器化生产栈在隔离项目 `df-t24-verify` 中完成镜像构建、7 容器启动、迁移（9，dirty=false）、生产 seed（18 条）、首期配置核验、HTTPS 冒烟、备份/恢复演练、应急关闭 `trade.payment` 与回滚、AI 降级 Worker 链路、渠道只读/外部写拦截验证。
+4. **状态区分（如实报告）**：
+   - **开发完成**：T01–T23 交付链与 D-01（I74-128）、D-02（I74-129）修复均已合入本分支；首期容器化部署与各模块实现可运行。
+   - **测试通过**：本轮全部自动化验收与生产栈关键回归已实际执行并通过，D-01/D-02 已闭环；无未解决 P0/P1 缺陷。仍保留的非阻塞观察项/限制见 §5.1、§6.2。
    - **待用户验收**：最终验收由 imalvingao 确认，不由 QA 代替；正式对外收款前还需配置真实微信支付参数（当前按安全口径未配置，生产拒绝 mock）、正式域名/TLS、生产初始密码清理等上线前置事项，见 §7。
 
 ---
@@ -39,7 +40,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 分支 / 基线 | `feat/i74-102-full-integration-acceptance` / `d6707f0`（合入 T19 `b0e186d`、T21 `b270f0c`、T22 `5e486fc`、I74-111 `a6c8a9d`、T23 `150fe48`） |
+| 分支 / 基线 | `feat/i74-102-full-integration-acceptance` / 复验基线 `795db22`（包含 T19 `b0e186d`、T21 `b270f0c`、T22 `5e486fc`、I74-111 `a6c8a9d`、T23 `150fe48`、D-01 `c584cab`、D-02 `4ba19fa`） |
 | 迁移 | `services/api/migrations/0001`–`0009`；与 T22 分支 `origin/feat/i74-100-prod-deploy-backup-seed` 对比无差异，本轮未修改任何已合并迁移 |
 | Go | go1.23.12 darwin/arm64 |
 | Node / pnpm | node v26.15.0 / pnpm 10.28.2；Playwright 1.66.1（Chromium 完整版 `channel: chromium`） |
@@ -50,7 +51,7 @@
 ### 2.3 实际执行的测试命令与结果
 
 ```bash
-# 1) Go 验收（22/22 PASS，10.769s）
+# 1) Go 验收（复验 22/22 PASS，10.267s）
 cd services/api
 TEST_ACCEPTANCE_DATABASE_URL='deliciousfood:deliciousfood@tcp(127.0.0.1:13306)/deliciousfood_test?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true' \
   go test -count=1 -p 1 -v ./tests/acceptance/...
@@ -60,8 +61,9 @@ pnpm install --frozen-lockfile
 pnpm run lint && pnpm run typecheck && pnpm run test
 pnpm run build   # admin-web + miniapp build:weapp + build:h5
 
-# 3) E2E（12 用例：11 PASS / 1 FAIL / 0 SKIP）
+# 3) E2E（复验 12 用例：12 PASS / 0 FAIL / 0 SKIP）
 # 隔离库 deliciousfood_t24_e2e 已 migrate up + seed --prod + seed --test + 导入 test-customer.sql / t12-customer-flow.sql
+# 夹具含中文 TEST_ 标题，导入时须使用 --default-character-set=utf8mb4（否则 CLI 按 latin1 导入导致页面乱码）
 pnpm exec playwright test -c e2e/playwright.config.ts
 
 # 4) 容器化生产栈（隔离项目，验证后 down -v 清理）
@@ -88,7 +90,7 @@ docker compose ... run --rm -e RESTORE_DATABASE=deliciousfood_restore -e RESTORE
 | AC-01 | 四层组织、多城市/同城多商户隔离、跨商户交易 | Go `TestAC01_MultiCityOrgIsolationAndCrossMerchantConsumption` PASS；生产栈 1 平台/1 城市/1 商户 | PASS | Go 验收 22/22 日志；`verify-seed` 输出 |
 | AC-02 | 城市代理授权与 `city_agent` 开关门禁 | Go `TestAC02` PASS；生产 seed 0 代理；平台管理员访问 `/v1/agent/dashboard` → 403 `FEATURE_DISABLED(city_agent.enabled)` | PASS | Go 日志；生产 API 实测 |
 | AC-03 | 渠道账号矩阵、内容授权、发布工作流、归因、外部渠道开关 | Go `TestAC03` PASS；E2E admin 渠道能力矩阵通过；生产 `GET /v1/channels` 200，`POST /v1/channel-accounts` 与 `/v1/merchant/channel-accounts` 均 403 `FEATURE_DISABLED(channel.external)` | PASS | Go/E2E 日志；生产 API 实测 |
-| AC-04 | 多端同一套 `/v1` API、三端页面与能力驱动 UI | Go `TestAC04` PASS；前端 lint/typecheck/unit/build PASS；E2E admin 4/4、顾客 3/3、商户 4/5（另 1 用例失败归 AC-13 核销凭证）；生产 Caddy `/` 返回 admin-web HTML | PASS（商户端见 D-01） | 前端日志；E2E 结果；生产冒烟 |
+| AC-04 | 多端同一套 `/v1` API、三端页面与能力驱动 UI | Go `TestAC04` PASS；前端 lint/typecheck/unit/build PASS；E2E admin 4/4、顾客 3/3、商户 5/5（含 D-01 核销凭证修复回归）；生产 Caddy `/` 返回 admin-web HTML | PASS | 前端日志；E2E 复验结果；生产冒烟 |
 | AC-05 | AI 统一接口、知识系统与降级 | Go `TestAC05` PASS；生产 `GET /v1/ai/status`：`configured=false, degraded=true, reason=provider_not_configured`；`POST /v1/ai/advice` 202，worker 消费后建议 `status=succeeded, degraded=true, provider=degraded`，模板输出含证据窗口/不确定性说明 | PASS | Go 日志；生产 API + worker 日志 |
 | AC-06 | 迁移、权限/拒绝顺序、开关/白名单/幂等、`bypass_on_disable`、并发 | Go 7 个 `TestAC06_*` 函数 PASS；生产迁移 up→再次 up 均 `version 9 dirty=false`；生产 whitelist 2 条（city+merchant）；E2E 权限 403 用例通过 | PASS | Go 日志；生产 migrate/whitelist 实测 |
 | AC-07 | 生产 seed 精确形态与测试 seed 隔离 | Go `TestAC07` PASS；生产 seed 首次 18 条、二次 0 新建/18 已存在；`verify-seed.sh` 通过，无 `TEST_` 数据 | PASS | 生产 seed/verify 日志 |
@@ -97,17 +99,17 @@ docker compose ... run --rm -e RESTORE_DATABASE=deliciousfood_restore -e RESTORE
 | AC-10 | 模块交付清单与主要模块可用性 | Go `TestAC10_ModuleDeliveryChecklist` PASS；三端构建与生产容器启动通过 | PASS | Go 日志；build/生产栈日志 |
 | AC-11 | SaaS 660 分/有效营业日、账单与 tariff 版本化 | Go `TestAC11_SaaSBusinessDayBilling` PASS；生产 `GET /v1/admin/tariffs` 返回 active `saas_day_fee` 660 分 v1；商户/平台账单 API 200（生产空数据无有效营业日账单）；E2E 商户账单展示 6.60 元/660 分 | PASS | Go/E2E 日志；生产 API 实测 |
 | AC-12 | 分享卡、归因、统一身份与事件最小化 | Go `TestAC12` PASS；E2E 顾客分享卡浏览→登录→选时段/菜品→规则确认→Mock 支付→我的预约通过 | PASS | Go/E2E 日志 |
-| AC-13 | 预订/支付/取消/退款/地点变更快照/核销 | Go `TestAC13` PASS；E2E 顾客下单支付、商户订单号核销+重复核销 `ALREADY_REDEEMED`、地点变更提示+地址更新均通过；**E2E 核销凭证 `redeem_token` 用例失败（D-01）** | **FAIL（D-01）** | E2E `/tmp/t24_e2e_final.log`；失败截图/录像；源码定位 |
+| AC-13 | 预订/支付/取消/退款/地点变更快照/核销 | Go `TestAC13` PASS；E2E 顾客下单支付、商户订单号核销+重复核销 `ALREADY_REDEEMED`、地点变更提示+地址更新、**核销凭证 `redeem_token` 145 字符完整输入并核销**均通过（D-01 修复后复验） | PASS | Go/E2E 复验日志（12 passed，13.0s）；D-01 修复回归 |
 | AC-14 | 评价、审核、举报申诉与留痕 | Go `TestAC14` PASS；生产 `GET /v1/admin/moderation-cases` 200（空数据） | PASS | Go 日志；生产 API 实测 |
 | AC-15 | 共创提议、命名、同意与审核留痕 | Go `TestAC15` PASS | PASS | Go 日志 |
-| AC-16 | 文档、数据字典、runbook、备份恢复演练与验收报告 | Go `TestAC16_DocsAndRunbook` PASS；生产备份/恢复演练 PASS；发现 runbook §4.1 仍写“admin-web UI 不可用”的过时说明（D-02，P3） | PASS（文档偏差 D-02） | Go 日志；生产备份/恢复日志；runbook §4.1 |
+| AC-16 | 文档、数据字典、runbook、备份恢复演练与验收报告 | Go `TestAC16_DocsAndRunbook` PASS；生产备份/恢复演练 PASS；runbook §4.1 与 deployment 过时说明已由 `4ba19fa` 修复并复核一致 | PASS | Go 日志；生产备份/恢复日志；runbook §4.1 / deployment |
 
 ### 3.1 三岗位联调场景覆盖
 
 | 场景 | 实际覆盖与结果 | 状态 |
 | --- | --- | --- |
-| 顾客浏览→预订→订金→核销→评价/共创/分享 | E2E 覆盖浏览、分享卡、登录、选时段/菜品、规则确认、Mock 支付、我的预约、`trade.payment` 关闭提示；Go 验收覆盖评价、共创、分享归因、取消/退款/地点变更/核销；**核销凭证路径 E2E 失败（D-01），订单号路径通过** | 部分 FAIL（D-01） |
-| 商户复制菜单→发布→备单→核销→地点变更/取消→退款→看板 | E2E 覆盖草稿场次发布、售罄、订单号核销+重复核销、地点变更通知、工作台 501 降级、账单 6.60 元；Go 验收覆盖取消/退款、规则快照与地点变更；复制菜单/备单汇总由后端集成验收覆盖 | 部分 FAIL（D-01） |
+| 顾客浏览→预订→订金→核销→评价/共创/分享 | E2E 覆盖浏览、分享卡、登录、选时段/菜品、规则确认、Mock 支付、我的预约、`trade.payment` 关闭提示；Go 验收覆盖评价、共创、分享归因、取消/退款/地点变更/核销；**核销凭证与订单号路径 E2E 均通过（D-01 已修复并复验）** | PASS |
+| 商户复制菜单→发布→备单→核销→地点变更/取消→退款→看板 | E2E 覆盖草稿场次发布、售罄、订单号核销+重复核销、核销凭证核销、地点变更通知、工作台 501 降级、账单 6.60 元；Go 验收覆盖取消/退款、规则快照与地点变更；复制菜单/备单汇总由后端集成验收覆盖 | PASS |
 | 平台开关/白名单/审核/对账/账单/tariff/AI 降级/渠道只读 | 生产 API 实测：开关 6 项+kill/rollback、白名单 2 条、moderation/reconcile 200、bills 200、tariff 660、AI status degraded + Worker 模板生成、channels 200 且外部渠道写 403；E2E admin 覆盖开关/权限/渠道矩阵 | PASS |
 | 应急关闭 `trade.payment` 后已有订单流转 | 生产栈：kill → 新下单 403 `FEATURE_DISABLED`、`GET /v1/bookings`/`GET /v1/merchant/orders` 200、回滚恢复；Go `TestAC06_BypassOnDisableMatrix` 在测试库以真实订单覆盖查询/取消/退款/核销仍放行；E2E 顾客端展示 `FEATURE_DISABLED` 并回滚 | PASS（生产栈无存量订单，存量流转由测试库真实订单验证） |
 
@@ -117,11 +119,11 @@ docker compose ... run --rm -e RESTORE_DATABASE=deliciousfood_restore -e RESTORE
 
 | 测试集 | 总数 | 通过 | 失败 | 跳过/阻塞 | 未执行 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
-| Go 集成验收（`services/api/tests/acceptance`） | 22 | 22 | 0 | 0 | 0 | AC-01~AC-16；`-p 1` 串行，10.769s |
-| Playwright E2E（`e2e/specs`） | 12 | 11 | 1 | 0 | 0 | admin-web 4/4、h5-customer 3/3、h5-merchant 4/5；失败为 D-01 |
+| Go 集成验收（`services/api/tests/acceptance`） | 22 | 22 | 0 | 0 | 0 | AC-01~AC-16；`-p 1` 串行，复验 10.267s |
+| Playwright E2E（`e2e/specs`） | 12 | 12 | 0 | 0 | 0 | admin-web 4/4、h5-customer 3/3、h5-merchant 5/5；复验 13.0s，含 D-01 修复用例 |
 | 前端 lint | 1 | 1 | 0 | 0 | 0 | 清理 E2E 生成报告后 `eslint .` 退出码 0 |
 | 前端 typecheck | 3 包 | 3 | 0 | 0 | 0 | api-client / admin-web / miniapp |
-| 前端单元/组件测试 | 424 | 424 | 0 | 0 | 0 | api-client 15 node；admin-web 210（26 文件）；miniapp 85 node + 114 组件（9 文件） |
+| 前端单元/组件测试 | 428 | 428 | 0 | 0 | 0 | api-client 15 node；admin-web 210（26 文件）；miniapp 85 node + 118 组件（10 文件，含 D-01 新增用例） |
 | 前端构建 | 3 目标 | 3 | 0 | 0 | 0 | admin-web、miniapp weapp、miniapp h5 |
 | 生产容器化部署检查 | 7 容器 + 迁移/seed/verify/smoke/备份/恢复/应急/AI/渠道 | 全部通过 | 0 | 0 | 0 | 仅 `df-t24-verify` 隔离栈；验证后已 `down -v` |
 
@@ -129,47 +131,47 @@ docker compose ... run --rm -e RESTORE_DATABASE=deliciousfood_restore -e RESTORE
 
 ---
 
-## 5. 缺陷清单
+## 5. 缺陷清单与闭环
 
-| 编号 | 标题 | 关联需求/AC | 严重程度 | 责任方 | 环境/版本 | 复现步骤 | 预期结果 | 实际结果 | 证据与影响 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| D-01 | 商户 H5 核销凭证输入被截断，`redeem_token` 无法提交 | AC-13 核销；商户工作台核销 | **P1（严重）** | 小程序/商户端开发（T13） | `feat/i74-102-full-integration-acceptance` 基线 `d6707f0`；独立 E2E 库+真实 API/H5（Chromium） | 1) 顾客创建并支付确认订单；2) 调用 `POST /v1/bookings/{id}/redeem-token` 取得凭证（长度 145）；3) 商户 H5 进入 `/pages/merchant/redeem/index`（或 `/pages/merchant/orders` 核销区）；4) 在 `redeem-code-input` 粘贴完整凭证；5) 观察输入值与提交 | 输入框完整保留 145 字符，提交后核销成功并展示 `bookingNo` | 输入框仅保留前 140 字符（末尾 5 位签名丢失），提交被截断凭证返回 400 `VALIDATION_FAILED`“核销凭证签名非法”；`redeem_token` 路径完全不可用，`booking_no` 路径仍可用 | E2E 用例 `merchant-h5.spec.ts`「商户输入核销凭证 redeem_token 应能完整提交并核销」失败（期望 145 字符，实际 140 字符）；源码 `apps/miniapp/src/components/FieldInput.tsx:28` 使用 Taro `Input` 未设 `maxLength`，`apps/miniapp/src/pages/merchant/redeem/index.tsx:121` 与 `orders/index.tsx:311` 均使用该组件；后端签名 `services/api/internal/payment/redemption_service.go:56-65` 生成 145 字符凭证。影响商户扫码/凭证核销；不能标记为已解决，待开发修复后复测并回归 E2E |
-| D-02 | Runbook §4.1 仍声称当前镜像 admin-web 为占位页、UI 路径不可用 | AC-16 文档/运行手册 | **P3（轻微）** | 运维/部署文档负责人（T22） | 当前分支 `docs/runbook.md` §4.1 | 阅读 `docs/runbook.md` §4.1「管理后台 UI 路径（当前分支不可用，待前端合并）」并与实际镜像对照 | 文档与当前分支一致：管理后台登录/开关 UI 已在 T07/T17/T24 可用 | 当前镜像 admin-web 页面与登录/开关 UI 可用（T24 E2E admin 4/4 通过），runbook 说明过时 | 不阻塞部署；上线前更新 §4.1 移除“占位 Home 页/当前不可用”表述，补记 T24 验证结果 |
+| 编号 | 标题 | 关联需求/AC | 严重程度 | 责任方 | 环境/版本 | 复现步骤 | 预期结果 | 实际结果（修复前 → 修复后） | 证据与影响 | 闭环状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| D-01 | 商户 H5 核销凭证输入被截断，`redeem_token` 无法提交 | AC-13 核销；商户工作台核销 | **P1（严重）** | 小程序/商户端开发（T13 / I74-128） | 修复前基线 `ed3880a`；独立 E2E 库+真实 API/H5（Chromium） | 1) 顾客创建并支付确认订单；2) 调用 `POST /v1/bookings/{id}/redeem-token` 取得凭证（长度 145）；3) 商户 H5 进入 `/pages/merchant/redeem/index`（或 `/pages/merchant/orders` 核销区）；4) 在 `redeem-code-input` 粘贴完整凭证；5) 观察输入值与提交 | 输入框完整保留 145 字符，提交后核销成功并展示 `bookingNo` | 修复前：输入框仅保留前 140 字符，提交被截断凭证返回 400 `VALIDATION_FAILED`“核销凭证签名非法”；`booking_no` 路径仍可用。修复后：`FieldInput` 支持 `maxLength` 透传，`redeem`/`orders` 两处设置 `REDEEM_CODE_MAX_LENGTH=2048`；真实浏览器输入 145 字符完整保留，提交核销成功，重复核销仍返回 `ALREADY_REDEEMED` | 修复提交 `c584cab`（PR #26，合入 `dcbf096`）；新增 `FieldInput`/`merchant-orders-redeem`/真实后端集成回归测试；复验 E2E 12/12 PASS，其中此前失败用例通过（13.0s） | **已修复并复核通过（I74-128）** |
+| D-02 | Runbook §4.1 仍声称当前镜像 admin-web 为占位页、UI 路径不可用 | AC-16 文档/运行手册 | **P3（轻微）** | 运维/部署文档负责人（T22 / I74-129） | 修复前基线 `ed3880a`；`docs/runbook.md` §4.1 | 阅读 `docs/runbook.md` §4.1 与 `docs/deployment.md` 并对照实际镜像 | 文档与当前分支一致：管理后台登录/开关 UI 可用 | 修复前：文档写“当前分支不可用/占位 Home 页”；修复后：`docs/runbook.md` §4.1 明确 API 与 UI 路径均可用，补充 T24 容器化验证（admin-web healthy、Caddy `/` 页面、E2E admin 4/4），`docs/deployment.md` 同步更新 | 修复提交 `4ba19fa`（PR #25，合入 `795db22`）；复核文档内容与实际镜像/浏览器结果一致；不阻塞部署 | **已修复并复核通过（I74-129）** |
 
 ### 5.1 观察项（不作为本轮判定缺陷，建议后续评估）
 
 - **O-01 功能开关列表 DTO 不返回 `killed`**：`GET /v1/admin/feature-flags` 的 `FeatureFlag` DTO 仅含 `enabled/version` 等字段，紧急关闭后需通过历史接口 `new_value.killed` 与受控接口行为验证；管理后台刷新后不能在列表直接标识“已 kill”。本轮 E2E 已按历史+行为验证并恢复，不阻塞门禁/回滚功能实现，但建议产品确认是否在 DTO 增补 `killed`。
 - **O-02 生产支付外部依赖**：按安全口径生产 `PAYMENT_PROVIDER=wechat` 且未配置真实 `WECHAT_*` 参数，`GET /v1/channels` 显示 wechat 登录/支付/退款 `unauthorized`；`POST /v1/bookings` 在有订金且非试预约时会因支付渠道未配置返回 503（架构既定降级）。首期真实收款前必须完成真实渠道参数配置并另行验证，不能以 Mock 结果替代真实支付验收。
-- **O-03 测试夹具**：`cmd/seed --test` 当前仅创建 `TEST_platform_admin`/`TEST_merchant_owner`，`TEST_customer` 需导入 `apps/miniapp/tests/integration/fixtures/test-customer.sql` 补齐；已写入 `e2e/README.md`，不混入生产 seed。
+- **O-03 测试夹具**：`cmd/seed --test` 当前仅创建 `TEST_platform_admin`/`TEST_merchant_owner`，`TEST_customer` 需导入 `apps/miniapp/tests/integration/fixtures/test-customer.sql` 补齐；夹具含中文 `TEST_` 标题，须使用 `--default-character-set=utf8mb4` 导入（否则 mysql CLI 默认字符集会产生乱码，非产品缺陷）；已写入 `e2e/README.md`，不混入生产 seed。
 
 ---
 
 ## 6. 回归测试结果、容器化验证与遗留风险
 
-### 6.1 回归测试结果
+### 6.1 回归测试结果（D-01/D-02 修复合入后复验）
 
-- **Go 验收回归**：`go test -count=1 -p 1 -v ./tests/acceptance/...` → **22/22 PASS，0 FAIL，0 SKIP**（10.769s）。覆盖 AC-01~AC-16，含首期生产配置与回滚、bypass 矩阵、真实预订/支付/取消/退款/核销、地点变更快照、账单、AI 开关等。
-- **Playwright 回归**：干净 E2E 库 + 新构建 admin-web/miniapp H5 + 真实 Go API（mock 支付、test 环境）→ **11 PASS / 1 FAIL / 0 SKIP**，失败仅 D-01；E2E 过程中对 `city_agent.enabled`/`trade.payment` 的 kill 与 rollback 均恢复初始状态。
-- **前端回归**：`pnpm run lint`、`pnpm run typecheck`、`pnpm run test`、`pnpm run build` 全部通过；共 424 个测试通过（api-client 15、admin-web 210、miniapp 85 node + 114 组件）。
-- **生产栈回归**：
-  - `migrate up` 两次均输出 `schema version: 9 dirty=false`；`seed --prod` 首次新建 18 条、第二次新建 0/已存在 18；
-  - `verify-seed.sh` 通过：1 平台 / 1 城市 / 1 商户 / 0 代理、6 项首期开关口径正确、`tariff_version=saas_day_fee v1 active 660 分`、`pilot_whitelist=城市+商户各 1`、无 `TEST_` 数据、`platform_name=夜宵共创`；
-  - `smoke-prod.sh` 通过：7 容器（mysql/redis/api/admin-web/caddy healthy，worker/backup running）；经 Caddy HTTPS：`/healthz` 200、`/readyz` `{"checks":{"db":"ok"},"status":"ok"}`、`/api/healthz` 200、`/` admin-web HTML；
-  - `api`/`worker` stdout 原始日志逐行 JSON 校验通过（0 非法行）；备份容器启动后自动生成首份备份，手动备份成功；
-  - 备份文件 `/backups/deliciousfood_20261222T173118Z.sql.gz`（24K，sha256=`a9514aeb…be3c`）；原地恢复未传 `RESTORE_CONFIRM=yes` 被拒绝（退出码 1）；篡改 `.sha256` 被拒绝（退出码 1）；恢复至独立库 `deliciousfood_restore` 成功：`tables=55 platform=1 city=1 merchant=1 agent=0 feature_flag=6 tariff_660=1 whitelist=2`，与生产库一致；
-  - 应急关闭：`POST /v1/admin/feature-flags/kill` `trade.payment` → 200（version=1，history `new_value.killed=true`）；新下单 403 `FEATURE_DISABLED`；`GET /v1/bookings`、`GET /v1/merchant/orders` 200；`rollback` 到 kill version → 200（enabled=true，version=2，killed=false）；回滚后新下单不再被开关拦截；
-  - AI 降级：`POST /v1/ai/advice` → 202，worker 消费后 `status=succeeded, degraded=true, provider=degraded`，输出模板化内容（`degraded_reason=provider_not_configured`，evidence/uncertainty_note 齐全），worker 日志 `outbox_cycle_done succeeded=1`；
-  - 渠道只读/开关：`GET /v1/channels` 200；`POST /v1/channel-accounts`（管理员）与 `POST /v1/merchant/channel-accounts`（商户 owner）均 403 `FEATURE_DISABLED(channel.external)`；
+- **Go 验收回归**：`go test -count=1 -p 1 -v ./tests/acceptance/...` → **22/22 PASS，0 FAIL，0 SKIP**（10.267s）。覆盖 AC-01~AC-16，含首期生产配置与回滚、bypass 矩阵、真实预订/支付/取消/退款/核销、地点变更快照、账单、AI 开关等。
+- **Playwright 回归**：重建 admin-web / miniapp H5，干净 E2E 库（UTF-8 导入夹具）→ **12 PASS / 0 FAIL / 0 SKIP**（13.0s）；admin-web 4/4、h5-customer 3/3、h5-merchant 5/5。此前失败的 `merchant-h5.spec.ts`「商户输入核销凭证 redeem_token 应能完整提交并核销」复验通过（145 字符完整保留并核销成功），重复核销 `ALREADY_REDEEMED`、地点变更、订单号核销等均保持通过；E2E 过程中对 `city_agent.enabled`/`trade.payment` 的 kill 与 rollback 均恢复初始状态。
+- **前端回归**：`pnpm run lint`、`pnpm run typecheck`、`pnpm run test`、`pnpm run build` 全部通过；共 **428** 个测试通过（api-client 15、admin-web 210、miniapp 85 node + 118 组件/10 文件，其中新增 D-01 145 字符核销输入回归用例）。
+- **生产栈回归（合入修复后重新构建镜像）**：
+  - 镜像构建 `t24-verify` 成功；7 容器全部运行（mysql/redis/api/admin-web/caddy healthy，worker/backup running）；
+  - `migrate up` 输出 `schema version: 9 dirty=false`；`seed --prod` 首次新建 18 条；`verify-seed.sh` 通过：1 平台 / 1 城市 / 1 商户 / 0 代理、6 项首期开关口径正确、`tariff_version=saas_day_fee v1 active 660 分`、`pilot_whitelist=城市+商户各 1`、无 `TEST_` 数据、`platform_name=夜宵共创`；
+  - `smoke-prod.sh` 通过：经 Caddy HTTPS 访问 `/healthz` 200、`/readyz` `{"checks":{"db":"ok"},"status":"ok"}`、`/api/healthz` 200、`/` admin-web HTML；
+  - `api`/`worker` stdout 原始日志逐行 JSON 校验通过（api 27 行、worker 3 行，0 非法行）；
+  - 备份文件 `/backups/deliciousfood_20261222T180206Z.sql.gz`（24K，sha256=`852cb9d2cfb389217eacf70e9d0a6c410828d96007db17abf52b67e1801ca9de`）；容器恢复至独立库 `deliciousfood_restore` 成功：`tables=55 platform=1 city=1 merchant=1 agent=0 feature_flag=6 tariff_660=1 whitelist=2`，与生产库一致（首轮已额外验证原地恢复未确认与篡改 sha 拒绝）；
+  - 应急关闭：`POST /v1/admin/feature-flags/kill` `trade.payment` → 200；新下单 403 `FEATURE_DISABLED`；`GET /v1/bookings`、`GET /v1/merchant/orders` 200；`rollback` 到 kill version → 200（enabled=true，version=2）；回滚后新下单不再被开关拦截（进入参数校验 400）；
+  - AI 降级：`GET /v1/ai/status` 为 `configured=false, degraded=true, reason=provider_not_configured`；`POST /v1/ai/advice` 202，worker 消费后建议 `status=succeeded, degraded=true, provider=degraded`，输出模板化内容，worker 日志 `outbox_cycle_done succeeded=1`；
+  - 渠道只读/开关：`GET /v1/channels` 200，返回 mock/wechat/douyin/kuaishou/meituan 能力矩阵；`POST /v1/channel-accounts` 返回 403 `FEATURE_DISABLED(channel.external)`；
   - 生产栈验证完成后 `docker compose ... down -v` 退出 0，7 容器与所有隔离卷/网络已清理，临时 `infra/.env.t24` 已删除；未触碰 dev 容器/其他项目。
 
 ### 6.2 遗留风险与限制
 
-1. **D-01 未闭环**：核销凭证路径需开发修复后重新构建 H5 并复跑 E2E 全量（至少复跑 merchant-h5 与相关 AC-13），未复测前不更新为通过。
+1. **D-01/D-02 已闭环**：D-01 修复后 E2E 12/12、组件与集成测试回归通过；后续如调整 `FieldInput` 或核销输入需保留 145 字符凭证回归用例。D-02 文档已同步，无遗留阻塞缺陷。
 2. **PC/小程序真实多端**：本轮 E2E 运行在 H5 构建（Chromium）；真实微信小程序运行时、真机摄像头扫码与微信登录/支付回调需在获得真实 appid/商户号/域名后另行验证（首期 `wechat` 渠道当前为未授权降级骨架）。
 3. **生产栈存量订单应急流转**：隔离生产栈为首期空数据，`trade.payment` 关闭后的已有订单取消/退款/核销由 Go 验收在测试库真实订单上验证；生产上线后建议在试点首日另做一次真实订单演练并留存记录。
 4. **并发幂等**：本轮 AC06 并发业务场景探测通过；同键高并发/网络重试仍建议上线后结合真实流量观察，避免仅依赖单机进程内幂等边界。
 5. **测试数据隔离**：E2E 使用独立库 `deliciousfood_t24_e2e` 与夹具 SQL；生产 seed 与生产栈验证无 `TEST_` 数据、无测试残留（临时 env 已删除，临时 stack 已清理）。
-6. **文档漂移**：runbook §4.1 需随 D-02 更新；`FeatureFlag` DTO 的 `killed` 展示见 O-01，建议产品/开发确认是否补充。
+6. **观察项与非阻塞改进**：`FeatureFlag` DTO 的 `killed` 展示见 O-01，建议产品/开发确认是否补充；生产真实微信支付/登录参数与正式域名需用户/运维配置后另行验收（见 §7 与 O-02）。
 
 ---
 
@@ -191,19 +193,19 @@ docker compose ... run --rm -e RESTORE_DATABASE=deliciousfood_restore -e RESTORE
 | AI 未配置时明确降级为模板结果，Worker 异步链路可用 | 通过 | 生产 `/v1/ai/status` degraded；advice 202 → worker 生成 degraded 模板建议 |
 | 外部渠道关闭：`GET /v1/channels` 只读能力矩阵可见，外部渠道账号创建被拒 | 通过 | 生产 GET 200、POST 两个入口均 403 `FEATURE_DISABLED` |
 | 日志、健康检查与冒烟：HTTPS 边缘 `/healthz`、`/readyz`、`/api/healthz`、管理后台 HTML；api/worker JSON 日志 | 通过 | `smoke-prod.sh` 全部通过；原始 stdout JSON 校验 0 非法行 |
-| 自动化回归：Go 验收 22/22、Playwright 11/12、前端 lint/typecheck/test/build 全通过 | **未通过（D-01）** | E2E 核销凭证用例失败；修复后必须复跑并回归 |
-| 文档：验收报告、缺陷清单、上线检查清单、runbook 与当前实现一致 | **待修订（D-02）** | 本报告已产出；runbook §4.1 过时表述需更新 |
+| 自动化回归：Go 验收 22/22、Playwright 12/12、前端 lint/typecheck/test/build 全通过 | **通过** | D-01 修复后复验：Go 22/22（10.267s）、Playwright 12/12（13.0s，含 145 字符核销凭证用例）、前端 428 测试通过 |
+| 文档：验收报告、缺陷清单、上线检查清单、runbook 与当前实现一致 | **通过** | `docs/runbook.md` §4.1 与 `docs/deployment.md` 已由 `4ba19fa` 修复并复核（D-02 关闭）；本报告已同步复验结果 |
 | 真实外部依赖上线前确认：微信支付/登录参数、正式域名与 TLS、对象存储（如启用 S3）、生产管理员初始密码清理、备份异机副本 | **待用户/运维确认** | 当前生产栈按安全降级未配置真实渠道；需 imalvingao/运维提供真实凭证并另行验收 |
-| 用户最终验收 | **待 imalvingao 确认** | QA 不代替用户确认上线；D-01 关闭后提交最终验收 |
+| 用户最终验收 | **待 imalvingao 确认** | QA 已于本轮完成测试验收并给出通过结论；D-01/D-02 已关闭，不代替用户确认上线 |
 
 ---
 
 ## 8. 下一步行动与协作
 
-1. **开发（小程序/商户工作台 T13）**：修复 D-01。建议在 `FieldInput` 为核销输入设置足够 `maxLength`（或改为非受 Taro 默认 140 限制的输入组件），覆盖 `redeem` 与 `orders` 两处入口；补充组件测试覆盖 145 字符凭证。修复后由开发构建 H5 并通知 QA 复测。
-2. **QA（本角色）**：D-01 修复后重新运行 `merchant-h5.spec.ts` 与全量 `pnpm exec playwright test -c e2e/playwright.config.ts`，确认 12/12 PASS；回归 Go 22/22 与生产栈关键配置检查，再更新本报告结论；在此之前验收结论保持**不通过**，不豁免缺陷。
-3. **文档/部署负责人（T22）**：按 D-02 更新 `docs/runbook.md` §4.1，移除“admin-web 当前为占位页/UI 不可用”，补充 T24 容器化验证与当前管理后台入口说明；评估 O-01 是否补充 `killed` DTO 字段。
-4. **用户/运维（imalvingao）**：提供真实微信渠道参数与正式域名/TLS 后完成真实支付、登录回调与小程序真机验收；确认是否接受首期试点按既定降级/试预约口径运行；完成最终用户验收。
+1. **QA（本角色）**：已在合入 D-01（`c584cab`）/ D-02（`4ba19fa`）后完成全量复验：Playwright **12/12 PASS**（含 145 字符 `redeem_token` 核销用例）、Go 验收 **22/22 PASS**、前端 lint/typecheck/428 测试/build 全通过、容器化生产栈关键回归通过；已更新本报告与上线检查清单，结论为**测试验收通过**，待 PR #24 CI 通过后置为 `in_review` 交付用户验收。
+2. **开发/文档（I74-128 / I74-129）**：D-01 修复已复核通过，后续维护 `FieldInput`/核销输入时保留 145 字符凭证回归用例；D-02 修复已同步 `runbook.md`/`deployment.md`，无需进一步阻塞项处理。
+3. **运维/产品（评估项）**：正式上线前配置真实微信渠道参数、正式域名/TLS、对象存储（如启用 S3）、生产管理员初始密码清理与备份异机副本；评估 O-01 是否为 FeatureFlag DTO 补充 `killed` 展示。
+4. **用户（imalvingao）**：完成最终用户验收确认；真实支付/登录回调与小程序真机验收需在真实外部参数就绪后另行进行。
 
 ---
 
