@@ -46,6 +46,77 @@ export type AdminPageOfPilotWhitelist = Schemas['PageOfPilotWhitelistEntry'];
 export type AdminAuditLog = Schemas['AuditLog'];
 export type AdminPageOfAuditLog = Schemas['PageOfAuditLog'];
 
+// ---- T17：审核 / 对账 / 看板 / AI / 分发复核 ----
+
+/** 通用分页响应（与 OpenAPI PageOf* 结构一致）。 */
+export interface AdminPage<T> {
+  items: T[];
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+/**
+ * 审核工单：在契约 ModerationCase 基础上兼容服务端已落库但 DTO 暂未返回的
+ * appeal_of / source / appellant_id 等关联字段（见 T11 moderation_case 表）。
+ */
+export type AdminModerationCase = Omit<Schemas['ModerationCase'], 'status'> & {
+  status: string;
+  appeal_of?: string | null;
+  source?: string;
+  appellant_id?: string | null;
+  evidence_urls?: string[];
+};
+export type AdminPageOfModerationCase = AdminPage<AdminModerationCase>;
+
+export type AdminContentPost = Schemas['ContentPost'];
+export type AdminPageOfContentPost = Schemas['PageOfContentPost'];
+export type ModerationResolveInput = Schemas['ModerationResolveRequest'];
+export type AdminModerationResolution = ModerationResolveInput['resolution'];
+
+/**
+ * 对账异常：服务端实际返回 late_callback / amount_mismatch / orphan_callback / refund_failed，
+ * 契约枚举暂未覆盖这些值，因此按 string 处理并保留未知类型展示。
+ */
+export type AdminReconcileCase = Omit<Schemas['ReconcileCase'], 'type'> & {
+  type: string;
+  external_ref?: string;
+  payload_json?: unknown;
+};
+export type AdminPageOfReconcileCase = AdminPage<AdminReconcileCase>;
+
+/**
+ * 指标卡：架构约定“分母为 0 返回 null + note”，Value 运行时可空。
+ * 页面统一经 formatMetric 展示为“—”并说明原因，禁止出现 NaN。
+ */
+export type AdminMetricCard = Omit<Schemas['MetricCard'], 'value'> & {
+  value: number | null;
+  note?: string | null;
+};
+export type AdminDashboardResponse = Omit<Schemas['DashboardResponse'], 'metrics'> & {
+  metrics: AdminMetricCard[];
+};
+export type AdminAnalyticsOverview = Omit<Schemas['AnalyticsOverviewResponse'], 'metrics'> & {
+  metrics: AdminMetricCard[];
+};
+export type AdminMerchantDashboard = Omit<Schemas['MerchantDashboardResponse'], 'metrics'> & {
+  metrics: AdminMetricCard[];
+};
+export type AdminAgentDashboard = Schemas['AgentDashboardResponse'];
+
+export type AdminDistributionTask = Schemas['DistributionTask'];
+export type AdminPageOfDistributionTask = Schemas['PageOfDistributionTask'];
+
+export type AdminAiAdvice = Schemas['AiAdvice'] & {
+  degraded?: boolean;
+  degraded_reason?: string;
+  model_ref?: string;
+  uncertainty_note?: string;
+};
+export type AdminPageOfAiAdvice = AdminPage<AdminAiAdvice>;
+export type AdminAiStatus = Schemas['AiStatusResponse'];
+export type AiFeedbackInput = Schemas['AiFeedbackRequest'];
+
 /** API 基础地址：VITE_API_BASE_URL 优先，默认同源 /api（由 Vite dev server 代理到后端）。 */
 export const API_BASE_URL: string = (
   (import.meta.env.VITE_API_BASE_URL ?? '').trim() || '/api'
@@ -469,5 +540,308 @@ export function listAuditLogs(params: AuditLogQuery = {}): Promise<AdminPageOfAu
   return executeApiCall(
     async () =>
       (await api.GET('/v1/admin/audit-logs', { params: { query } })) as ApiCallResult<AdminPageOfAuditLog>,
+  );
+}
+
+// ---- 内容审核与审核工单（T17：T11 已提供后端接口） ----
+
+export interface AdminContentListQuery extends PageQuery {
+  reviewStatus?: string;
+}
+
+/** GET /v1/admin/contents：内容审核队列（可按 review_status 筛选）。 */
+export function listAdminContents(params: AdminContentListQuery = {}): Promise<AdminPageOfContentPost> {
+  const query: { page?: number; page_size?: number; review_status?: string } = {};
+  if (params.page !== undefined) query.page = params.page;
+  if (params.pageSize !== undefined) query.page_size = params.pageSize;
+  if (params.reviewStatus) query.review_status = params.reviewStatus;
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/admin/contents', { params: { query } })) as ApiCallResult<AdminPageOfContentPost>,
+  );
+}
+
+/** POST /v1/admin/contents/{id}/review：审核内容（approve/reject_content/hide/restore）。 */
+export function reviewAdminContent(id: string, input: ModerationResolveInput): Promise<AdminContentPost> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/admin/contents/{id}/review', {
+        params: { path: { id } },
+        body: input,
+      })) as ApiCallResult<AdminContentPost>,
+  );
+}
+
+export interface ModerationCaseListQuery extends PageQuery {
+  status?: string;
+  targetType?: string;
+}
+
+/** GET /v1/admin/moderation-cases：举报/申诉审核工单列表。 */
+export function listModerationCases(
+  params: ModerationCaseListQuery = {},
+): Promise<AdminPageOfModerationCase> {
+  const query: { page?: number; page_size?: number; status?: string; target_type?: string } = {};
+  if (params.page !== undefined) query.page = params.page;
+  if (params.pageSize !== undefined) query.page_size = params.pageSize;
+  if (params.status) query.status = params.status;
+  if (params.targetType) query.target_type = params.targetType;
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/admin/moderation-cases', {
+        params: { query },
+      })) as unknown as ApiCallResult<AdminPageOfModerationCase>,
+  );
+}
+
+export interface ModerationResolveActionInput {
+  resolution: AdminModerationResolution;
+  note: string;
+}
+
+/** POST /v1/admin/moderation-cases/{id}/resolve：处理举报工单（uphold/reject/hide/restore）。 */
+export function resolveModerationCase(
+  id: string,
+  input: ModerationResolveActionInput,
+): Promise<AdminModerationCase> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/admin/moderation-cases/{id}/resolve', {
+        params: { path: { id } },
+        body: { resolution: input.resolution, note: input.note },
+      })) as unknown as ApiCallResult<AdminModerationCase>,
+  );
+}
+
+export interface AppealDecisionInput {
+  resolution: string;
+  note: string;
+}
+
+/** POST /v1/admin/moderation-cases/{id}/appeals/decide：裁决申诉（restore/hide/reject_content/uphold/reject）。 */
+export function decideModerationAppeal(id: string, input: AppealDecisionInput): Promise<AdminModerationCase> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/admin/moderation-cases/{id}/appeals/decide', {
+        params: { path: { id } },
+        body: { resolution: input.resolution, note: input.note },
+      })) as unknown as ApiCallResult<AdminModerationCase>,
+  );
+}
+
+// ---- 异常对账（T17：T10 已提供后端接口） ----
+
+export interface ReconcileCaseListQuery extends PageQuery {
+  status?: string;
+}
+
+/** GET /v1/admin/reconcile-cases：对账异常工单列表（open/resolved/ignored）。 */
+export function listReconcileCases(params: ReconcileCaseListQuery = {}): Promise<AdminPageOfReconcileCase> {
+  const query: { page?: number; page_size?: number; status?: string } = {};
+  if (params.page !== undefined) query.page = params.page;
+  if (params.pageSize !== undefined) query.page_size = params.pageSize;
+  if (params.status) query.status = params.status;
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/admin/reconcile-cases', {
+        params: { query },
+      })) as unknown as ApiCallResult<AdminPageOfReconcileCase>,
+  );
+}
+
+export interface ReconcileResolveInput {
+  status: 'resolved' | 'ignored';
+  resolution: string;
+}
+
+/** POST /v1/admin/reconcile-cases/{id}/resolve：处理对账异常工单。 */
+export function resolveReconcileCase(id: string, input: ReconcileResolveInput): Promise<AdminReconcileCase> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/admin/reconcile-cases/{id}/resolve', {
+        params: { path: { id } },
+        body: { status: input.status, resolution: input.resolution },
+      })) as unknown as ApiCallResult<AdminReconcileCase>,
+  );
+}
+
+// ---- 看板与数据分析 ----
+
+export interface DashboardRangeQuery {
+  from?: string;
+  to?: string;
+}
+
+export interface AdminDashboardQuery extends DashboardRangeQuery {
+  cityId?: string;
+}
+
+/** GET /v1/admin/dashboard：平台/城市看板（from/to/city_id）。 */
+export function fetchAdminDashboard(params: AdminDashboardQuery = {}): Promise<AdminDashboardResponse> {
+  const query: { from?: string; to?: string; city_id?: string } = {};
+  if (params.from) query.from = params.from;
+  if (params.to) query.to = params.to;
+  if (params.cityId) query.city_id = params.cityId;
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/admin/dashboard', {
+        params: { query },
+      })) as unknown as ApiCallResult<AdminDashboardResponse>,
+  );
+}
+
+/** GET /v1/admin/analytics/overview：平台数据分析总览。 */
+export function fetchAdminAnalyticsOverview(): Promise<AdminAnalyticsOverview> {
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/admin/analytics/overview')) as unknown as ApiCallResult<AdminAnalyticsOverview>,
+  );
+}
+
+/** GET /v1/agent/dashboard：城市运营/代理看板。 */
+export function fetchAgentDashboard(): Promise<AdminAgentDashboard> {
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/agent/dashboard')) as unknown as ApiCallResult<AdminAgentDashboard>,
+  );
+}
+
+/** GET /v1/merchant/dashboard：商户经营看板（from/to）。 */
+export function fetchMerchantDashboard(params: DashboardRangeQuery = {}): Promise<AdminMerchantDashboard> {
+  const query: { from?: string; to?: string } = {};
+  if (params.from) query.from = params.from;
+  if (params.to) query.to = params.to;
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/merchant/dashboard', {
+        params: { query },
+      })) as unknown as ApiCallResult<AdminMerchantDashboard>,
+  );
+}
+
+// ---- AI 建议复核（数据接口由 T20 提供；未就绪/关闭时页面需优雅降级） ----
+
+export interface AiAdviceListQuery extends PageQuery {
+  scopeType?: string;
+  scopeId?: string;
+  assistantType?: string;
+  status?: string;
+}
+
+/** GET /v1/ai/advice：AI 建议列表。 */
+export function listAiAdvice(params: AiAdviceListQuery = {}): Promise<AdminPageOfAiAdvice> {
+  const query: {
+    page?: number;
+    page_size?: number;
+    scope_type?: string;
+    scope_id?: string;
+    assistant_type?: string;
+    status?: string;
+  } = {};
+  if (params.page !== undefined) query.page = params.page;
+  if (params.pageSize !== undefined) query.page_size = params.pageSize;
+  if (params.scopeType) query.scope_type = params.scopeType;
+  if (params.scopeId) query.scope_id = params.scopeId;
+  if (params.assistantType) query.assistant_type = params.assistantType;
+  if (params.status) query.status = params.status;
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/ai/advice', { params: { query } })) as unknown as ApiCallResult<AdminPageOfAiAdvice>,
+  );
+}
+
+/** GET /v1/ai/advice/{id}：AI 建议详情（含证据窗口/样本量/不确定性）。 */
+export function getAiAdvice(id: string): Promise<AdminAiAdvice> {
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/ai/advice/{id}', {
+        params: { path: { id } },
+      })) as unknown as ApiCallResult<AdminAiAdvice>,
+  );
+}
+
+/** GET /v1/ai/status：AI 提供方状态（未配置→degraded）。 */
+export function fetchAiStatus(): Promise<AdminAiStatus> {
+  return executeApiCall(
+    async () => (await api.GET('/v1/ai/status')) as unknown as ApiCallResult<AdminAiStatus>,
+  );
+}
+
+/** POST /v1/ai/advice/{id}/approve：人工审批通过 AI 建议。 */
+export function approveAiAdvice(id: string, note?: string): Promise<AdminAiAdvice> {
+  const body: { note?: string } = {};
+  if (note && note.trim()) body.note = note.trim();
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/ai/advice/{id}/approve', {
+        params: { path: { id } },
+        body,
+      })) as unknown as ApiCallResult<AdminAiAdvice>,
+  );
+}
+
+/** POST /v1/ai/advice/{id}/reject：人工驳回 AI 建议（reason 必填）。 */
+export function rejectAiAdvice(id: string, reason: string): Promise<AdminAiAdvice> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/ai/advice/{id}/reject', {
+        params: { path: { id } },
+        body: { reason },
+      })) as unknown as ApiCallResult<AdminAiAdvice>,
+  );
+}
+
+/** POST /v1/ai/advice/{id}/feedback：反馈 AI 建议采纳与实际效果。 */
+export function feedbackAiAdvice(id: string, input: AiFeedbackInput): Promise<AdminAiAdvice> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/ai/advice/{id}/feedback', {
+        params: { path: { id } },
+        body: input,
+      })) as unknown as ApiCallResult<AdminAiAdvice>,
+  );
+}
+
+// ---- 分发任务复核（数据接口由 T18 提供；未就绪/关闭时页面需优雅降级） ----
+
+export interface DistributionTaskListQuery extends PageQuery {
+  status?: string;
+}
+
+/** GET /v1/admin/distribution-tasks：分发任务复核列表。 */
+export function listAdminDistributionTasks(
+  params: DistributionTaskListQuery = {},
+): Promise<AdminPageOfDistributionTask> {
+  const query: { page?: number; page_size?: number; status?: string } = {};
+  if (params.page !== undefined) query.page = params.page;
+  if (params.pageSize !== undefined) query.page_size = params.pageSize;
+  if (params.status) query.status = params.status;
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/admin/distribution-tasks', {
+        params: { query },
+      })) as ApiCallResult<AdminPageOfDistributionTask>,
+  );
+}
+
+/** POST /v1/admin/distribution-tasks/{id}/approve：审核通过分发任务（留痕写入理由）。 */
+export function approveAdminDistributionTask(id: string, note: string): Promise<AdminDistributionTask> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/admin/distribution-tasks/{id}/approve', {
+        params: { path: { id } },
+        body: { resolution: 'approve', note },
+      })) as ApiCallResult<AdminDistributionTask>,
+  );
+}
+
+/** POST /v1/admin/distribution-tasks/{id}/reject：驳回分发任务（理由必填）。 */
+export function rejectAdminDistributionTask(id: string, note: string): Promise<AdminDistributionTask> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/admin/distribution-tasks/{id}/reject', {
+        params: { path: { id } },
+        body: { resolution: 'reject_content', note },
+      })) as ApiCallResult<AdminDistributionTask>,
   );
 }

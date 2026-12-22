@@ -46,6 +46,26 @@ const apiMocks = vi.hoisted(() => ({
   addPilotWhitelist: vi.fn(),
   removePilotWhitelist: vi.fn(),
   listAuditLogs: vi.fn(),
+  fetchAdminDashboard: vi.fn(),
+  fetchAdminAnalyticsOverview: vi.fn(),
+  fetchAgentDashboard: vi.fn(),
+  fetchMerchantDashboard: vi.fn(),
+  listAdminContents: vi.fn(),
+  reviewAdminContent: vi.fn(),
+  listModerationCases: vi.fn(),
+  resolveModerationCase: vi.fn(),
+  decideModerationAppeal: vi.fn(),
+  listReconcileCases: vi.fn(),
+  resolveReconcileCase: vi.fn(),
+  listAiAdvice: vi.fn(),
+  getAiAdvice: vi.fn(),
+  fetchAiStatus: vi.fn(),
+  approveAiAdvice: vi.fn(),
+  rejectAiAdvice: vi.fn(),
+  feedbackAiAdvice: vi.fn(),
+  listAdminDistributionTasks: vi.fn(),
+  approveAdminDistributionTask: vi.fn(),
+  rejectAdminDistributionTask: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => apiMocks);
@@ -100,6 +120,22 @@ describe('admin-web 登录、会话保持与权限路由（组件集成）', () 
     apiMocks.listFeatureFlagHistory.mockResolvedValue({ items: [], page: 1, page_size: 10, total: 0 });
     apiMocks.listPilotWhitelist.mockResolvedValue({ items: [], page: 1, page_size: 10, total: 0 });
     apiMocks.listAuditLogs.mockResolvedValue({ items: [], page: 1, page_size: 10, total: 0 });
+    apiMocks.fetchAdminDashboard.mockResolvedValue({
+      metrics: [],
+      series: [],
+      generated_at: '2026-12-22T10:00:00Z',
+    });
+    apiMocks.fetchMerchantDashboard.mockResolvedValue({
+      metrics: [],
+      session_trend: [],
+      generated_at: '2026-12-22T10:00:00Z',
+    });
+    apiMocks.fetchAgentDashboard.mockResolvedValue({
+      agent: { id: 'a-1', name: '示例代理', status: 'active' },
+      merchant_count: 0,
+    });
+    apiMocks.listModerationCases.mockResolvedValue({ items: [], page: 1, page_size: 10, total: 0 });
+    apiMocks.listAdminContents.mockResolvedValue({ items: [], page: 1, page_size: 10, total: 0 });
   });
 
   afterEach(() => {

@@ -5,13 +5,18 @@ import ProtectedLayout from '@/layouts/ProtectedLayout';
 import { useAuth } from '@/lib/auth-context';
 import { canAccessRoute } from '@/lib/permissions';
 import AgentsPage from '@/pages/AgentsPage';
+import AiAdvicePage from '@/pages/AiAdvicePage';
+import AnalyticsPage from '@/pages/AnalyticsPage';
 import AuditLogsPage from '@/pages/AuditLogsPage';
 import CitiesPage from '@/pages/CitiesPage';
 import DashboardPage from '@/pages/Dashboard';
+import DistributionTasksPage from '@/pages/DistributionTasksPage';
 import FeatureFlagsPage from '@/pages/FeatureFlagsPage';
 import LoginPage from '@/pages/Login';
 import MerchantsPage from '@/pages/MerchantsPage';
+import ModerationPage from '@/pages/ModerationPage';
 import PlaceholderPage from '@/pages/Placeholder';
+import ReconcilePage from '@/pages/ReconcilePage';
 import RoleGrantsPage from '@/pages/RoleGrantsPage';
 import UsersPage from '@/pages/UsersPage';
 import {
@@ -33,7 +38,7 @@ export function RequireRouteAccess({ route, children }: { route: AdminRoute; chi
   return <>{children}</>;
 }
 
-/** 路由路径 → 页面组件（T07 已交付页面，其余保持占位页供后续任务替换）。 */
+/** 路由路径 → 页面组件（T07/T17 已交付页面，其余保持占位页供后续任务替换）。 */
 export function renderRoutePage(route: AdminRoute): ReactNode {
   switch (route.path) {
     case '/dashboard':
@@ -50,8 +55,18 @@ export function renderRoutePage(route: AdminRoute): ReactNode {
       return <UsersPage />;
     case '/feature-flags':
       return <FeatureFlagsPage />;
+    case '/moderation':
+      return <ModerationPage />;
+    case '/reconcile':
+      return <ReconcilePage />;
+    case '/ai-advice':
+      return <AiAdvicePage />;
+    case '/distribution-tasks':
+      return <DistributionTasksPage />;
     case '/audit-logs':
       return <AuditLogsPage />;
+    case '/analytics':
+      return <AnalyticsPage />;
     default:
       return <PlaceholderPage route={route} />;
   }
