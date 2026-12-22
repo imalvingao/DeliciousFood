@@ -1,0 +1,54 @@
+.merchant-login {
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+  padding: 48rpx 32rpx;
+  box-sizing: border-box;
+}
+
+.merchant-login__eyebrow {
+  font-size: 24rpx;
+  color: #8f959e;
+}
+
+.merchant-login__title {
+  font-size: 44rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.merchant-login__desc {
+  font-size: 24rpx;
+  color: #646a73;
+  line-height: 1.5;
+}
+
+.merchant-login__card {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 28rpx;
+  border-radius: 16rpx;
+  background-color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.merchant-login__welcome {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.merchant-login__hint {
+  font-size: 24rpx;
+  color: #646a73;
+  line-height: 1.5;
+}
+
+.merchant-login__link,
+.merchant-login__home-link {
+  font-size: 28rpx;
+  color: #1677ff;
+  padding: 8rpx 0;
+}
