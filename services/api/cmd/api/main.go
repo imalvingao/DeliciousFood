@@ -59,8 +59,10 @@ func run() error {
 	if gdb != nil {
 		// DB 已打开时挂载 org/user 模块；DB 不可用时保留占位处理器（/healthz 可用，/readyz 503）。
 		deps.Server = app.NewServer(app.ServerDeps{
-			DB:           gdb,
-			ReadyTimeout: 2 * time.Second,
+			DB:              gdb,
+			ReadyTimeout:    2 * time.Second,
+			WeChatAppID:     cfg.WeChatAppID,
+			WeChatAppSecret: cfg.WeChatAppSecret,
 		})
 		// T05：认证会话解析、路由授权、功能开关（含 FEATURE_* 环境覆盖）、试点白名单与审计。
 		deps.Auth = app.NewSessionResolver(gdb)

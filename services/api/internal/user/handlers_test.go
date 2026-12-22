@@ -21,6 +21,8 @@ type userStub struct {
 	lastActor *Actor
 
 	authorizeAdmin        func(ctx context.Context, userID string) error
+	login                 func(ctx context.Context, in LoginInput) (*LoginResult, error)
+	exchangeLoginCode     func(ctx context.Context, provider, appID, code string) (string, error)
 	getAuthMe             func(ctx context.Context, userID string) (*AuthMe, error)
 	listIdentities        func(ctx context.Context, userID string) ([]UserIdentity, error)
 	bindIdentity          func(ctx context.Context, actor Actor, userID string, in BindInput) (*UserIdentity, error)
@@ -50,6 +52,20 @@ func (s *userStub) AuthorizePlatformAdmin(ctx context.Context, userID string) er
 		return s.authorizeAdmin(ctx, userID)
 	}
 	return nil
+}
+
+func (s *userStub) Login(ctx context.Context, in LoginInput) (*LoginResult, error) {
+	if s.login != nil {
+		return s.login(ctx, in)
+	}
+	return nil, apperr.Internal("login stub not configured")
+}
+
+func (s *userStub) ExchangeLoginCode(ctx context.Context, provider, appID, code string) (string, error) {
+	if s.exchangeLoginCode != nil {
+		return s.exchangeLoginCode(ctx, provider, appID, code)
+	}
+	return "", apperr.ChannelUnauthorized("渠道未配置")
 }
 
 func (s *userStub) GetAuthMe(ctx context.Context, userID string) (*AuthMe, error) {
@@ -453,11 +469,58 @@ func TestUserAuthHandlers(t *testing.T) {
 		}
 	})
 
-	t.Run("PostAuthBind 微信 501", func(t *testing.T) {
+	t.Run("PostAuthBind 微信缺参校验", func(t *testing.T) {
 		for _, p := range []string{"wechat_miniapp", "wechat_oa"} {
 			c, w := uNewCtx(http.MethodPost, "/v1/auth/bind", `{"provider":"`+p+`","confirm_merge":true}`, uCustomerSess)
 			h.PostAuthBind(c)
-			uWantError(t, w, 501, apperr.CodeNotImplemented, "T06")
+			env := uWantError(t, w, 400, apperr.CodeValidationFailed, "绑定参数不完整")
+			if !strings.Contains(string(env.Error.Details), `"app_id"`) || !strings.Contains(string(env.Error.Details), `"code"`) {
+				t.Fatalf("provider=%s details=%s", p, env.Error.Details)
+			}
+		}
+	})
+
+	t.Run("PostAuthBind 微信渠道未授权 503", func(t *testing.T) {
+		stub.exchangeLoginCode = func(ctx context.Context, provider, appID, code string) (string, error) {
+			return "", apperr.ChannelUnauthorized("身份验证失败")
+		}
+		defer func() { stub.exchangeLoginCode = nil }()
+		c, w := uNewCtx(http.MethodPost, "/v1/auth/bind", `{"provider":"wechat_miniapp","app_id":"wx-app","code":"c1","confirm_merge":true}`, uCustomerSess)
+		h.PostAuthBind(c)
+		uWantError(t, w, 503, apperr.CodeChannelUnauthorized, "身份验证失败")
+	})
+
+	t.Run("PostAuthBind 微信换取身份并绑定", func(t *testing.T) {
+		var gotProvider, gotAppID, gotCode string
+		var gotIn BindInput
+		var gotUserID string
+		stub.exchangeLoginCode = func(ctx context.Context, provider, appID, code string) (string, error) {
+			gotProvider, gotAppID, gotCode = provider, appID, code
+			return "openid-123", nil
+		}
+		stub.bindIdentity = func(ctx context.Context, actor Actor, userID string, in BindInput) (*UserIdentity, error) {
+			gotUserID, gotIn = userID, in
+			return &UserIdentity{ID: "01WX", UserID: userID, Provider: in.Provider, AppID: in.AppID, ExternalSubject: in.ExternalSubject}, nil
+		}
+		defer func() {
+			stub.exchangeLoginCode = nil
+			stub.bindIdentity = nil
+		}()
+		c, w := uNewCtx(http.MethodPost, "/v1/auth/bind", `{"provider":"wechat_oa","app_id":" wx-app ","code":" code-1 ","confirm_merge":true}`, uCustomerSess)
+		h.PostAuthBind(c)
+		if w.Code != 200 {
+			t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+		}
+		if gotProvider != "wechat_oa" || gotAppID != "wx-app" || gotCode != "code-1" {
+			t.Fatalf("exchange args provider=%q app=%q code=%q", gotProvider, gotAppID, gotCode)
+		}
+		if gotUserID != "01USER" || gotIn.Provider != "wechat_oa" || gotIn.AppID != "wx-app" || gotIn.ExternalSubject != "openid-123" || !gotIn.ConfirmMerge {
+			t.Fatalf("user=%q in=%+v", gotUserID, gotIn)
+		}
+		var out httpapi.UserIdentity
+		uDecode(t, w, &out)
+		if out.Id != "01WX" || out.Provider != "wechat_oa" || out.ProviderUid != "openid-123" {
+			t.Fatalf("body = %s", w.Body.String())
 		}
 	})
 
