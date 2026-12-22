@@ -66,9 +66,10 @@ const (
 
 // Defines values for AiAdviceAssistantType.
 const (
-	AiAdviceAssistantTypeBusiness AiAdviceAssistantType = "business"
-	AiAdviceAssistantTypeCity     AiAdviceAssistantType = "city"
-	AiAdviceAssistantTypeMaterial AiAdviceAssistantType = "material"
+	AiAdviceAssistantTypeBusiness  AiAdviceAssistantType = "business"
+	AiAdviceAssistantTypeCity      AiAdviceAssistantType = "city"
+	AiAdviceAssistantTypeKnowledge AiAdviceAssistantType = "knowledge"
+	AiAdviceAssistantTypeMaterial  AiAdviceAssistantType = "material"
 )
 
 // Defines values for AiAdviceConfidence.
@@ -88,9 +89,10 @@ const (
 
 // Defines values for AiAdviceRequestAssistantType.
 const (
-	AiAdviceRequestAssistantTypeBusiness AiAdviceRequestAssistantType = "business"
-	AiAdviceRequestAssistantTypeCity     AiAdviceRequestAssistantType = "city"
-	AiAdviceRequestAssistantTypeMaterial AiAdviceRequestAssistantType = "material"
+	AiAdviceRequestAssistantTypeBusiness  AiAdviceRequestAssistantType = "business"
+	AiAdviceRequestAssistantTypeCity      AiAdviceRequestAssistantType = "city"
+	AiAdviceRequestAssistantTypeKnowledge AiAdviceRequestAssistantType = "knowledge"
+	AiAdviceRequestAssistantTypeMaterial  AiAdviceRequestAssistantType = "material"
 )
 
 // Defines values for AiAdviceRequestScopeType.
@@ -148,8 +150,11 @@ const (
 
 // Defines values for ChannelAccountAuthStatus.
 const (
-	ChannelAccountAuthStatusAuthorized ChannelAccountAuthStatus = "authorized"
-	ChannelAccountAuthStatusRevoked    ChannelAccountAuthStatus = "revoked"
+	ChannelAccountAuthStatusAuthorized   ChannelAccountAuthStatus = "authorized"
+	ChannelAccountAuthStatusExpired      ChannelAccountAuthStatus = "expired"
+	ChannelAccountAuthStatusPending      ChannelAccountAuthStatus = "pending"
+	ChannelAccountAuthStatusRevoked      ChannelAccountAuthStatus = "revoked"
+	ChannelAccountAuthStatusUnauthorized ChannelAccountAuthStatus = "unauthorized"
 )
 
 // Defines values for ChannelAccountOwnerType.
@@ -174,6 +179,14 @@ const (
 	ChannelAccountUpsertRequestOwnerTypeCityOperator ChannelAccountUpsertRequestOwnerType = "city_operator"
 	ChannelAccountUpsertRequestOwnerTypeMerchant     ChannelAccountUpsertRequestOwnerType = "merchant"
 	ChannelAccountUpsertRequestOwnerTypePlatform     ChannelAccountUpsertRequestOwnerType = "platform"
+)
+
+// Defines values for ChannelCapabilityDetailStatus.
+const (
+	ChannelCapabilityDetailStatusProduction   ChannelCapabilityDetailStatus = "production"
+	ChannelCapabilityDetailStatusSandbox      ChannelCapabilityDetailStatus = "sandbox"
+	ChannelCapabilityDetailStatusUnauthorized ChannelCapabilityDetailStatus = "unauthorized"
+	ChannelCapabilityDetailStatusUnsupported  ChannelCapabilityDetailStatus = "unsupported"
 )
 
 // Defines values for ChannelStatus.
@@ -271,6 +284,13 @@ const (
 	DishUpsertRequestStatusInactive DishUpsertRequestStatus = "inactive"
 )
 
+// Defines values for DistributionTaskApprovalStatus.
+const (
+	DistributionTaskApprovalStatusApproved DistributionTaskApprovalStatus = "approved"
+	DistributionTaskApprovalStatusPending  DistributionTaskApprovalStatus = "pending"
+	DistributionTaskApprovalStatusRejected DistributionTaskApprovalStatus = "rejected"
+)
+
 // Defines values for DistributionTaskStatus.
 const (
 	DistributionTaskStatusApproved      DistributionTaskStatus = "approved"
@@ -278,6 +298,7 @@ const (
 	DistributionTaskStatusFailed        DistributionTaskStatus = "failed"
 	DistributionTaskStatusPendingReview DistributionTaskStatus = "pending_review"
 	DistributionTaskStatusPublished     DistributionTaskStatus = "published"
+	DistributionTaskStatusReady         DistributionTaskStatus = "ready"
 	DistributionTaskStatusRejected      DistributionTaskStatus = "rejected"
 	DistributionTaskStatusWithdrawn     DistributionTaskStatus = "withdrawn"
 )
@@ -865,6 +886,9 @@ type AiAdvice struct {
 	// CreatedAt 创建时间（RFC3339 UTC）
 	CreatedAt *time.Time `json:"created_at,omitempty"`
 
+	// Degraded 是否处于降级模式（AI 未配置/调用失败/输出校验失败时 output.degraded=true）
+	Degraded *bool `json:"degraded,omitempty"`
+
 	// EvidenceWindow 证据窗口（起止时间/样本量）
 	EvidenceWindow *map[string]interface{} `json:"evidence_window,omitempty"`
 
@@ -896,6 +920,9 @@ type AiAdvice struct {
 	// Title 建议标题
 	Title *string `json:"title,omitempty"`
 
+	// UncertaintyNote 不确定性说明（输出必含；降级时为模板化提示）
+	UncertaintyNote *string `json:"uncertainty_note,omitempty"`
+
 	// UpdatedAt 更新时间（RFC3339 UTC）
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
@@ -926,7 +953,7 @@ type AiAdviceRequest struct {
 	ScopeId   string                   `json:"scope_id"`
 	ScopeType AiAdviceRequestScopeType `json:"scope_type"`
 
-	// TaskType 任务类型（如 dish_recommendation、pricing、content_draft）
+	// TaskType 任务类型（material.copywriting|poster_copy|short_video_script|live_outline；business.prep_forecast|publish_timing|trial_suggestion；city.recommendation|content_plan|training_task；knowledge.summarize）
 	TaskType string `json:"task_type"`
 }
 
@@ -961,12 +988,21 @@ type AiStatusResponse struct {
 		Material bool `json:"material"`
 	} `json:"assistants"`
 
+	// Configured 是否已配置 AI 模型
+	Configured *bool `json:"configured,omitempty"`
+
+	// Degraded 是否处于降级模式（未配置时恒为 true）
+	Degraded *bool `json:"degraded,omitempty"`
+
 	// Message 说明
 	Message *string `json:"message,omitempty"`
 
 	// Provider 当前提供方
-	Provider *string                `json:"provider,omitempty"`
-	Status   AiStatusResponseStatus `json:"status"`
+	Provider *string `json:"provider,omitempty"`
+
+	// Reason 降级/禁用原因
+	Reason *string                `json:"reason,omitempty"`
+	Status AiStatusResponseStatus `json:"status"`
 }
 
 // AiStatusResponseStatus defines model for AiStatusResponse.Status.
@@ -1363,18 +1399,24 @@ type ChannelCapability struct {
 		// Distribution 是否支持分发
 		Distribution bool `json:"distribution"`
 
-		// Login 是否支持登录
+		// Login 是否支持登录（仅 production/sandbox 为 true）
 		Login bool `json:"login"`
 
 		// Payment 是否支持支付
 		Payment bool `json:"payment"`
 	} `json:"capabilities"`
 
-	// Code 渠道编码（wechat_miniapp/wechat_oa/douyin/...）
+	// CapabilityDetails 六类能力（login/share/payment/refund/publish/analytics）逐项状态与说明（架构 §4.7）
+	CapabilityDetails *map[string]ChannelCapabilityDetail `json:"capability_details,omitempty"`
+
+	// Code 渠道编码（mock/wechat/douyin/kuaishou/meituan）
 	Code string `json:"code"`
 
-	// Enabled 渠道总开关（功能开关 + 渠道状态）
+	// Enabled 渠道总开关（功能开关 + 渠道状态 + 是否存在可用能力）
 	Enabled bool `json:"enabled"`
+
+	// IsExternal 是否外部渠道（受 channel.external 开关约束）
+	IsExternal *bool `json:"is_external,omitempty"`
 
 	// Name 渠道名称
 	Name string `json:"name"`
@@ -1382,9 +1424,24 @@ type ChannelCapability struct {
 	// Note 说明
 	Note *string `json:"note,omitempty"`
 
+	// Provider 渠道标识（与 code 一致；对应 channel.provider）
+	Provider *string `json:"provider,omitempty"`
+
 	// Status 渠道/城市状态
 	Status ChannelStatus `json:"status"`
 }
+
+// ChannelCapabilityDetail defines model for ChannelCapabilityDetail.
+type ChannelCapabilityDetail struct {
+	// Notes 状态说明（未授权原因、是否模拟等）
+	Notes *string `json:"notes,omitempty"`
+
+	// Status 能力状态：unsupported/unauthorized 不可用；sandbox/production 可用
+	Status ChannelCapabilityDetailStatus `json:"status"`
+}
+
+// ChannelCapabilityDetailStatus 能力状态：unsupported/unauthorized 不可用；sandbox/production 可用
+type ChannelCapabilityDetailStatus string
 
 // ChannelStatus 渠道/城市状态
 type ChannelStatus string
@@ -1749,6 +1806,9 @@ type DishUpsertRequestStatus string
 
 // DistributionAttribution defines model for DistributionAttribution.
 type DistributionAttribution struct {
+	// Available 是否存在可用归因事件数据；false 表示数据缺失（不编造计数）
+	Available *bool `json:"available,omitempty"`
+
 	// Bookings 归因订单数
 	Bookings *int `json:"bookings,omitempty"`
 
@@ -1757,6 +1817,9 @@ type DistributionAttribution struct {
 
 	// GmvFen 归因交易额（单位：分）
 	GmvFen *int `json:"gmv_fen,omitempty"`
+
+	// Note 数据说明/缺失原因
+	Note *string `json:"note,omitempty"`
 
 	// PublishUrl 发布链接
 	PublishUrl *string `json:"publish_url,omitempty"`
@@ -1773,6 +1836,12 @@ type DistributionAttribution struct {
 
 // DistributionTask defines model for DistributionTask.
 type DistributionTask struct {
+	// ApprovalStatus 审批状态
+	ApprovalStatus *DistributionTaskApprovalStatus `json:"approval_status,omitempty"`
+
+	// Attribution 归因参数（task_id/share_token/landing_url/utm 等）
+	Attribution *map[string]interface{} `json:"attribution,omitempty"`
+
 	// Body 正文/文案
 	Body *string `json:"body,omitempty"`
 
@@ -1791,6 +1860,9 @@ type DistributionTask struct {
 	// CreatedAt 创建时间（RFC3339 UTC）
 	CreatedAt *time.Time `json:"created_at,omitempty"`
 
+	// ErrorMessage 失败原因
+	ErrorMessage *string `json:"error_message,omitempty"`
+
 	// Id 主键 ID（ULID 字符串）
 	Id string `json:"id"`
 
@@ -1806,8 +1878,14 @@ type DistributionTask struct {
 	// PublishUrl 发布链接
 	PublishUrl *string `json:"publish_url,omitempty"`
 
+	// PublishedAt 实际发布时间（RFC3339 UTC）
+	PublishedAt *time.Time `json:"published_at,omitempty"`
+
 	// RejectReason 驳回原因
 	RejectReason *string `json:"reject_reason,omitempty"`
+
+	// RetryCount 重试次数
+	RetryCount *int `json:"retry_count,omitempty"`
 
 	// ReviewedAt 审核时间（RFC3339 UTC）
 	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
@@ -1831,6 +1909,9 @@ type DistributionTask struct {
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
+// DistributionTaskApprovalStatus 审批状态
+type DistributionTaskApprovalStatus string
+
 // DistributionTaskRequest defines model for DistributionTaskRequest.
 type DistributionTaskRequest struct {
 	// Body 正文/文案
@@ -1841,6 +1922,9 @@ type DistributionTaskRequest struct {
 
 	// ContentId 主键 ID（ULID 字符串）
 	ContentId string `json:"content_id"`
+
+	// LicenseId 指定内容授权 ID（可选；缺省按内容与账号归属自动匹配有效授权）
+	LicenseId *string `json:"license_id,omitempty"`
 
 	// MediaUrls 媒体 URL 列表
 	MediaUrls *[]string `json:"media_urls,omitempty"`
@@ -3730,6 +3814,9 @@ type SessionUpsertRequest struct {
 
 // ShareCard defines model for ShareCard.
 type ShareCard struct {
+	// DishId 菜品 ID
+	DishId *string `json:"dish_id,omitempty"`
+
 	// ExpiresAt 过期时间（RFC3339 UTC）
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 
@@ -3756,6 +3843,9 @@ type ShareCardRequest struct {
 
 	// ContentId 内容 ID
 	ContentId *string `json:"content_id,omitempty"`
+
+	// DishId 菜品 ID（可选，按菜品生成分享卡）
+	DishId *string `json:"dish_id,omitempty"`
 
 	// MerchantId 主键 ID（ULID 字符串）
 	MerchantId string `json:"merchant_id"`
@@ -4502,6 +4592,18 @@ type GetIdeasParams struct {
 	Status     *string `form:"status,omitempty" json:"status,omitempty"`
 }
 
+// GetKnowledgeEntriesParams defines parameters for GetKnowledgeEntries.
+type GetKnowledgeEntriesParams struct {
+	// Page 页码（默认 1）
+	Page *int `form:"page,omitempty" json:"page,omitempty"`
+
+	// PageSize 每页条数（默认 20，最大 100）
+	PageSize *int `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// Category 分类筛选
+	Category *string `form:"category,omitempty" json:"category,omitempty"`
+}
+
 // GetMerchantBillsParams defines parameters for GetMerchantBills.
 type GetMerchantBillsParams struct {
 	// Page 页码（默认 1）
@@ -4949,6 +5051,9 @@ type PostRefundCallbackJSONRequestBody PostRefundCallbackJSONBody
 // PostReviewReactionsJSONRequestBody defines body for PostReviewReactions for application/json ContentType.
 type PostReviewReactionsJSONRequestBody = ReactionRequest
 
+// PostShareCardsJSONRequestBody defines body for PostShareCards for application/json ContentType.
+type PostShareCardsJSONRequestBody = ShareCardRequest
+
 // PostShareCardResolveJSONRequestBody defines body for PostShareCardResolve for application/json ContentType.
 type PostShareCardResolveJSONRequestBody PostShareCardResolveJSONBody
 
@@ -5383,6 +5488,9 @@ type ServerInterface interface {
 	// 投票支持提议
 	// (POST /v1/ideas/{id}/votes)
 	PostIdeaVotes(c *gin.Context, id string)
+	// 已发布知识条目列表（跨商户聚合脱敏）
+	// (GET /v1/knowledge/entries)
+	GetKnowledgeEntries(c *gin.Context, params GetKnowledgeEntriesParams)
 	// 营业日账单（from/to）
 	// (GET /v1/merchant/bills)
 	GetMerchantBills(c *gin.Context, params GetMerchantBillsParams)
@@ -5566,6 +5674,9 @@ type ServerInterface interface {
 	// 评价点赞/有用
 	// (POST /v1/reviews/{id}/reactions)
 	PostReviewReactions(c *gin.Context, id string)
+	// 生成分享卡/海报素材（按场次/菜品/内容）
+	// (POST /v1/share-cards)
+	PostShareCards(c *gin.Context)
 	// 解析分享卡落地参数
 	// (POST /v1/share-cards/{token}/resolve)
 	PostShareCardResolve(c *gin.Context, token string)
@@ -5724,6 +5835,7 @@ var AllOperations = map[string]struct{}{
 	"POST /v1/ideas/:id/comments":                                 {},
 	"DELETE /v1/ideas/:id/votes":                                  {},
 	"POST /v1/ideas/:id/votes":                                    {},
+	"GET /v1/knowledge/entries":                                   {},
 	"GET /v1/merchant/bills":                                      {},
 	"GET /v1/merchant/channel-accounts":                           {},
 	"POST /v1/merchant/channel-accounts":                          {},
@@ -5785,6 +5897,7 @@ var AllOperations = map[string]struct{}{
 	"POST /v1/payments/:id/mock-confirm":                          {},
 	"POST /v1/refunds/callback/:provider":                         {},
 	"POST /v1/reviews/:id/reactions":                              {},
+	"POST /v1/share-cards":                                        {},
 	"POST /v1/share-cards/:token/resolve":                         {},
 	"POST /v1/share-events":                                       {},
 	"GET /v1/users/me/follows":                                    {},
@@ -6529,6 +6642,11 @@ func (Unimplemented) PostIdeaVotes(c *gin.Context, id string) {
 	notImplemented(c)
 }
 
+// GetKnowledgeEntries 占位实现（GET /v1/knowledge/entries）。
+func (Unimplemented) GetKnowledgeEntries(c *gin.Context, params GetKnowledgeEntriesParams) {
+	notImplemented(c)
+}
+
 // GetMerchantBills 占位实现（GET /v1/merchant/bills）。
 func (Unimplemented) GetMerchantBills(c *gin.Context, params GetMerchantBillsParams) {
 	notImplemented(c)
@@ -6831,6 +6949,11 @@ func (Unimplemented) PostRefundCallback(c *gin.Context, provider string) {
 
 // PostReviewReactions 占位实现（POST /v1/reviews/{id}/reactions）。
 func (Unimplemented) PostReviewReactions(c *gin.Context, id string) {
+	notImplemented(c)
+}
+
+// PostShareCards 占位实现（POST /v1/share-cards）。
+func (Unimplemented) PostShareCards(c *gin.Context) {
 	notImplemented(c)
 }
 
@@ -10988,6 +11111,50 @@ func (siw *ServerInterfaceWrapper) PostIdeaVotes(c *gin.Context) {
 	siw.Handler.PostIdeaVotes(c, id)
 }
 
+// GetKnowledgeEntries operation middleware
+func (siw *ServerInterfaceWrapper) GetKnowledgeEntries(c *gin.Context) {
+
+	var err error
+
+	c.Set(BearerAuthScopes, []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetKnowledgeEntriesParams
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "page", c.Request.URL.Query(), &params.Page)
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter page: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "page_size", c.Request.URL.Query(), &params.PageSize)
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter page_size: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "category" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "category", c.Request.URL.Query(), &params.Category)
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter category: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetKnowledgeEntries(c, params)
+}
+
 // GetMerchantBills operation middleware
 func (siw *ServerInterfaceWrapper) GetMerchantBills(c *gin.Context) {
 
@@ -12664,6 +12831,21 @@ func (siw *ServerInterfaceWrapper) PostReviewReactions(c *gin.Context) {
 	siw.Handler.PostReviewReactions(c, id)
 }
 
+// PostShareCards operation middleware
+func (siw *ServerInterfaceWrapper) PostShareCards(c *gin.Context) {
+
+	c.Set(BearerAuthScopes, []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PostShareCards(c)
+}
+
 // PostShareCardResolve operation middleware
 func (siw *ServerInterfaceWrapper) PostShareCardResolve(c *gin.Context) {
 
@@ -12906,6 +13088,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/v1/ideas/:id/comments", wrapper.PostIdeaComments)
 	router.DELETE(options.BaseURL+"/v1/ideas/:id/votes", wrapper.DeleteIdeaVotes)
 	router.POST(options.BaseURL+"/v1/ideas/:id/votes", wrapper.PostIdeaVotes)
+	router.GET(options.BaseURL+"/v1/knowledge/entries", wrapper.GetKnowledgeEntries)
 	router.GET(options.BaseURL+"/v1/merchant/bills", wrapper.GetMerchantBills)
 	router.GET(options.BaseURL+"/v1/merchant/channel-accounts", wrapper.GetMerchantChannelAccounts)
 	router.POST(options.BaseURL+"/v1/merchant/channel-accounts", wrapper.PostMerchantChannelAccounts)
@@ -12967,6 +13150,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/v1/payments/:id/mock-confirm", wrapper.PostPaymentMockConfirm)
 	router.POST(options.BaseURL+"/v1/refunds/callback/:provider", wrapper.PostRefundCallback)
 	router.POST(options.BaseURL+"/v1/reviews/:id/reactions", wrapper.PostReviewReactions)
+	router.POST(options.BaseURL+"/v1/share-cards", wrapper.PostShareCards)
 	router.POST(options.BaseURL+"/v1/share-cards/:token/resolve", wrapper.PostShareCardResolve)
 	router.POST(options.BaseURL+"/v1/share-events", wrapper.PostShareEvents)
 	router.GET(options.BaseURL+"/v1/users/me/follows", wrapper.GetUsersMeFollows)

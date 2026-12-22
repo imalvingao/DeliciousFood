@@ -1,9 +1,9 @@
 # 数据字典（A 组：组织与身份数据模型）
 
-> 版本：v0.2（T04 / I74-82，2026-12-21；T09 / I74-87，2026-12-22；T14 / I74-92，2026-12-22；T10 / I74-88，2026-12-22；T15 / I74-93，2026-12-22；T11 / I74-89，2026-12-22）
+> 版本：v0.3（T04 / I74-82，2026-12-21；T09 / I74-87，2026-12-22；T14 / I74-92，2026-12-22；T10 / I74-88，2026-12-22；T15 / I74-93，2026-12-22；T11 / I74-89，2026-12-22；T20 / I74-98，2026-12-22）
 > 依据：系统架构设计 v0.1 §2（数据模型与约束约定）、§2.2 A 组逻辑表、§4.5（商户转移）与 I74-93 计费/代理收益口径、I74-89 内容社交口径、§8.1（工程规范）
 > 迁移文件：`services/api/migrations/0002_platform_org_auth.up.sql` / `.down.sql`（其余域见各节）
-> 说明：本文件描述已落地的 A 组、B 组（交易场次与订单支付）、D 组（城市运营与代理业务）、账单/代理收益账本及内容/共创/评价/社交逻辑表。
+> 说明：本文件描述已落地的 A 组、B 组（交易场次与订单支付）、D 组（城市运营与代理业务）、账单/代理收益账本、内容/共创/评价/社交逻辑表及 AI 原生经营逻辑表。
 
 ## 1. 全局约定（架构 §2）
 
@@ -168,3 +168,47 @@ T14 起 transfer-city 以“审批记录 + 审计 + 快照”实现（无独立�
 - 命名同意：共创上线（`launched`）要求 `dish_id` 非空且归属本商户、`consent_record` 非空，否则 422 `RULE_VIOLATION`；同意记录写入 `naming_consent_record_json` 并追加进展日志。
 - 事件去重：`share_event` 与 `event_log` 的 `dedup_key` 使用 `UNIQUE + INSERT IGNORE`，重放返回既有记录；`idea_submitted`/`idea_launched`/`review_created` 事件分别以 `idea_submitted:<id>`、`idea_launched:<id>`、`review_created:<id>` 作为幂等键。
 - 迁移可逆：`0007_social.down.sql` 在 `FOREIGN_KEY_CHECKS=0` 下按 `event_log`、`share_event`、`reaction`、`review`、`idea_comment`、`idea_vote`、`co_creation_idea`、`moderation_case`、`content_post`、`media_asset` 逆序删除。
+
+## 11. AI 原生经营、助手与知识（F 组，T20）
+
+> 迁移文件：`services/api/migrations/0008_ai.up.sql` / `.down.sql`（独立递增编号，不修改 0001–0007；表字符集 `utf8mb4_0900_ai_ci`、主键 `CHAR(26)` ULID、时间 `DATETIME(3)` UTC）。
+> 模块：`services/api/internal/ai`。AI 建议只写入本域 3 张表，不直接修改库存、价格、开关、内容等业务表，人工审批通过后才允许下游引用。
+
+| 表 | 说明 | 关键唯一约束 / 约束 |
+|---|---|---|
+| `generation_job` | AI 异步生成任务 | `UNIQUE(idempotency_key)`（`uk_generation_job_idempotency_key`，`VARCHAR(191)`，用户原始键经 `u:<user_id>:k:<raw>` 规范化，超长退化为 SHA-256 `h:`）；`scope_type IN (merchant,city,platform)`、`assistant_type IN (material,business,city,knowledge)`、`status IN (queued,running,succeeded,failed,degraded)`；CHECK `tokens_in/tokens_out/cost_fen/retry_count ≥ 0`；`advice_id` 关联生成的建议、`requested_by` 记录发起用户；`task_type` 存规范全名（如 `business.prep_forecast`）；`input_hash` 为规范化输入 SHA-256（幂等重放校验同键同体）；`constraints_json` 仅存用户约束；`provider/model_ref/prompt_version/error_message` 留痕提供方、模型与降级原因；索引 `(scope_type,scope_id,created_at)`、`status`、`advice_id` |
+| `ai_advice` | AI 生成建议与人工审批/反馈留痕 | FK `generation_job_id → generation_job(id)`（`ON DELETE RESTRICT`）；`status IN (generated,approved,rejected,expired,failed)`；`scope_type`/`assistant_type` 同 CHECK；`output_json` 必含 `evidence{window_start,window_end,sample_size}` 与 `uncertainty_note`，降级时含 `degraded=true`、`notice="AI 模型未配置，以下为模板化结果"` 与 `degraded_reason`；`evidence_window_json` 冗余证据窗口；`approved_by/approved_at`、`reject_reason`（≤512）、`feedback_json`（`{adopted,effect_note,rating,submitted_by,submitted_at}`）；索引 `(scope_type,scope_id,created_at)`、`(assistant_type,status)`、`generation_job_id` |
+| `knowledge_entry` | 知识条目（跨商户聚合脱敏） | `status IN (draft,pending_review,published,archived)`；CHECK `version ≥ 1`；`platform_id`、`source_advice_id` 可空；`category` ≤64、`title` ≤200、`content_md` 为 Markdown；`tags_json`/`evidence_json` 为 JSON；`reviewed_by/reviewed_at`、`published_at`、`created_by` 留痕；索引 `(status,category,created_at)`、`platform_id` |
+
+补充约定：
+
+- 证据与不确定性：所有任务输出（含降级模板、mock、真实模型输出）必须通过安全校验，`evidence` 含非空 `window_start`/`window_end` 与非负整数 `sample_size`，`uncertainty_note` 非空，且包含各任务必需字段；样本量为 0 或低于阈值时在 `uncertainty_note` 追加提示。
+- 合规红线：输出不得编造产地、医疗/保健功效、价格承诺、顾客好评/证言等违禁表述（服务层按禁用词表扫描），不得伪造真实商户/菜品/订单数据。
+- 脱敏聚合：知识摘要（`knowledge.summarize`）基于城市/平台范围聚合统计，仅使用订单状态 `paid/confirmed/redeemed/closed_no_show` 的窗口数据；当有效样本商户数 `N < 5` 时抑制明细（不输出 top 品类、不输出任何单个商户/菜品标识），模板文案明确说明 N<5 保护。
+- 降级语义：`AI_PROVIDER` 为空、配置不完整（如 `openai_compatible` 缺 `AI_API_BASE`）、不支持的 provider 或调用失败/输出非法时，Worker 将任务标记 `degraded`，建议以模板化输出写入并携带 `degraded=true`、`notice="AI 模型未配置，以下为模板化结果"`；核心交易链路不依赖 AI 可用性。
+- 状态机：`generation_job` 为 `queued → running → succeeded|failed|degraded`；`ai_advice` 审批为 `generated → approved|rejected`（仅 `generated` 可审批，非法流转 409 `INVALID_STATE_TRANSITION`），反馈不改变建议状态；`knowledge_entry` 为 `draft|pending_review → pending_review`、`draft|pending_review → draft|archived`、`pending_review → published`、`draft|pending_review|published → archived`。
+- 审计：`ai_advice.create`、`ai_advice.generated`（Worker 系统审计，actor `ai-worker`）、`ai_advice.approve`、`ai_advice.reject`、`ai_advice.feedback`、`ai_knowledge.create`、`ai_knowledge.review`、`ai_knowledge.publish`、`ai_knowledge.archive`，审批/拒绝/反馈均记录变更前后快照。
+- 迁移可逆：`0008_ai.down.sql` 在关闭外键检查后按 `knowledge_entry`、`ai_advice`、`generation_job` 逆序删除；干净库及 CI up→down→up 可重复执行（由 `tests/integration/migrations_test.go` 与 `t20_ai_test.go` 验证）。
+
+---
+
+## 12. 渠道矩阵、内容授权与分发任务（C 组，T18）
+
+> 迁移文件：`services/api/migrations/0009_channel.up.sql` / `.down.sql`（独立递增编号，不修改 0001–0008；表字符集 `utf8mb4_0900_ai_ci`、主键 `CHAR(26)` ULID、时间 `DATETIME(3)` UTC；down 在 `FOREIGN_KEY_CHECKS=0` 下按 `distribution_task`→`content_license`→`channel_account`→`channel` 逆序删除）。
+> 模块：`services/api/internal/channel`，适配器实现位于 `internal/channel/adapters/{mock,wechat,douyin,kuaishou,meituan}`。
+
+| 表 | 说明 | 关键唯一约束 / 约束 |
+|---|---|---|
+| `channel` | 渠道能力矩阵数据源（内置 mock/wechat/douyin/kuaishou/meituan 5 行） | `UNIQUE(provider)`（`uk_channel_provider`）；`capabilities_json` 含 `{login,share,payment,refund,publish,analytics}` 每项 `{status,notes}`，`status ∈ unsupported,unauthorized,sandbox,production`；`is_external` 标记外部渠道（受 `channel.external` 开关约束）；`status ∈ (active,inactive)` |
+| `channel_account` | 渠道账号矩阵（平台/城市/商户自有账号） | `UNIQUE(channel_id, owner_type, owner_id, external_id)`（`uk_channel_account_channel_owner_external`）；FK `channel_id→channel(id)`、`created_by→user(id)`；`owner_type ∈ (platform,city,merchant)`；`auth_status ∈ (unauthorized,pending,authorized,expired,revoked)`；`status ∈ (pending_auth,active,revoked,expired)`；凭据仅存 `credential_ref`（引用，不落明文）与 `credential_meta_json`（refs/scopes/expires_at/owner_api_type，不含明文）；索引 `(owner_type,owner_id)`、`channel_id` |
+| `content_license` | 内容授权（内容池/渠道分发） | FK `content_id→content_post(id)`、`created_by→user(id)`；`licensor_type ∈ (user,merchant)`；`licensee_type ∈ (platform,city_operator,city_agent,merchant)`，`licensee_id` 为被授权主体 ID（城市类为城市 ID）；`allowed_scope_json` 形如 `{scopes:[city_pool|channel_distribution|internal],channels:[],expires_at}`；`status ∈ (active,expired,revoked)`；`expires_at` 可空；索引 `content_id`、`(licensee_type,licensee_id)` |
+| `distribution_task` | 内容分发任务（审核、自动/人工发布、撤回、失败重试与归因） | `UNIQUE(idempotency_key)`（`uk_distribution_task_idempotency_key`，允许多个 NULL）；FK `content_id→content_post(id)`、`license_id→content_license(id)`、`account_id→channel_account(id)`、`channel_id→channel(id)`、`city_id→city(id)`、`merchant_id→merchant(id)`、`approved_by/submitted_by/created_by→user(id)`；`owner_type ∈ (platform,city,merchant)`；`status ∈ (draft,pending_review,approved,rejected,ready,published,failed,withdrawn)`；`approval_status ∈ (pending,approved,rejected)`；`retry_count ≥ 0`；`publish_ref`/`publish_url`/`result_json`/`attribution_json`/`scheduled_at`/`published_at`/`error_message` 记录发布与归因快照；索引 `(status,scheduled_at)`、`(owner_type,owner_id,created_at)`、`content_id`、`account_id` |
+
+补充约定：
+
+- 账号归属 API 映射：DB `owner_type=city` 在 DTO 层按 `credential_meta_json.owner_api_type` 映射为 `city_operator`（默认）或 `city_agent`；`platform`/`merchant` 原样映射。凭据引用 `credential_ref` 不进入任何 API 响应或审计 `after_json`。
+- 内容授权与级联：`content_license` 过期按当前时间惰性判定为 `expired`；撤回授权将未 `published`/`withdrawn` 的关联任务置为 `withdrawn`（`result_json` 记录 `license_revoked`/`withdrawn_reason`/`previous_status`），`published` 任务保持状态并写 `license_revoked` 提示；创建分发任务时若缺少匹配授权则创建隐式 `channel_distribution` 授权并审计 `content_license.create_implicit`。
+- 分发任务状态机：`draft → pending_review → approved | rejected`；`approved → ready → published | failed`；未发布态与 `published` 可 `withdrawn`；`failed` 经重新提交/审批可重试。`approve` 在同一事务内由 `pending_review` 推进到 `ready`。自动发布写入 `outbox_task(task_type=distribution_publish)`，幂等键 `distribution_publish:<taskID>:r<retryCount>`；人工发布回填 `publish_ref`/`publish_url`/`published_at`。mock 发布失败标记 `[mock:fail]`（标题或正文包含）；瞬态失败最多重试 5 次（退避 `min(2s<<(attempt-1),5m)`），耗尽置 `failed`；永久适配器错误（`CHANNEL_UNAUTHORIZED`/`CHANNEL_UNSUPPORTED`）立即失败。
+- 归因：`distribution_task.attribution_json` 固化 `task_id`/`channel`/`utm_source`/`utm_medium`/`utm_campaign`/`utm_content`/`share_token`/`landing_url`/`sharer_ref`；归因查询按 token 聚合 `share_event`，`views=share_card_view+landing`、`clicks=click`、`bookings=convert`、`gmv_fen=0`；无事件返回 `available=false` 与温馨提示，不编造数据。
+- 能力矩阵：mock 6 项均为 `sandbox`；wechat `login/payment/refund=unauthorized`、`share=sandbox`、`publish/analytics=unsupported`；douyin/kuaishou 为 `unauthorized`/`unsupported` 占位；meituan 全部 `unsupported`（仅登记，不抓取）。能力状态 `sandbox`/`production` 视为可用；`channel.external=false` 默认拦截渠道账号创建与外部渠道任务创建/审批。
+- 迁移可逆：`0009_channel.down.sql` 删除 `distribution_task`、`content_license`、`channel_account`、`channel`；`tests/integration/migrations_test.go` 验证 up→down→up、version=9、4 张表与关键唯一索引。

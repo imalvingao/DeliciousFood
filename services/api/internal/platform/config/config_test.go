@@ -155,6 +155,8 @@ func TestValidateRejectsInvalidEnums(t *testing.T) {
 		{"PAYMENT_PROVIDER", "alipay", "PAYMENT_PROVIDER"},
 		{"AI_PROVIDER", "openai_compatible", "AI_API_BASE"},
 		{"BLOB_STORE", "s3", "S3_ENDPOINT"},
+		{"AI_DAILY_QUOTA", "0", "AI_DAILY_QUOTA"},
+		{"AI_DAILY_QUOTA", "abc", "AI_DAILY_QUOTA"},
 	}
 	for _, tc := range cases {
 		_, err := LoadFrom(envMap(map[string]string{tc.key: tc.val}))

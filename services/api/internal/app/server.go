@@ -9,7 +9,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"github.com/imalvingao/DeliciousFood/services/api/internal/ai"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/billing"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/ops"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/org"
@@ -49,21 +51,32 @@ type ServerDeps struct {
 	S3AccessKey   string
 	S3SecretKey   string
 	PublicBaseURL string
+	// AI 域（T20）配置：AIProvider 为空时降级为模板化结果。
+	AIProvider         string
+	AIAPIBase          string
+	AIAPIKey           string
+	AIModel            string
+	AIDailyQuota       int
+	AITimeout          time.Duration
+	AIProviderOverride ai.Provider
 }
 
 // Server 组合 org/user 模块处理器并实现 httpapi.ServerInterface：
 // 未覆写的方法由内嵌的 httpapi.Unimplemented 返回 501 NOT_IMPLEMENTED。
 type Server struct {
 	httpapi.Unimplemented
-	org     *org.Handler
-	user    *user.Handler
-	trade   *trade.Handler
-	ops     *ops.Handler
-	payment *payment.Handler
-	billing *billing.Handler
-	social  *social.Handler
-	blob    storage.BlobStore
-	ready   ReadyCheckFunc
+	org        *org.Handler
+	user       *user.Handler
+	trade      *trade.Handler
+	ops        *ops.Handler
+	payment    *payment.Handler
+	billing    *billing.Handler
+	social     *social.Handler
+	channel    *channel.Handler
+	channelSvc *channel.Service
+	ai         *ai.Handler
+	blob       storage.BlobStore
+	ready      ReadyCheckFunc
 }
 
 var _ httpapi.ServerInterface = (*Server)(nil)
@@ -125,6 +138,26 @@ func NewServer(deps ServerDeps) *Server {
 		PublicBaseURL: deps.PublicBaseURL,
 		Access:        userSvc,
 	})
+	// 渠道矩阵与分发域（T18）：适配器边界、内容授权、分发任务状态机与归因。
+	channelSvc := channel.NewService(channel.NewRepo(deps.DB), deps.DB, clk, channel.Options{
+		Flags:         flags,
+		Access:        userSvc,
+		CityAccess:    opsSvc,
+		ShareSecret:   deps.TokenSecret,
+		PublicBaseURL: deps.PublicBaseURL,
+		WeChatConfig:  deps.WeChatPaymentConfig,
+	})
+
+	aiSvc := ai.NewService(ai.NewRepo(deps.DB), deps.DB, clk, ai.Options{
+		Flags:           flags,
+		Provider:        deps.AIProviderOverride,
+		ProviderName:    deps.AIProvider,
+		APIBase:         deps.AIAPIBase,
+		APIKey:          deps.AIAPIKey,
+		Model:           deps.AIModel,
+		DailyQuota:      deps.AIDailyQuota,
+		ProviderTimeout: deps.AITimeout,
+	})
 
 	timeout := deps.ReadyTimeout
 	if timeout <= 0 {
@@ -135,20 +168,29 @@ func NewServer(deps ServerDeps) *Server {
 		check = func(ctx context.Context) error { return db.Ping(ctx, deps.DB, timeout) }
 	}
 	return &Server{
-		org:     org.NewHandler(orgSvc),
-		user:    user.NewHandler(userSvc),
-		trade:   trade.NewHandler(tradeSvc, userSvc),
-		ops:     ops.NewHandler(opsSvc),
-		payment: payment.NewHandler(paymentSvc, userSvc),
-		billing: billing.NewHandler(billingSvc, userSvc, opsSvc),
-		social:  social.NewHandler(socialSvc),
-		blob:    blobStore,
-		ready:   check,
+		org:        org.NewHandler(orgSvc),
+		user:       user.NewHandler(userSvc),
+		trade:      trade.NewHandler(tradeSvc, userSvc),
+		ops:        ops.NewHandler(opsSvc),
+		payment:    payment.NewHandler(paymentSvc, userSvc),
+		billing:    billing.NewHandler(billingSvc, userSvc, opsSvc),
+		social:     social.NewHandler(socialSvc),
+		channel:    channel.NewHandler(channelSvc),
+		channelSvc: channelSvc,
+		ai:         ai.NewHandler(aiSvc),
+		blob:       blobStore,
+		ready:      check,
 	}
 }
 
 // BlobStore 返回内容域使用的对象存储实例（供 main 装配本地直传路由）。
 func (s *Server) BlobStore() storage.BlobStore { return s.blob }
+
+// ChannelService 返回渠道域服务实例（供 worker/集成测试装配分发发布消费）。
+func (s *Server) ChannelService() *channel.Service { return s.channelSvc }
+
+// AIService 返回 AI 域服务（供测试/后台任务装配使用）。
+func (s *Server) AIService() *ai.Service { return s.ai.Service() }
 
 // ---- 健康检查（与 httpapi.defaultServer 行为一致） ----
 
@@ -584,4 +626,110 @@ func (s *Server) GetAdminContents(c *gin.Context, p httpapi.GetAdminContentsPara
 }
 func (s *Server) PostAdminContentReview(c *gin.Context, id string) {
 	s.social.PostAdminContentReview(c, id)
+}
+func (s *Server) PostShareCards(c *gin.Context) { s.social.PostShareCards(c) }
+
+// ---- 渠道矩阵与分发域转发（T18） ----
+
+func (s *Server) GetChannels(c *gin.Context) { s.channel.GetChannels(c) }
+func (s *Server) GetChannelAccounts(c *gin.Context, p httpapi.GetChannelAccountsParams) {
+	s.channel.GetChannelAccounts(c, p)
+}
+func (s *Server) PostChannelAccounts(c *gin.Context) { s.channel.PostChannelAccounts(c) }
+func (s *Server) PatchChannelAccount(c *gin.Context, id string) {
+	s.channel.PatchChannelAccount(c, id)
+}
+func (s *Server) PostChannelAccountRevoke(c *gin.Context, id string) {
+	s.channel.PostChannelAccountRevoke(c, id)
+}
+func (s *Server) GetMerchantChannelAccounts(c *gin.Context) {
+	s.channel.GetMerchantChannelAccounts(c)
+}
+func (s *Server) PostMerchantChannelAccounts(c *gin.Context) {
+	s.channel.PostMerchantChannelAccounts(c)
+}
+func (s *Server) GetAgentChannelAccounts(c *gin.Context, p httpapi.GetAgentChannelAccountsParams) {
+	s.channel.GetAgentChannelAccounts(c, p)
+}
+func (s *Server) PostAgentChannelAccounts(c *gin.Context) {
+	s.channel.PostAgentChannelAccounts(c)
+}
+func (s *Server) GetContentLicenses(c *gin.Context, p httpapi.GetContentLicensesParams) {
+	s.channel.GetContentLicenses(c, p)
+}
+func (s *Server) PostContentLicense(c *gin.Context, id string) {
+	s.channel.PostContentLicense(c, id)
+}
+func (s *Server) PostContentLicenseRevoke(c *gin.Context, id string) {
+	s.channel.PostContentLicenseRevoke(c, id)
+}
+func (s *Server) GetContentPool(c *gin.Context, p httpapi.GetContentPoolParams) {
+	s.channel.GetContentPool(c, p)
+}
+func (s *Server) GetAgentContentPool(c *gin.Context, p httpapi.GetAgentContentPoolParams) {
+	s.channel.GetAgentContentPool(c, p)
+}
+func (s *Server) GetDistributionTasks(c *gin.Context, p httpapi.GetDistributionTasksParams) {
+	s.channel.GetDistributionTasks(c, p)
+}
+func (s *Server) PostDistributionTasks(c *gin.Context) {
+	s.channel.PostDistributionTasks(c)
+}
+func (s *Server) PostAgentDistributionTasks(c *gin.Context) {
+	s.channel.PostAgentDistributionTasks(c)
+}
+func (s *Server) GetDistributionTask(c *gin.Context, id string) {
+	s.channel.GetDistributionTask(c, id)
+}
+func (s *Server) PatchDistributionTask(c *gin.Context, id string) {
+	s.channel.PatchDistributionTask(c, id)
+}
+func (s *Server) PostDistributionTaskSubmit(c *gin.Context, id string) {
+	s.channel.PostDistributionTaskSubmit(c, id)
+}
+func (s *Server) PostDistributionTaskWithdraw(c *gin.Context, id string) {
+	s.channel.PostDistributionTaskWithdraw(c, id)
+}
+func (s *Server) PostDistributionTaskManualPublish(c *gin.Context, id string) {
+	s.channel.PostDistributionTaskManualPublish(c, id)
+}
+func (s *Server) GetDistributionTaskAttribution(c *gin.Context, id string) {
+	s.channel.GetDistributionTaskAttribution(c, id)
+}
+func (s *Server) GetAdminDistributionTasks(c *gin.Context, p httpapi.GetAdminDistributionTasksParams) {
+	s.channel.GetAdminDistributionTasks(c, p)
+}
+func (s *Server) PostAdminDistributionTaskApprove(c *gin.Context, id string) {
+	s.channel.PostAdminDistributionTaskApprove(c, id)
+}
+func (s *Server) PostAdminDistributionTaskReject(c *gin.Context, id string) {
+	s.channel.PostAdminDistributionTaskReject(c, id)
+}
+
+// ---- AI 与知识库模块转发 ----
+
+func (s *Server) PostAiAdvice(c *gin.Context) { s.ai.PostAiAdvice(c) }
+func (s *Server) GetAiAdvice(c *gin.Context, p httpapi.GetAiAdviceParams) {
+	s.ai.GetAiAdvice(c, p)
+}
+func (s *Server) GetAiAdviceDetail(c *gin.Context, id string)    { s.ai.GetAiAdviceDetail(c, id) }
+func (s *Server) PostAiAdviceApprove(c *gin.Context, id string)  { s.ai.PostAiAdviceApprove(c, id) }
+func (s *Server) PostAiAdviceReject(c *gin.Context, id string)   { s.ai.PostAiAdviceReject(c, id) }
+func (s *Server) PostAiAdviceFeedback(c *gin.Context, id string) { s.ai.PostAiAdviceFeedback(c, id) }
+func (s *Server) GetAiStatus(c *gin.Context)                     { s.ai.GetAiStatus(c) }
+func (s *Server) GetKnowledgeEntries(c *gin.Context, p httpapi.GetKnowledgeEntriesParams) {
+	s.ai.GetKnowledgeEntries(c, p)
+}
+func (s *Server) GetAdminKnowledgeEntries(c *gin.Context, p httpapi.GetAdminKnowledgeEntriesParams) {
+	s.ai.GetAdminKnowledgeEntries(c, p)
+}
+func (s *Server) PostAdminKnowledgeEntries(c *gin.Context) { s.ai.PostAdminKnowledgeEntries(c) }
+func (s *Server) PostAdminKnowledgeEntryReview(c *gin.Context, id string) {
+	s.ai.PostAdminKnowledgeEntryReview(c, id)
+}
+func (s *Server) PostAdminKnowledgeEntryPublish(c *gin.Context, id string) {
+	s.ai.PostAdminKnowledgeEntryPublish(c, id)
+}
+func (s *Server) PostAdminKnowledgeEntryArchive(c *gin.Context, id string) {
+	s.ai.PostAdminKnowledgeEntryArchive(c, id)
 }

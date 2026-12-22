@@ -316,6 +316,7 @@ type ShareCardData struct {
 	MerchantID string
 	SessionID  *string
 	ContentID  *string
+	DishID     *string
 }
 
 // ShareResolveData 是分享 token 解析结果（服务层）。

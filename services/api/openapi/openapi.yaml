@@ -3967,6 +3967,43 @@ paths:
           $ref: "#/components/responses/InternalError"
         "501":
           $ref: "#/components/responses/NotImplemented"
+  /v1/share-cards:
+    post:
+      operationId: postShareCards
+      tags:
+        - channel
+      summary: 生成分享卡/海报素材（按场次/菜品/内容）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShareCardRequest"
+      responses:
+        "201":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShareCard"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
   /v1/share-cards/{token}/resolve:
     post:
       operationId: postShareCardResolve
@@ -8652,12 +8689,70 @@ paths:
           $ref: "#/components/responses/InternalError"
         "501":
           $ref: "#/components/responses/NotImplemented"
+  /v1/knowledge/entries:
+    get:
+      operationId: getKnowledgeEntries
+      tags:
+        - ai
+      summary: 已发布知识条目列表（跨商户聚合脱敏）
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          description: 页码（默认 1）
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+          description: 每页条数（默认 20，最大 100）
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 分类筛选
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageOfKnowledgeEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
   /v1/ai/advice:
     post:
       operationId: postAiAdvice
       tags:
         - ai
       summary: 创建 AI 建议生成任务（202 {job_id,status}）
+      description: >-
+        受理后写入 generation_job（queued）与 outbox 任务，异步生成并落库 ai_advice；降级时
+        output.degraded=true 且 output.notice 说明，输出必须包含 evidence_window 与 uncertainty_note。
       requestBody:
         required: true
         content:
@@ -9144,6 +9239,7 @@ components:
         - pending_review
         - approved
         - rejected
+        - ready
         - published
         - withdrawn
         - failed
@@ -11126,6 +11222,9 @@ components:
         content_id:
           type: string
           description: 内容 ID
+        dish_id:
+          type: string
+          description: 菜品 ID（可选，按菜品生成分享卡）
         channel:
           type: string
           description: 渠道
@@ -11144,6 +11243,9 @@ components:
         session_id:
           type: string
           description: 场次 ID
+        dish_id:
+          type: string
+          description: 菜品 ID
         image_url:
           type: string
           description: 分享卡图片 URL
@@ -11337,7 +11439,10 @@ components:
       properties:
         code:
           type: string
-          description: 渠道编码（wechat_miniapp/wechat_oa/douyin/...）
+          description: 渠道编码（mock/wechat/douyin/kuaishou/meituan）
+        provider:
+          type: string
+          description: 渠道标识（与 code 一致；对应 channel.provider）
         name:
           type: string
           description: 渠道名称
@@ -11346,7 +11451,7 @@ components:
           properties:
             login:
               type: boolean
-              description: 是否支持登录
+              description: 是否支持登录（仅 production/sandbox 为 true）
             bind:
               type: boolean
               description: 是否支持身份绑定
@@ -11369,9 +11474,17 @@ components:
             - booking
             - content_publish
             - distribution
+        capability_details:
+          type: object
+          description: 六类能力（login/share/payment/refund/publish/analytics）逐项状态与说明（架构 §4.7）
+          additionalProperties:
+            $ref: "#/components/schemas/ChannelCapabilityDetail"
+        is_external:
+          type: boolean
+          description: 是否外部渠道（受 channel.external 开关约束）
         enabled:
           type: boolean
-          description: 渠道总开关（功能开关 + 渠道状态）
+          description: 渠道总开关（功能开关 + 渠道状态 + 是否存在可用能力）
         status:
           $ref: "#/components/schemas/ChannelStatus"
         note:
@@ -11382,6 +11495,22 @@ components:
         - name
         - capabilities
         - enabled
+        - status
+    ChannelCapabilityDetail:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - unsupported
+            - unauthorized
+            - sandbox
+            - production
+          description: 能力状态：unsupported/unauthorized 不可用；sandbox/production 可用
+        notes:
+          type: string
+          description: 状态说明（未授权原因、是否模拟等）
+      required:
         - status
     ChannelAccount:
       type: object
@@ -11430,6 +11559,9 @@ components:
           enum:
             - authorized
             - revoked
+            - unauthorized
+            - pending
+            - expired
         authorized_at:
           type: string
           description: 授权时间（RFC3339 UTC）
@@ -11552,6 +11684,28 @@ components:
         reject_reason:
           type: string
           description: 驳回原因
+        approval_status:
+          type: string
+          enum:
+            - pending
+            - approved
+            - rejected
+          description: 审批状态
+        attribution:
+          type: object
+          description: 归因参数（task_id/share_token/landing_url/utm 等）
+          additionalProperties: true
+        published_at:
+          type: string
+          description: 实际发布时间（RFC3339 UTC）
+          format: date-time
+        error_message:
+          type: string
+          description: 失败原因
+        retry_count:
+          type: integer
+          description: 重试次数
+          minimum: 0
       required:
         - id
         - content_id
@@ -11583,6 +11737,9 @@ components:
           type: string
           description: 计划发布时间（RFC3339 UTC）
           format: date-time
+        license_id:
+          type: string
+          description: 指定内容授权 ID（可选；缺省按内容与账号归属自动匹配有效授权）
       required:
         - content_id
         - channel_account_id
@@ -11636,6 +11793,12 @@ components:
           type: string
           description: 更新时间（RFC3339 UTC）
           format: date-time
+        available:
+          type: boolean
+          description: 是否存在可用归因事件数据；false 表示数据缺失（不编造计数）
+        note:
+          type: string
+          description: 数据说明/缺失原因
       required:
         - task_id
     Agent:
@@ -12952,9 +13115,10 @@ components:
             - material
             - business
             - city
+            - knowledge
         task_type:
           type: string
-          description: 任务类型（如 dish_recommendation、pricing、content_draft）
+          description: 任务类型（material.copywriting|poster_copy|short_video_script|live_outline；business.prep_forecast|publish_timing|trial_suggestion；city.recommendation|content_plan|training_task；knowledge.summarize）
         scope_type:
           type: string
           enum:
@@ -13000,6 +13164,7 @@ components:
             - material
             - business
             - city
+            - knowledge
         task_type:
           type: string
           description: 任务类型
@@ -13034,6 +13199,12 @@ components:
         sample_size:
           type: integer
           description: 样本量
+        uncertainty_note:
+          type: string
+          description: 不确定性说明（输出必含；降级时为模板化提示）
+        degraded:
+          type: boolean
+          description: 是否处于降级模式（AI 未配置/调用失败/输出校验失败时 output.degraded=true）
         confidence:
           type: string
           enum:
@@ -13091,6 +13262,15 @@ components:
         provider:
           type: string
           description: 当前提供方
+        configured:
+          type: boolean
+          description: 是否已配置 AI 模型
+        degraded:
+          type: boolean
+          description: 是否处于降级模式（未配置时恒为 true）
+        reason:
+          type: string
+          description: 降级/禁用原因
         assistants:
           type: object
           properties:

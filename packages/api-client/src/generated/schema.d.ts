@@ -1346,6 +1346,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/share-cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 生成分享卡/海报素材（按场次/菜品/内容） */
+        post: operations["postShareCards"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/share-cards/{token}/resolve": {
         parameters: {
             query?: never;
@@ -2811,6 +2828,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/knowledge/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 已发布知识条目列表（跨商户聚合脱敏） */
+        get: operations["getKnowledgeEntries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ai/advice": {
         parameters: {
             query?: never;
@@ -2821,7 +2855,10 @@ export interface paths {
         /** AI 建议列表（scope_type/scope_id/assistant_type/status） */
         get: operations["getAiAdvice"];
         put?: never;
-        /** 创建 AI 建议生成任务（202 {job_id,status}） */
+        /**
+         * 创建 AI 建议生成任务（202 {job_id,status}）
+         * @description 受理后写入 generation_job（queued）与 outbox 任务，异步生成并落库 ai_advice；降级时 output.degraded=true 且 output.notice 说明，输出必须包含 evidence_window 与 uncertainty_note。
+         */
         post: operations["postAiAdvice"];
         delete?: never;
         options?: never;
@@ -3019,7 +3056,7 @@ export interface components {
          * @description 分发任务状态
          * @enum {string}
          */
-        DistributionTaskStatus: "draft" | "pending_review" | "approved" | "rejected" | "published" | "withdrawn" | "failed";
+        DistributionTaskStatus: "draft" | "pending_review" | "approved" | "rejected" | "ready" | "published" | "withdrawn" | "failed";
         /**
          * @description 渠道/城市状态
          * @enum {string}
@@ -4343,6 +4380,8 @@ export interface components {
             session_id?: string;
             /** @description 内容 ID */
             content_id?: string;
+            /** @description 菜品 ID（可选，按菜品生成分享卡） */
+            dish_id?: string;
             /** @description 渠道 */
             channel?: string;
         };
@@ -4356,6 +4395,8 @@ export interface components {
             merchant_id: string;
             /** @description 场次 ID */
             session_id?: string;
+            /** @description 菜品 ID */
+            dish_id?: string;
             /** @description 分享卡图片 URL */
             image_url?: string;
             /** @description 落地页 URL */
@@ -4494,12 +4535,14 @@ export interface components {
             parent_id?: string;
         };
         ChannelCapability: {
-            /** @description 渠道编码（wechat_miniapp/wechat_oa/douyin/...） */
+            /** @description 渠道编码（mock/wechat/douyin/kuaishou/meituan） */
             code: string;
+            /** @description 渠道标识（与 code 一致；对应 channel.provider） */
+            provider?: string;
             /** @description 渠道名称 */
             name: string;
             capabilities: {
-                /** @description 是否支持登录 */
+                /** @description 是否支持登录（仅 production/sandbox 为 true） */
                 login: boolean;
                 /** @description 是否支持身份绑定 */
                 bind: boolean;
@@ -4512,11 +4555,26 @@ export interface components {
                 /** @description 是否支持分发 */
                 distribution: boolean;
             };
-            /** @description 渠道总开关（功能开关 + 渠道状态） */
+            /** @description 六类能力（login/share/payment/refund/publish/analytics）逐项状态与说明（架构 §4.7） */
+            capability_details?: {
+                [key: string]: components["schemas"]["ChannelCapabilityDetail"];
+            };
+            /** @description 是否外部渠道（受 channel.external 开关约束） */
+            is_external?: boolean;
+            /** @description 渠道总开关（功能开关 + 渠道状态 + 是否存在可用能力） */
             enabled: boolean;
             status: components["schemas"]["ChannelStatus"];
             /** @description 说明 */
             note?: string;
+        };
+        ChannelCapabilityDetail: {
+            /**
+             * @description 能力状态：unsupported/unauthorized 不可用；sandbox/production 可用
+             * @enum {string}
+             */
+            status: "unsupported" | "unauthorized" | "sandbox" | "production";
+            /** @description 状态说明（未授权原因、是否模拟等） */
+            notes?: string;
         };
         ChannelAccount: {
             /**
@@ -4550,7 +4608,7 @@ export interface components {
             /** @enum {string} */
             status: "pending_auth" | "active" | "revoked" | "expired";
             /** @enum {string} */
-            auth_status?: "authorized" | "revoked";
+            auth_status?: "authorized" | "revoked" | "unauthorized" | "pending" | "expired";
             /**
              * Format: date-time
              * @description 授权时间（RFC3339 UTC）
@@ -4650,6 +4708,24 @@ export interface components {
             reviewed_at?: string;
             /** @description 驳回原因 */
             reject_reason?: string;
+            /**
+             * @description 审批状态
+             * @enum {string}
+             */
+            approval_status?: "pending" | "approved" | "rejected";
+            /** @description 归因参数（task_id/share_token/landing_url/utm 等） */
+            attribution?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: date-time
+             * @description 实际发布时间（RFC3339 UTC）
+             */
+            published_at?: string;
+            /** @description 失败原因 */
+            error_message?: string;
+            /** @description 重试次数 */
+            retry_count?: number;
         };
         DistributionTaskRequest: {
             /**
@@ -4673,6 +4749,8 @@ export interface components {
              * @description 计划发布时间（RFC3339 UTC）
              */
             scheduled_at?: string;
+            /** @description 指定内容授权 ID（可选；缺省按内容与账号归属自动匹配有效授权） */
+            license_id?: string;
         };
         ManualPublishRequest: {
             /** @description 渠道侧发布 ID */
@@ -4710,6 +4788,10 @@ export interface components {
              * @description 更新时间（RFC3339 UTC）
              */
             updated_at?: string;
+            /** @description 是否存在可用归因事件数据；false 表示数据缺失（不编造计数） */
+            available?: boolean;
+            /** @description 数据说明/缺失原因 */
+            note?: string;
         };
         Agent: {
             /**
@@ -5646,8 +5728,8 @@ export interface components {
         };
         AiAdviceRequest: {
             /** @enum {string} */
-            assistant_type: "material" | "business" | "city";
-            /** @description 任务类型（如 dish_recommendation、pricing、content_draft） */
+            assistant_type: "material" | "business" | "city" | "knowledge";
+            /** @description 任务类型（material.copywriting|poster_copy|short_video_script|live_outline；business.prep_forecast|publish_timing|trial_suggestion；city.recommendation|content_plan|training_task；knowledge.summarize） */
             task_type: string;
             /** @enum {string} */
             scope_type: "merchant" | "city" | "platform";
@@ -5680,7 +5762,7 @@ export interface components {
              */
             updated_at?: string;
             /** @enum {string} */
-            assistant_type: "material" | "business" | "city";
+            assistant_type: "material" | "business" | "city" | "knowledge";
             /** @description 任务类型 */
             task_type: string;
             /** @description 范围类型 */
@@ -5706,6 +5788,10 @@ export interface components {
             };
             /** @description 样本量 */
             sample_size?: number;
+            /** @description 不确定性说明（输出必含；降级时为模板化提示） */
+            uncertainty_note?: string;
+            /** @description 是否处于降级模式（AI 未配置/调用失败/输出校验失败时 output.degraded=true） */
+            degraded?: boolean;
             /** @enum {string} */
             confidence?: "low" | "medium" | "high";
             /** @description AI 提供方 */
@@ -5732,6 +5818,12 @@ export interface components {
             status: "ok" | "degraded" | "disabled";
             /** @description 当前提供方 */
             provider?: string;
+            /** @description 是否已配置 AI 模型 */
+            configured?: boolean;
+            /** @description 是否处于降级模式（未配置时恒为 true） */
+            degraded?: boolean;
+            /** @description 降级/禁用原因 */
+            reason?: string;
             assistants: {
                 /** @description 可用 */
                 material: boolean;
@@ -9325,6 +9417,39 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableEntity"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    postShareCards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareCardRequest"];
+            };
+        };
+        responses: {
+            /** @description 创建成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareCard"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
@@ -12957,6 +13082,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsOverviewResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableEntity"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    getKnowledgeEntries: {
+        parameters: {
+            query?: {
+                /** @description 页码（默认 1） */
+                page?: number;
+                /** @description 每页条数（默认 20，最大 100） */
+                page_size?: number;
+                /** @description 分类筛选 */
+                category?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageOfKnowledgeEntry"];
                 };
             };
             400: components["responses"]["BadRequest"];

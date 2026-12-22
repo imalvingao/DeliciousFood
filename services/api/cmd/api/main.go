@@ -83,6 +83,11 @@ func run() error {
 			S3AccessKey:   cfg.S3AccessKey,
 			S3SecretKey:   cfg.S3SecretKey,
 			PublicBaseURL: cfg.PublicBaseURL,
+			AIProvider:    cfg.AIProvider,
+			AIAPIBase:     cfg.AIAPIBase,
+			AIAPIKey:      cfg.AIAPIKey,
+			AIModel:       cfg.AIModel,
+			AIDailyQuota:  cfg.AIDailyQuota,
 		})
 		deps.Server = srvDeps
 		deps.BlobStore = srvDeps.BlobStore()

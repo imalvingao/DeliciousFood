@@ -21,6 +21,7 @@ type ShareCardInput struct {
 	MerchantID string
 	SessionID  string
 	ContentID  string
+	DishID     string
 	Channel    string
 }
 
@@ -168,6 +169,20 @@ func (s *Service) CreateShareCard(ctx context.Context, actor Actor, access *user
 		}
 		contentID = &cid
 	}
+	var dishID *string
+	if did := strings.TrimSpace(in.DishID); did != "" {
+		if s.trade == nil {
+			return nil, apperr.Internal("")
+		}
+		dish, err := s.trade.GetDishByID(ctx, did)
+		if err != nil {
+			return nil, dbErr(err)
+		}
+		if dish == nil || dish.MerchantID != merchantID {
+			return nil, apperr.NotFound("菜品不存在")
+		}
+		dishID = &did
+	}
 	channel := strings.TrimSpace(in.Channel)
 	if channel == "" {
 		channel = "wechat"
@@ -188,6 +203,9 @@ func (s *Service) CreateShareCard(ctx context.Context, actor Actor, access *user
 	if contentID != nil {
 		payload["content_id"] = *contentID
 	}
+	if dishID != nil {
+		payload["dish_id"] = *dishID
+	}
 	token, err := storage.SignShareToken(s.shareSecret, payload)
 	if err != nil {
 		return nil, apperr.Internal("")
@@ -196,7 +214,7 @@ func (s *Service) CreateShareCard(ctx context.Context, actor Actor, access *user
 	imageURL := s.publicBase + "/share/cards/" + token + ".png"
 	txErr := s.withTx(ctx, func(tx *gorm.DB) error {
 		ev := actor.event("merchant", merchantID, "share_card.create", "share_card", truncateTarget(token), nil, map[string]any{
-			"merchant_id": merchantID, "session_id": sessionID, "content_id": contentID,
+			"merchant_id": merchantID, "session_id": sessionID, "content_id": contentID, "dish_id": dishID,
 			"channel": channel, "sharer_ref": sharerRef, "expires_at": expires,
 		})
 		return audit.Record(ctx, tx, ev)
@@ -206,7 +224,7 @@ func (s *Service) CreateShareCard(ctx context.Context, actor Actor, access *user
 	}
 	return &ShareCardData{
 		Token: token, ExpiresAt: expires, LandingURL: landingURL, ImageURL: imageURL,
-		MerchantID: merchantID, SessionID: sessionID, ContentID: contentID,
+		MerchantID: merchantID, SessionID: sessionID, ContentID: contentID, DishID: dishID,
 	}, nil
 }
 
@@ -222,6 +240,7 @@ func (s *Service) ResolveShareToken(_ context.Context, token string) ShareResolv
 	}
 	sid := payloadString(payload, "session_id", "sid")
 	cid := payloadString(payload, "content_id", "cid")
+	did := payloadString(payload, "dish_id", "dish")
 	rid := payloadString(payload, "sharer_ref", "rid")
 	ch := payloadString(payload, "channel_id", "ch")
 	source := payloadString(payload, "source")
@@ -236,6 +255,9 @@ func (s *Service) ResolveShareToken(_ context.Context, token string) ShareResolv
 	}
 	if cid != "" {
 		attr["content_id"] = cid
+	}
+	if did != "" {
+		attr["dish_id"] = did
 	}
 	return ShareResolveData{
 		Valid: true, MerchantID: mid, SessionID: sid, ContentID: cid,
