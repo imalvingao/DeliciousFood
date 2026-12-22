@@ -13,6 +13,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/audit"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"
@@ -97,11 +98,22 @@ type Service struct {
 	gateways  map[string]Gateway
 
 	refundSuccessHook RefundSuccessHook
+	reviewLoader      BookingReviewLoader
+}
+
+// BookingReviewLoader 按订单加载评价（由 social 域实现，组合根注入）。
+type BookingReviewLoader interface {
+	GetBookingReview(ctx context.Context, bookingID string) (*httpapi.Review, error)
 }
 
 // SetRefundSuccessHook 注册退款成功事务内钩子（可选；由组合根注入计费联动）。
 func (s *Service) SetRefundSuccessHook(h RefundSuccessHook) {
 	s.refundSuccessHook = h
+}
+
+// SetBookingReviewLoader 注册订单评价加载器（可选；由组合根注入 social 域实现）。
+func (s *Service) SetBookingReviewLoader(l BookingReviewLoader) {
+	s.reviewLoader = l
 }
 
 // NewService 构造领域服务。
@@ -316,6 +328,7 @@ type CreateBookingView struct {
 	Payment                       *Payment
 	Refunds                       []Refund
 	Redemption                    *Redemption
+	Review                        *httpapi.Review
 	ChangeAcknowledgementRequired bool
 }
 
@@ -702,7 +715,18 @@ func (s *Service) GetBookingView(ctx context.Context, access Access, bookingID s
 	if !canViewBooking(access, b) {
 		return nil, apperr.Forbidden("没有操作权限")
 	}
-	return s.buildBookingView(ctx, b)
+	view, err := s.buildBookingView(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	if s.reviewLoader != nil {
+		review, err := s.reviewLoader.GetBookingReview(ctx, b.ID)
+		if err != nil {
+			return nil, dberr.Map(err, "", "")
+		}
+		view.Review = review
+	}
+	return view, nil
 }
 
 func canViewBooking(access Access, b *Booking) bool {

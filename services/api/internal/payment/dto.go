@@ -222,7 +222,11 @@ func BookingDetailDTO(view CreateBookingView) httpapi.BookingDetail {
 		refunds = append(refunds, RefundDTO(r))
 	}
 	detail.Refunds = &refunds
-	detail.Review = nullableNull[httpapi.Review]()
+	if view.Review != nil {
+		detail.Review = nullableWithValue(*view.Review)
+	} else {
+		detail.Review = nullableNull[httpapi.Review]()
+	}
 	return detail
 }
 

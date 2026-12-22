@@ -149,6 +149,8 @@ func NewServer(deps ServerDeps) *Server {
 		PublicBaseURL: deps.PublicBaseURL,
 		Access:        userSvc,
 	})
+	// 订单详情聚合需要回显评价：由 social 域提供按订单查询评价的实现。
+	paymentSvc.SetBookingReviewLoader(socialSvc)
 	// 渠道矩阵与分发域（T18）：适配器边界、内容授权、分发任务状态机与归因。
 	channelSvc := channel.NewService(channel.NewRepo(deps.DB), deps.DB, clk, channel.Options{
 		Flags:         flags,
