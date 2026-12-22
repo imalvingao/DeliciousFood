@@ -7,6 +7,7 @@ import Notice from '../../../components/Notice';
 import RouteGuard from '../../../components/RouteGuard';
 import {
   BOOKING_STATUS_LABELS,
+  REDEEM_CODE_MAX_LENGTH,
   REFUND_STATUS_LABELS,
   SLOT_STATUS_LABELS,
   buildRedeemRequest,
@@ -314,6 +315,7 @@ function OrdersContent() {
           onChange={setRedeemCode}
           placeholder="输入 booking_no 或 redeem_token"
           testId="redeem-code-input"
+          maxLength={REDEEM_CODE_MAX_LENGTH}
         />
         <View className="merchant-actions">
           <AppButton

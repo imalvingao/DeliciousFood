@@ -6,7 +6,13 @@ import FieldInput from '../../../components/FieldInput';
 import MerchantPageShell from '../../../components/MerchantPageShell';
 import Notice from '../../../components/Notice';
 import RouteGuard from '../../../components/RouteGuard';
-import { BOOKING_STATUS_LABELS, buildRedeemRequest, formatDateTime, statusLabel } from '../../../config/merchant';
+import {
+  BOOKING_STATUS_LABELS,
+  REDEEM_CODE_MAX_LENGTH,
+  buildRedeemRequest,
+  formatDateTime,
+  statusLabel,
+} from '../../../config/merchant';
 import { getRoute } from '../../../config/routes';
 import { useAuth } from '../../../services/auth-context';
 import {
@@ -124,6 +130,7 @@ function RedeemContent() {
           onChange={setCode}
           placeholder="请输入 booking_no 或 redeem_token"
           testId="redeem-code-input"
+          maxLength={REDEEM_CODE_MAX_LENGTH}
         />
         <View className="merchant-actions">
           <AppButton

@@ -16,6 +16,9 @@ import { redirectTo } from '../mocks/taro';
 import { renderWithAuth } from './helpers';
 import { loginAsOwner, seedOrderMock, seedSessionMock, seedTimeSlotMock } from './merchant-helpers';
 
+// 与后端 redeem_token 实际长度一致：base64url 负载 + "." + 64 位十六进制签名 = 145 字符。
+const LONG_REDEEM_TOKEN = `${'p'.repeat(80)}.${'a'.repeat(64)}`;
+
 function changeInput(label: string, value: string): void {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
@@ -154,6 +157,27 @@ describe('商户订单管理页（组件）', () => {
       expect(redeemMerchant).toHaveBeenCalledWith({ redeem_token: 'token.sig' });
     });
   });
+
+  it('快速核销：145 字符 redeem_token 输入不被截断并完整提交', async () => {
+    loginAsOwner();
+    seedSessionMock();
+    seedOrderMock({ id: 'booking-long', booking_no: 'BK_LONG_TOKEN', status: 'confirmed' });
+    merchantState.redeemTokens.set(LONG_REDEEM_TOKEN, 'BK_LONG_TOKEN');
+    renderWithAuth(<MerchantOrdersPage />);
+    await screen.findByTestId('orders-list');
+
+    const input = screen.getByLabelText('核销码或订单号') as HTMLInputElement;
+    expect(LONG_REDEEM_TOKEN).toHaveLength(145);
+    expect(input.maxLength).toBeGreaterThanOrEqual(LONG_REDEEM_TOKEN.length);
+
+    changeInput('核销码或订单号', LONG_REDEEM_TOKEN);
+    expect(input.value).toBe(LONG_REDEEM_TOKEN);
+
+    fireEvent.click(screen.getByTestId('redeem-submit'));
+    const success = await screen.findByTestId('orders-redeem-success');
+    expect(success.textContent).toContain('核销成功');
+    expect(redeemMerchant).toHaveBeenCalledWith({ redeem_token: LONG_REDEEM_TOKEN });
+  });
 });
 
 describe('商户核销页（组件）', () => {
@@ -189,6 +213,29 @@ describe('商户核销页（组件）', () => {
     fireEvent.click(screen.getByTestId('redeem-submit'));
     await screen.findByTestId('redeem-success-card');
     expect(redeemMerchant).toHaveBeenLastCalledWith({ redeem_token: 'tok.sig' });
+  });
+
+  it('145 字符 redeem_token 输入不被截断，查询与核销均完整提交', async () => {
+    loginAsOwner();
+    seedOrderMock({ id: 'booking-long', booking_no: 'BK_LONG_TOKEN', status: 'confirmed' });
+    merchantState.redeemTokens.set(LONG_REDEEM_TOKEN, 'BK_LONG_TOKEN');
+    renderWithAuth(<MerchantRedeemPage />);
+    await screen.findByTestId('merchant-redeem-page');
+
+    const input = screen.getByLabelText('订单号或核销凭证') as HTMLInputElement;
+    expect(LONG_REDEEM_TOKEN).toHaveLength(145);
+    expect(input.maxLength).toBeGreaterThanOrEqual(LONG_REDEEM_TOKEN.length);
+
+    changeInput('订单号或核销凭证', LONG_REDEEM_TOKEN);
+    expect(input.value).toBe(LONG_REDEEM_TOKEN);
+
+    fireEvent.click(screen.getByTestId('redeem-lookup'));
+    const lookupCard = await screen.findByTestId('redeem-lookup-card');
+    expect(lookupCard.textContent).toContain('BK_LONG_TOKEN');
+
+    fireEvent.click(screen.getByTestId('redeem-submit'));
+    await screen.findByTestId('redeem-success-card');
+    expect(redeemMerchant).toHaveBeenLastCalledWith({ redeem_token: LONG_REDEEM_TOKEN });
   });
 
   it('重复核销：409 ALREADY_REDEEMED 展示已核销提示', async () => {

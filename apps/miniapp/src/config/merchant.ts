@@ -231,6 +231,9 @@ export function validateSessionDraft(input: {
   return errors;
 }
 
+/** 核销凭证 redeem_token 实际长度约 145 字符（base64url 负载 + . + 64 位签名），输入框需放宽 Taro 默认 140 字符上限。 */
+export const REDEEM_CODE_MAX_LENGTH = 2048;
+
 /** 核销输入识别：含单个点号且非空视为核销凭证（redeem_token），否则按订单号提交。 */
 export function buildRedeemRequest(input: string): { booking_no?: string; redeem_token?: string } {
   const value = input.trim();
