@@ -1,0 +1,150 @@
+# apps/miniapp 小程序端（T03 + T08 + T13）
+
+Taro 4.3.3 + React 18 + TypeScript 18，`weapp` 为主构建、`h5` 为预览/自动化测试（Taro H5 browser 路由）。所有接口统一经 `packages/api-client` 发出，页面内禁止直接 `fetch` / `Taro.request` 或硬编码接口路径。
+
+## 已交付功能（T08）
+
+| 模块 | 实现位置 | 说明 |
+|---|---|---|
+| 登录/授权面板 | `src/components/LoginPanel.tsx` | 账号密码（`provider=password`）、Mock 授权（`mock`）、微信授权（`wechat_miniapp`）；`GET /v1/channels` 返回 501 时提示渠道能力暂不可用，不阻断密码登录 |
+| 登录态上下文 | `src/services/auth-context.tsx` | `POST /v1/auth/login` → 令牌写入 `df_auth_token` → `GET /v1/auth/me` 恢复用户/角色/商户上下文；401 自动清会话；退出调用 `POST /v1/auth/logout` 并清理本地令牌 |
+| 角色入口分流 | `src/config/roles.ts`、`src/components/RouteGuard.tsx` | 顾客端 `pages/customer/*` 与商户工作台 `pages/merchant/*` 分流；受保护页未登录跳转对应登录入口并携带 `redirect`；无商户角色仅展示申请入驻提示；商户页按 `merchant_owner` / `merchant_staff` 角色与权限过滤，不展示无权限入口 |
+| 顾客端首页 | `src/pages/customer/home/index.tsx` | 展示产品名称占位“夜宵共创”、SaaS 日费口径（6.60 元 / 有效营业日 = 660 分）与 `/healthz` 连通性；未登录提供 `login-entry`；已登录展示资料、顾客导航、个人中心入口与退出登录；仅具备商户上下文时展示商户工作台入口 |
+| 个人中心 | `src/pages/customer/profile/index.tsx` | 账号资料（昵称/用户 ID/脱敏手机号/状态/角色）、我的订单入口（`pages/customer/bookings/index`）、我的提议入口（`pages/customer/ideas/index`）、商户入口或无商户角色提示、登录方式管理与退出登录 |
+| 身份绑定/解绑 | `src/components/IdentityPanel.tsx`、`src/services/auth.ts` | `GET /v1/auth/identities`、`POST /v1/auth/bind`（必须显式 `confirm_merge: true`）、`DELETE /v1/auth/identities/{id}`；不自动合并其他账号身份；仅剩一种登录方式时禁止解绑 |
+| 商户登录页 | `src/pages/merchant/login/index.tsx` | 未登录显示登录面板；已登录有商户权限显示进入工作台/退出；无商户角色仅显示申请入驻提示，无任何工作台入口或菜单 |
+| 商户工作台首页 | `src/pages/merchant/dashboard/index.tsx` | 展示商户上下文、角色（商户老板/店员）、生效权限与按权限过滤的功能入口（场次编辑、场次素材、订单管理、核销、退款处理、提议管理、评价回复、营业日账单），支持切换顾客端与退出 |
+| 营业日账单 | `src/pages/merchant/bills/index.tsx` | 展示 `saas_day_fee` 计费标准（6.60 元 / 有效营业日，660 分，按 `tariff_version` 版本计费）；`GET /v1/merchant/bills` 返回 501 时展示“账单明细暂未开放”降级提示，不展示 9.9 元 / 990 分 / 首期免费等旧口径 |
+| 占位页面 | `src/components/RoutePlaceholder.tsx` | 按架构 §8.2 预置顾客端/商户端路由，均接入 `RouteGuard`，供 T12/T13 等后续任务实现 |
+
+## 已交付功能（T13 商户工作台全流程）
+
+| 模块 | 实现位置 | 说明 |
+|---|---|---|
+| 场次管理 | `src/pages/merchant/session-edit/index.tsx`、`src/services/merchant-trade.ts` | 场次列表/新建空白草稿/复制最近已发布场次（服务端次日起）、编辑标题/营业日/开始结束时间/地址/经纬度/备注、菜品库选品与价格数量、时段容量、保存草稿、发布校验与发布；地址变更/取消营业日走后端批量通知与退款链路 |
+| 场次素材与分享 | `src/pages/merchant/session-media/index.tsx`、`src/services/merchant-content.ts`、`src/services/miniapp-api.ts` | 本地文件选择/字节读取、预签名直传、SHA-256 校验完成上传、素材列表与小图/视频预览、生成海报与分享卡并解析分享 token；原始二进制传输封装在 `miniapp-api.ts` |
+| 订单与备菜 | `src/pages/merchant/orders/index.tsx`、`src/config/merchant.ts` | 按状态筛选订单、确认订单、查看订单详情；按场次查看备菜汇总（菜品数量/总份数）与时段容量、调整时段容量；切换场次时清理旧汇总并用请求序号防过期响应覆盖 |
+| 核销 | `src/pages/merchant/redeem/index.tsx` | 输入 `booking_no` 或单点号 `redeem_token` 核销；重复核销 409 `ALREADY_REDEEMED` 展示“订单已核销，不可重复核销”；并发防重复提交（按钮 busy + ref 锁）并展示已核销提示 |
+| 退款处理 | `src/pages/merchant/refunds/index.tsx` | 按订单号/状态查询可退款订单并发起退款，展示退款中/已退款/失败结果；已核销订单不可退款（403）错误归一化展示 |
+| 地点变更通知与取消营业 | `src/pages/merchant/session-edit/index.tsx`、`src/pages/merchant/orders/index.tsx` | 场次地址变更提示并展示受影响订单自动退款结果；取消营业日批量退款结果与提示 |
+| 商户看板 | `src/pages/merchant/dashboard/index.tsx` | 展示商户上下文、角色与权限过滤入口；调用 `GET /v1/merchant/dashboard` 展示指标；接口返回 501 时降级展示“经营看板暂未开放”提示（`dashboard-unavailable-notice`），不阻断其他入口 |
+| 提议管理 | `src/pages/merchant/ideas/index.tsx` | 列表/状态筛选、查看提议、回复、接受并发布为场次（含列表刷新与错误展示） |
+| 评价回复 | `src/pages/merchant/reviews/index.tsx` | 商户评价列表、查看评分/内容、提交回复并展示成功/错误提示 |
+| 共享组件与规则 | `src/components/MerchantPageShell.tsx`、`src/components/FieldInput.tsx`、`src/config/merchant.ts` | 统一商户页面加载/错误/成功提示壳层，表单字段组件；状态中文标签、分转元、UTC 时间格式化/严格解析、草稿校验、核销输入识别、指标格式化、人数汇总等纯函数及单测 |
+
+## 路由与访问控制
+
+路由清单定义在 `src/config/routes.ts`，与 `src/app.config.ts` 的 `pages` 顺序一致：
+
+- 顾客端（登录后可访问）：`pages/customer/home/index`、`booking/index`、`bookings/index`、`review/index`、`ideas/index`、`profile/index`。
+- 商户端（`merchant_owner` / `merchant_staff` 且具备 `merchant_context.merchant_id`）：`pages/merchant/login/index`（公开登录入口）、`dashboard/index`、`session-edit/index`、`session-media/index`、`orders/index`、`redeem/index`、`refunds/index`、`ideas/index`、`reviews/index`、`bills/index`。
+
+规则：
+
+- 未登录访问受保护页：顾客页 → `/pages/customer/home/index?login=1&redirect=<encoded>`；商户页 → `/pages/merchant/login/index?redirect=<encoded>`。
+- 已登录但无商户角色：渲染 `merchant-apply-notice`（申请入驻提示），不渲染工作台内容与菜单。
+- 已登录商户角色但缺少商户上下文：渲染 `merchant-context-missing` 提示。
+- 商户角色但缺少页面权限：渲染 `permission-denied`，不渲染页面内容；店员权限由登录态 `merchant_context.permissions` / 角色默认权限与 `role_grant` 控制，owner 专属页面（场次编辑、素材、退款、提议、评价）不向未授权店员展示。
+
+## 产品与计费口径
+
+- SaaS 日费：660 分 / 有效营业日（展示为 `6.60 元 / 有效营业日`），`fee_type=saas_day_fee`，按 `tariff_version` 版本化；`UNIQUE(merchant_id, business_day, fee_type)`。
+- 产品名称占位“夜宵共创”（`src/config/product.ts`；`TARO_APP_PRODUCT_NAME` 可覆盖）。
+- 顾客端与商户端页面均不得展示旧口径 `9.9`、`990`、`首期免费`。
+
+## 环境变量
+
+见 `apps/miniapp/.env.example`（Taro 仅注入 `TARO_APP_` 前缀；未配置时 `config/index.ts` 注入空串默认值）：
+
+- `TARO_APP_API_BASE_URL`：API 根地址（不含末尾斜杠）；留空时 H5 默认 `/api`、weapp 默认 `http://localhost:8080`。
+- `TARO_APP_API_PROXY_TARGET`：H5 devServer 的 `/api` 代理目标，默认 `http://localhost:8080`（路径重写去掉 `/api` 前缀）。
+- `TARO_APP_PRODUCT_NAME`：产品名称占位（默认“夜宵共创”）。
+- `MINIAPP_API_BASE_URL`：仅集成测试使用，指定真实 Go API 地址（如 `http://127.0.0.1:18131`）；测试配置默认 `http://127.0.0.1:8080`。
+
+## 构建与静态检查
+
+```bash
+pnpm --filter miniapp typecheck
+pnpm --filter miniapp build:weapp   # 产物 apps/miniapp/dist/weapp
+pnpm --filter miniapp build:h5      # 产物 apps/miniapp/dist/h5
+pnpm lint                           # 根目录 ESLint（含 apps/miniapp）
+```
+
+- H5 预览：`pnpm dev:miniapp:h5`，默认端口 10086，`/api/*` 经 devServer 代理到 `TARO_APP_API_PROXY_TARGET`。
+- weapp 构建期通过 webpack `ProvidePlugin` 将 `Headers/Request/Response/FormData` 映射到 `src/services/http-polyfill.ts`，实际网络请求走 `Taro.request`；当前仅验证构建成功，真机/微信开发者工具联调需外部环境。
+
+## 测试
+
+```bash
+pnpm --filter miniapp test:unit         # node:test 单元测试（src/**/*.test.ts）
+pnpm --filter miniapp test:component    # Vitest + jsdom 组件测试（tests/components/*.test.tsx）
+pnpm --filter miniapp test              # 单元 + 组件
+pnpm --filter miniapp test:integration  # 真实 Go API + MySQL 集成测试（需按下节准备）
+```
+
+当前基线（2026-12-22 T13 交付）：单元测试 66/66 通过（8 个测试文件，新增 `src/config/merchant.test.ts` 10 项），组件测试 67/67 通过（7 个文件），真实后端集成测试 T13 `merchant-workbench.integration.tsx` 4/4 通过（隔离新库 `deliciousfood_t13_test`）；T08 基线 `auth-role-profile.integration.tsx` 6/6 通过。
+
+- 单元测试覆盖：路由表与页面文件一致性、产品/计费口径格式化、角色权限与路由裁决、登录/绑定表单校验与 redirect 清洗、API 错误归一化、Token 存储与 Taro.request 适配、禁止页面直连请求静态检查、商户状态标签/金额与 UTC 时间格式化、场次草稿与时段校验、核销码识别、指标格式化与人数汇总等。
+- 组件测试覆盖：T08 登录/渠道/权限/守卫/个人中心/绑定保护；T13 场次新建复制发布与地址变更/取消、素材上传与分享卡、订单筛选/详情/备菜汇总/时段容量/核销重复与并发提示、退款处理、提议回复/接受发布、评价回复、看板 501/500/权限降级与角色权限过滤（新增 `merchant-session-edit.test.tsx`、`merchant-orders-redeem.test.tsx`、`merchant-refunds-media.test.tsx`、`merchant-ideas-reviews-dashboard.test.tsx`）。
+- 集成测试仅模拟 Taro 运行时与 `@tarojs/components`，其余使用真实 `packages/api-client`、真实 `fetch`、真实 Go API 与 MySQL；T08 覆盖健康探针、渠道 501/微信 503/错误密码 401/未登录 401、商户登录→me→logout 吊销、顾客真实 UI 登录与个人中心/退出、商户登录→工作台与账单降级、Mock 身份复用、显式绑定/重复绑定 409/跨账号冲突 409/解绑最后身份 409；T13 覆盖真实页面链路：复制菜单→发布→接单→备菜汇总/时段→核销→重复核销已核销→地点变更通知/自动退款→手动退款→取消营业批量退款，素材上传与分享卡解析，评价回复与提议回复/接受/发布，店员 `role_grant` 权限控制与 `/v1/merchant/dashboard` 501 降级。
+
+### 真实后端集成测试环境
+
+使用隔离测试库（T13 示例名 `deliciousfood_t13_test`，每次测试前重建全新库，避免历史数据影响可重复性），不要复用并发任务共享的 `deliciousfood_test`，不要把口令写入仓库：
+
+T13 集成测试使用独立 API 端口（如 `18131`）与隔离本地 blob 目录；启动前确认端口空闲，测试结束停止本次启动的 API 进程。登录接口限流 10 次/分钟/IP，T13 文件仅 2 次登录（owner + fixture customer），重启 API 可重置进程内限流。
+
+```bash
+# 1) 重建隔离库并授权（本地 MySQL 示例）
+mysql -uroot -e "DROP DATABASE IF EXISTS deliciousfood_t13_test;
+  CREATE DATABASE deliciousfood_t13_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+  GRANT ALL PRIVILEGES ON deliciousfood_t13_test.* TO 'deliciousfood'@'%'; FLUSH PRIVILEGES;"
+
+export DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:13306)/deliciousfood_t13_test?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true'
+
+# 2) 迁移并写入 TEST_ 测试种子（口令仅通过环境变量注入）
+(cd services/api && go run ./cmd/migrate up)
+(cd services/api && SEED_PLATFORM_ADMIN_PASSWORD='<本地口令>' SEED_MERCHANT_ADMIN_PASSWORD='TEST_Merchant#Passw0rd' go run ./cmd/seed --test)
+
+# 3) 临时补齐 TEST_customer 夹具（当前 cmd/seed --test 未创建该账号；T04 seed 补齐后可省略）
+mysql --default-character-set=utf8mb4 -uroot deliciousfood_t13_test < apps/miniapp/tests/integration/fixtures/test-customer.sql
+# 夹具密码为 TEST_Customer#Passw0rd（bcrypt cost 12，仅测试账号，不用于生产）
+
+# 4) 启动 API（独立端口；测试完成后停止该进程）
+rm -rf /tmp/df-t13-blobs && mkdir -p /tmp/df-t13-blobs
+(cd services/api && APP_ENV=development HTTP_ADDR=127.0.0.1:18131 BLOB_STORE=local BLOB_DIR=/tmp/df-t13-blobs PUBLIC_BASE_URL=http://127.0.0.1:18131 PAYMENT_PROVIDER=mock go run ./cmd/api)
+
+# 5) 另开终端运行集成测试
+MINIAPP_API_BASE_URL='http://127.0.0.1:18131' pnpm --filter miniapp exec vitest run --config vitest.integration.config.mts tests/integration/merchant-workbench.integration.tsx
+```
+
+- 登录接口按 IP 每分钟限流 10 次；T13 文件 2 次登录，T08 文件包含 8 次登录请求（含 401/409 分支），每次运行前重启 API 进程可重置窗口。
+- 测试数据可重复执行：顾客夹具幂等插入；Mock 登录用例使用唯一授权码创建独立用户；T13 测试使用唯一后缀创建菜品/场次/订单，适配重复运行。
+
+### H5 真实浏览器冒烟
+
+T23 验收套件位于远程分支 `feat/i74-101-acceptance-tests` 的 `e2e/`（仓库当前未声明 `@playwright/test`，由后续集成任务补齐）。T08 交付时使用外部 Playwright + Chromium 对 `dist/h5` 静态构建（本地 HTTP 服务器 SPA fallback + `/api` 代理到 Go API）执行真实浏览器冒烟，10 步全部通过：
+
+1. 首页展示“夜宵共创”、6.60 元口径、`/healthz` 正常，无旧口径；
+2. 未登录访问个人中心重定向首页登录面板并携带 `redirect`；
+3. 顾客账号密码登录后回跳个人中心，资料/订单入口/提议入口/无商户入口正确，订单与提议占位页可点击到达；
+4. 个人中心退出登录回到未登录首页，本地令牌清理且旧令牌访问 `/v1/auth/me` 返回 401；
+5. 首页 `login-entry` 登录顾客路径（与 T23 冒烟一致）展示会员态、顾客导航与申请入驻提示；
+6. 无商户角色访问商户登录页/工作台仅显示申请入驻，无工作台入口或菜单；
+7. 未登录访问商户受保护页重定向商户登录页并携带 `redirect`；
+8. 商户账号密码登录进入 `merchant-workbench`，角色/权限与 8 个工作台入口正确；
+9. 营业日账单页展示 6.60 元 / 660 分 / `saas_day_fee`，501 时展示降级提示且无错误态、无旧口径；
+10. 商户退出后再次访问账单被重定向，登录后按 `redirect` 回跳账单页。
+
+T13 未在本仓库内新增 Playwright 依赖；T13 交付通过 H5 运行时集成测试（真实 `fetch` + 真实 Go API + MySQL + 页面 DOM）验证商户工作台全流程，Playwright 真实浏览器验收待 T23 套件对齐后执行。
+
+## 已知限制与上游缺口
+
+- `cmd/seed --test` 目前仅创建 `TEST_platform_admin` 与 `TEST_merchant_owner`，缺少 T23 验收依赖的 `TEST_customer`；当前由 `tests/integration/fixtures/test-customer.sql` 临时补齐，待 T04 seed 修复后可移除该补偿说明。
+- `/v1/merchant/dashboard` 当前服务端无实现（仅 Unimplemented 占位，返回 501 `NOT_IMPLEMENTED`）；前端看板页已按 `dashboard-unavailable-notice` 降级提示处理并保留其他入口，需服务端补齐指标接口后自动展示。`/v1/channels`、`/v1/merchant/bills` 历史 501 占位同样已降级处理，账单明细待 T15 接口实现后自动展示。
+- `POST /v1/merchant/media/{id}/complete` 服务端同时接受 query `sha256` 与 JSON body `{sha256}`，但当前 OpenAPI 生成类型未声明该参数；前端在 `merchant-content.ts` 按运行时契约透传 query 并做类型收窄，待接口契约补齐后可移除该补偿。
+- Playwright 真实浏览器 e2e 脚本当前仓库未安装 `@playwright/test` 依赖，T13 集成测试以 H5 运行时（真实 `fetch` + 真实 Go API + MySQL）驱动页面 DOM 全流程；T23 远程验收分支 `feat/i74-101-acceptance-tests` 中的 e2e 规格存在登录响应字段 `access_token` 与旧路由 `/pages/merchant/sessions/index` 不一致，需 T23/后续任务对齐后再执行 Playwright 真实浏览器验收。
+- `POST /v1/auth/logout` 使用已吊销令牌会返回 401 `UNAUTHENTICATED`（中间件先于幂等处理），与 `docs/api.md` 所述“204 幂等”存在差异；前端退出逻辑按本地必退出处理，已反馈上游确认。
+- T23 远程套件中 `e2e/helpers.ts` 读取 `body.token ?? body.session?.token`，而 T06 登录响应字段为 `access_token`；`merchant-h5.spec.ts` 中部分用例引用了未注册的 `/pages/merchant/sessions/index`（当前路由为 `/pages/merchant/session-edit/index`），分享 token 读取方式与本页展示也需对齐。上述属上游验收脚本问题，待 T23/后续任务对齐。
+- 共享库 `deliciousfood_test` 在被多个任务并发使用时可能被重置；本目录集成测试应按上节使用独立隔离库。
+- weapp 真机/微信开发者工具运行需外部环境；本次仅验证 `build:weapp` 编译成功与 H5 运行时链路。

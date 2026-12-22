@@ -1,0 +1,83 @@
+.bills {
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+  padding: 32rpx;
+  box-sizing: border-box;
+}
+
+.bills__eyebrow {
+  font-size: 24rpx;
+  color: #8f959e;
+}
+
+.bills__title {
+  font-size: 42rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.bills__card {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 28rpx;
+  border-radius: 16rpx;
+  background-color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.bills__card-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.bills__fee {
+  font-size: 40rpx;
+  font-weight: 600;
+  color: #1677ff;
+}
+
+.bills__fee-desc {
+  font-size: 24rpx;
+  color: #646a73;
+  line-height: 1.6;
+}
+
+.bills__status {
+  font-size: 26rpx;
+  color: #646a73;
+}
+
+.bills__error {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.bills__row {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  padding: 16rpx 0;
+  border-bottom: 1px solid #f2f3f5;
+}
+
+.bills__row-title {
+  font-size: 28rpx;
+  font-weight: 500;
+  color: #1f2329;
+}
+
+.bills__row-desc {
+  font-size: 24rpx;
+  color: #646a73;
+}
+
+.bills__back {
+  font-size: 28rpx;
+  color: #1677ff;
+  padding: 8rpx 0;
+}

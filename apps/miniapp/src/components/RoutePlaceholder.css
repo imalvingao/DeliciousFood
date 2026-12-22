@@ -1,0 +1,44 @@
+.route-placeholder {
+  display: flex;
+  flex-direction: column;
+  padding: 96rpx 48rpx;
+  gap: 20rpx;
+}
+
+.route-placeholder__eyebrow {
+  font-size: 24rpx;
+  color: #646a73;
+}
+
+.route-placeholder__title {
+  font-size: 48rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.route-placeholder__desc {
+  font-size: 30rpx;
+  color: #646a73;
+}
+
+.route-placeholder__path {
+  font-size: 24rpx;
+  color: #8f959e;
+}
+
+.route-placeholder__note {
+  font-size: 26rpx;
+  color: #8f959e;
+}
+
+.route-placeholder__hint {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #8f959e;
+}
+
+.route-placeholder__link {
+  margin-top: 24rpx;
+  font-size: 30rpx;
+  color: #1677ff;
+}
