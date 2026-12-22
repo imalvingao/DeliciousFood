@@ -1,0 +1,129 @@
+.merchant-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+  padding: 32rpx;
+  box-sizing: border-box;
+}
+
+.merchant-page__eyebrow {
+  font-size: 24rpx;
+  color: #8f959e;
+}
+
+.merchant-page__title {
+  font-size: 42rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.merchant-page__desc {
+  font-size: 26rpx;
+  color: #646a73;
+  line-height: 1.6;
+}
+
+.merchant-page__back {
+  font-size: 28rpx;
+  color: #1677ff;
+  padding: 8rpx 0;
+}
+
+.merchant-card {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 28rpx;
+  border-radius: 16rpx;
+  background-color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+
+.merchant-card__title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.merchant-card__hint {
+  font-size: 24rpx;
+  color: #646a73;
+  line-height: 1.6;
+}
+
+.merchant-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  padding: 16rpx 0;
+  border-bottom: 1px solid #f2f3f5;
+}
+
+.merchant-row__title {
+  font-size: 28rpx;
+  font-weight: 500;
+  color: #1f2329;
+}
+
+.merchant-row__desc {
+  font-size: 24rpx;
+  color: #646a73;
+  line-height: 1.5;
+}
+
+.merchant-actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  align-items: center;
+}
+
+.merchant-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.merchant-field__label {
+  font-size: 24rpx;
+  color: #4e5969;
+}
+
+.merchant-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 64rpx;
+  padding: 12rpx 16rpx;
+  border: 1px solid #dee0e3;
+  border-radius: 10rpx;
+  background-color: #ffffff;
+  font-size: 26rpx;
+  color: #1f2329;
+}
+
+.merchant-badge {
+  display: inline-block;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  background-color: #e8f3ff;
+  color: #1677ff;
+  font-size: 22rpx;
+  align-self: flex-start;
+}
+
+.merchant-badge--warn {
+  background-color: #fff2e8;
+  color: #d4380d;
+}
+
+.merchant-badge--success {
+  background-color: #e8ffea;
+  color: #1a7f37;
+}
+
+.merchant-status {
+  font-size: 26rpx;
+  color: #646a73;
+}

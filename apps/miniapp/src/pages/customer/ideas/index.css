@@ -1,0 +1,144 @@
+.ideas {
+  padding: 24rpx 24rpx 64rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 24rpx;
+  background: #f7f5f2;
+  min-height: 100vh;
+}
+
+.ideas__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.ideas__title {
+  font-size: 36rpx;
+  font-weight: 700;
+  color: #1f1a16;
+}
+
+.ideas__card {
+  background: #fff;
+  border-radius: 20rpx;
+  padding: 28rpx;
+  box-shadow: 0 4rpx 16rpx rgba(31, 26, 22, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+
+.ideas__section-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1f1a16;
+}
+
+.ideas__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16rpx;
+}
+
+.ideas__idea-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1f1a16;
+  flex: 1;
+}
+
+.ideas__status-tag {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #b4461f;
+  background: #fff3ec;
+  border-radius: 999rpx;
+  padding: 6rpx 16rpx;
+  white-space: nowrap;
+}
+
+.ideas__meta {
+  font-size: 26rpx;
+  color: #5c534a;
+  line-height: 1.55;
+}
+
+.ideas__status {
+  font-size: 24rpx;
+  color: #7a6f64;
+}
+
+.ideas__reply {
+  background: #f2f8f4;
+  border-radius: 12rpx;
+  padding: 12rpx 16rpx;
+}
+
+.ideas__progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+
+.ideas__progress-step {
+  font-size: 22rpx;
+  color: #9b8f84;
+  border: 1rpx solid #e3dbd2;
+  border-radius: 999rpx;
+  padding: 4rpx 12rpx;
+}
+
+.ideas__progress-step--done {
+  color: #1f7a3d;
+  border-color: #b7dfc4;
+  background: #f2f8f4;
+}
+
+.ideas__field {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.ideas__label {
+  font-size: 26rpx;
+  color: #5c534a;
+}
+
+.ideas__input,
+.ideas__textarea {
+  border: 2rpx solid #e3dbd2;
+  border-radius: 12rpx;
+  padding: 14rpx 16rpx;
+  font-size: 28rpx;
+  color: #1f1a16;
+  background: #fffdfa;
+  box-sizing: border-box;
+}
+
+.ideas__textarea {
+  width: 100%;
+  min-height: 150rpx;
+}
+
+.ideas__field-error {
+  font-size: 24rpx;
+  color: #c0392b;
+}
+
+.ideas__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+
+.ideas__comments {
+  border-top: 1rpx solid #f0ebe5;
+  padding-top: 16rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
