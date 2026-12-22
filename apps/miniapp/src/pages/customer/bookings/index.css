@@ -1,0 +1,164 @@
+.bookings {
+  padding: 24rpx 24rpx 64rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 24rpx;
+  background: #f7f5f2;
+  min-height: 100vh;
+}
+
+.bookings__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.bookings__header-actions {
+  display: flex;
+  gap: 12rpx;
+}
+
+.bookings__title {
+  font-size: 36rpx;
+  font-weight: 700;
+  color: #1f1a16;
+}
+
+.bookings__card {
+  background: #fff;
+  border-radius: 20rpx;
+  padding: 28rpx;
+  box-shadow: 0 4rpx 16rpx rgba(31, 26, 22, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+
+.bookings__item {
+  gap: 10rpx;
+}
+
+.bookings__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.bookings__booking-no {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1f1a16;
+}
+
+.bookings__status-tag {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #b4461f;
+  background: #fff3ec;
+  border-radius: 999rpx;
+  padding: 6rpx 16rpx;
+}
+
+.bookings__meta {
+  font-size: 26rpx;
+  color: #5c534a;
+  line-height: 1.55;
+}
+
+.bookings__hint,
+.bookings__status {
+  font-size: 24rpx;
+  color: #7a6f64;
+  line-height: 1.55;
+}
+
+.bookings__amount {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #b4461f;
+}
+
+.bookings__section {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  padding-top: 12rpx;
+  border-top: 1rpx solid #f0ebe5;
+}
+
+.bookings__section-title {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1f1a16;
+}
+
+.bookings__totals {
+  margin-top: 8rpx;
+  padding: 16rpx;
+  border-radius: 12rpx;
+  background: #fff7f2;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.bookings__refund {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.bookings__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+  margin-top: 8rpx;
+}
+
+.bookings__redeem {
+  border-radius: 16rpx;
+  padding: 20rpx;
+  background: #f2f8f4;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.bookings__redeem-code {
+  font-size: 34rpx;
+  font-weight: 700;
+  letter-spacing: 2rpx;
+  color: #1f7a3d;
+  word-break: break-all;
+}
+
+.bookings__cancel {
+  border-radius: 16rpx;
+  padding: 20rpx;
+  background: #fff5f3;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.bookings__input {
+  border: 2rpx solid #e3dbd2;
+  border-radius: 12rpx;
+  padding: 14rpx 16rpx;
+  font-size: 28rpx;
+  color: #1f1a16;
+  background: #fffdfa;
+}
+
+.bookings__change {
+  border: 2rpx solid #e6a23c;
+  background: #fffbf2;
+}
+
+.bookings__change-text {
+  font-size: 28rpx;
+  color: #1f1a16;
+  line-height: 1.6;
+}

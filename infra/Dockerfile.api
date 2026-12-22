@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1
+# 生产 API 镜像：单镜像内置 api / worker / migrate / seed 四个静态二进制。
+# 构建上下文为仓库根目录：
+#   docker build -f infra/Dockerfile.api -t deliciousfood-api:local .
+#
+# 运行约定（由 infra/docker-compose.prod.yml 指定 command）：
+#   /app/api         HTTP 服务
+#   /app/worker      后台任务（outbox / 定时扫描 / 计费）
+#   /app/migrate     golang-migrate 迁移（up|down|steps|version|force）
+#   /app/seed        幂等种子（--prod / --test）
+# 迁移 SQL 通过 embed 打进二进制，镜像内无需额外 SQL 文件。
+
+FROM golang:1.23-alpine AS build
+
+WORKDIR /src
+
+# Go 模块代理：默认优先 goproxy.cn，失败时回退 proxy.golang.org（可在 compose build args 覆盖）。
+ARG GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+
+# 先拷贝依赖清单以复用 layer 缓存。
+COPY services/api/go.mod services/api/go.sum ./
+RUN go mod download
+
+COPY services/api/ ./
+
+ENV CGO_ENABLED=0 GOOS=linux
+RUN go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api \
+    && go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd/worker \
+    && go build -trimpath -ldflags="-s -w" -o /out/migrate ./cmd/migrate \
+    && go build -trimpath -ldflags="-s -w" -o /out/seed ./cmd/seed
+
+FROM alpine:3.20
+
+# ca-certificates：外部 HTTPS 依赖（微信/S3/AI）与 Caddy 无关；
+# tzdata：Asia/Shanghai 营业日计算；wget：容器健康检查。
+RUN apk add --no-cache ca-certificates tzdata wget \
+    && addgroup -S -g 10001 app \
+    && adduser -S -D -H -u 10001 -G app app \
+    && mkdir -p /app/blobs /backups \
+    && chown -R app:app /app /backups
+
+WORKDIR /app
+
+COPY --from=build /out/api /out/worker /out/migrate /out/seed /app/
+
+ENV HTTP_ADDR=:8080 \
+    TZ=UTC
+
+EXPOSE 8080
+
+USER app
+
+CMD ["/app/api"]

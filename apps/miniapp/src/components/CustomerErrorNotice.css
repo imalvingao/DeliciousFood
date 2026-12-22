@@ -1,0 +1,12 @@
+.customer-error-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.customer-error-notice__retry {
+  display: flex;
+  justify-content: flex-end;
+}

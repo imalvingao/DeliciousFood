@@ -1,0 +1,11 @@
+.session-edit__time-row {
+  display: flex;
+  flex-direction: row;
+  gap: 16rpx;
+  flex-wrap: wrap;
+}
+
+.session-edit__time-row > .merchant-field {
+  flex: 1;
+  min-width: 180rpx;
+}
