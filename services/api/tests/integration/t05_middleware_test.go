@@ -389,9 +389,9 @@ func TestT05IntegrationAuthzMatrixAndAudit(t *testing.T) {
 		},
 		{name: "no token on merchant route 401", method: "GET", path: "/v1/merchant/sessions", wantStatus: 401, wantCode: "UNAUTHENTICATED"},
 		{name: "owner profile patch succeeds", method: "PATCH", path: "/v1/merchant/profile", token: f.tokens["owner"], body: `{"name":"TEST_新名字"}`, wantStatus: 200},
-		{name: "owner list sessions reaches handler 501", method: "GET", path: "/v1/merchant/sessions", token: f.tokens["owner"], wantStatus: 501},
-		{name: "staff list sessions reaches handler 501", method: "GET", path: "/v1/merchant/sessions", token: f.tokens["staff"], wantStatus: 501},
-		{name: "staff redemption uses default trade.redeem permission", method: "POST", path: "/v1/merchant/redemptions", token: f.tokens["staff"], body: `{}`, wantStatus: 501},
+		{name: "owner list sessions reaches handler 200", method: "GET", path: "/v1/merchant/sessions", token: f.tokens["owner"], wantStatus: 200},
+		{name: "staff list sessions reaches handler 200", method: "GET", path: "/v1/merchant/sessions", token: f.tokens["staff"], wantStatus: 200},
+		{name: "staff redemption uses default trade.redeem permission", method: "POST", path: "/v1/merchant/redemptions", token: f.tokens["staff"], body: `{}`, wantStatus: 400, wantCode: "VALIDATION_FAILED"},
 		{
 			name: "staff forbidden on merchant profile patch (owner only)", method: "PATCH", path: "/v1/merchant/profile", token: f.tokens["staff"], body: `{"name":"TEST_x"}`,
 			wantStatus: 403, wantCode: "FORBIDDEN", wantReason: "no_grant", actorID: f.staffID, actorRole: authz.RoleMerchantStaff,
@@ -402,7 +402,7 @@ func TestT05IntegrationAuthzMatrixAndAudit(t *testing.T) {
 			wantStatus: 403, wantCode: "FORBIDDEN", wantReason: "permission_missing", auditRoute: "/v1/merchant/contents/:id", actorID: f.staffID, actorRole: authz.RoleMerchantStaff,
 			permission: authz.PermContentPublish, roles: []string{authz.RoleMerchantOwner, authz.RoleMerchantStaff}, expectAudit: "authz.denied",
 		},
-		{name: "customer list bookings reaches handler 501", method: "GET", path: "/v1/bookings", token: f.tokens["customer"], wantStatus: 501},
+		{name: "customer list bookings reaches handler 200", method: "GET", path: "/v1/bookings", token: f.tokens["customer"], wantStatus: 200},
 	}
 	for _, s := range steps {
 		t.Run(s.name, func(t *testing.T) {
@@ -558,10 +558,10 @@ func TestT05IntegrationRevokeGrantImmediate(t *testing.T) {
 	now := time.Date(2026, 2, 1, 8, 0, 0, 0, time.UTC)
 	f := t05Seed(t, gdb, now)
 
-	// 撤销前 owner 拥有商户角色，可通过授权进入 handler（501 占位）。
+	// 撤销前 owner 拥有商户角色，可通过授权进入 handler（T09 已实现 → 200 空分页）。
 	w := f.do(t, "GET", "/v1/merchant/sessions", f.tokens["owner"], "", nil)
-	if w.Code != http.StatusNotImplemented {
-		t.Fatalf("撤销前 owner status=%d body=%s, want 501", w.Code, w.Body.String())
+	if w.Code != http.StatusOK {
+		t.Fatalf("撤销前 owner status=%d body=%s, want 200", w.Code, w.Body.String())
 	}
 	// 通过管理接口撤销 owner 的 role_grant。
 	wRevoke := f.do(t, "POST", "/v1/admin/role-grants/"+t05ID(35)+"/revoke", f.tokens["admin"], `{"reason":"TEST_撤销授权"}`, nil)
@@ -666,8 +666,11 @@ func TestT05IntegrationFeaturePriorityKillBypass(t *testing.T) {
 		t.Fatalf("PUT booking.trial_no_payment=true status=%d body=%s", wTrial.Code, wTrial.Body.String())
 	}
 	wTrialBook := f.do(t, "POST", "/v1/bookings", f.tokens["customer"], `{}`, nil)
-	if wTrialBook.Code != http.StatusNotImplemented {
-		t.Fatalf("无款试预约例外后下单 status=%d body=%s, want 501", wTrialBook.Code, wTrialBook.Body.String())
+	if wTrialBook.Code != http.StatusBadRequest {
+		t.Fatalf("无款试预约例外后下单 status=%d body=%s, want 400", wTrialBook.Code, wTrialBook.Body.String())
+	}
+	if c, _ := t05DecodeErr(t, wTrialBook); c != "VALIDATION_FAILED" {
+		t.Errorf("无款试预约例外后下单 code=%q, want VALIDATION_FAILED", c)
 	}
 
 	// ---------- (b) 优先级 merchant > city > platform 与 killed 最高优先（city_agent.enabled） ----------
@@ -710,7 +713,7 @@ func TestT05IntegrationFeaturePriorityKillBypass(t *testing.T) {
 	if cf := t05DecodeFlag(t, wCityOn); cf.ScopeType != "city" || cf.ScopeID != f.cityID || !cf.Enabled || cf.Version != 1 {
 		t.Fatalf("city flag 响应异常: %+v", cf)
 	}
-	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("city 开启后 operator dashboard status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 
@@ -719,7 +722,7 @@ func TestT05IntegrationFeaturePriorityKillBypass(t *testing.T) {
 	if wPlatOff.Code != http.StatusOK {
 		t.Fatalf("PUT global city_agent.enabled=false status=%d body=%s", wPlatOff.Code, wPlatOff.Body.String())
 	}
-	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("city 覆盖 platform 后 operator dashboard status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 
@@ -737,13 +740,13 @@ func TestT05IntegrationFeaturePriorityKillBypass(t *testing.T) {
 	if cf := t05DecodeFlag(t, wCityOn3); cf.Version != 3 {
 		t.Errorf("city city_agent.enabled version=%d, want 3", cf.Version)
 	}
-	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("city v3 true 后 operator dashboard status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 
 	// merchant 覆盖：/v1/agent/merchants/:id 的 scope 为 {CityID: city1, MerchantID: merchant1}。
 	agentMerchantPath := "/v1/agent/merchants/" + f.merchantID
-	if w := f.do(t, "GET", agentMerchantPath, f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", agentMerchantPath, f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("merchant 未覆盖时 operator 访问 agent merchants status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 	wMerOff := f.t05PutFlag(t, "merchant", f.merchantID, featureflag.CityAgentEnabled, false, "TEST_商户关闭代理")
@@ -776,21 +779,21 @@ func TestT05IntegrationFeaturePriorityKillBypass(t *testing.T) {
 		}
 	}
 	// 无商户路径参数的 dashboard 仍由 city 覆盖生效（501）。
-	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("merchant 覆盖不影响 dashboard status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 	// merchant true → 放行到 handler。
 	if w := f.t05PutFlag(t, "merchant", f.merchantID, featureflag.CityAgentEnabled, true, "TEST_商户开启代理"); w.Code != http.StatusOK {
 		t.Fatalf("PUT merchant true: %d %s", w.Code, w.Body.String())
 	}
-	if w := f.do(t, "GET", agentMerchantPath, f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", agentMerchantPath, f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("merchant true 后 agent merchants status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 	// 即使 city=false，merchant=true 仍覆盖 city（merchant 最细）。
 	if w := f.t05PutFlag(t, "city", f.cityID, featureflag.CityAgentEnabled, false, "TEST_城市关闭代理二"); w.Code != http.StatusOK {
 		t.Fatalf("PUT city false: %d %s", w.Code, w.Body.String())
 	}
-	if w := f.do(t, "GET", agentMerchantPath, f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", agentMerchantPath, f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("merchant 覆盖 city=false 后 agent merchants status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusForbidden {
@@ -1192,8 +1195,8 @@ func TestT05IntegrationWhitelistAndExternalLogin(t *testing.T) {
 	}
 	wAfter := f.do(t, "POST", "/v1/bookings", f.tokens["customer"], `{}`, nil)
 	t05ExpectNotWhitelistDenied(t, wAfter, "白名单内顾客 POST /v1/bookings")
-	if wAfter.Code != http.StatusNotImplemented {
-		t.Errorf("白名单内顾客 POST /v1/bookings status=%d body=%s, want 501", wAfter.Code, wAfter.Body.String())
+	if wAfter.Code != http.StatusBadRequest {
+		t.Errorf("白名单内顾客 POST /v1/bookings status=%d body=%s, want 400", wAfter.Code, wAfter.Body.String())
 	}
 	if n := f.countAudit(t, "pilot_whitelist.upsert", f.adminID); n == 0 {
 		t.Errorf("audit_log 缺少 pilot_whitelist.upsert")
@@ -1277,8 +1280,14 @@ func TestT05IntegrationWhitelistAndExternalLogin(t *testing.T) {
 
 	// 分享 token 入口：带有效登录态自动加入白名单（note=share_token_entry），随后放行下单。
 	wShare := f.do(t, "POST", "/v1/share-cards/TEST_TOKEN/resolve", f.tokens["customer"], `{}`, nil)
-	if wShare.Code != http.StatusNotImplemented {
-		t.Fatalf("分享入口 status=%d body=%s, want 501", wShare.Code, wShare.Body.String())
+	if wShare.Code != http.StatusOK {
+		t.Fatalf("分享入口 status=%d body=%s, want 200", wShare.Code, wShare.Body.String())
+	}
+	var shareResolve struct {
+		Valid bool `json:"valid"`
+	}
+	if err := json.Unmarshal(wShare.Body.Bytes(), &shareResolve); err != nil || shareResolve.Valid {
+		t.Fatalf("非法分享 token 应返回 valid=false: body=%s err=%v", wShare.Body.String(), err)
 	}
 	var autoRow struct {
 		Status  string
@@ -1305,8 +1314,8 @@ func TestT05IntegrationWhitelistAndExternalLogin(t *testing.T) {
 		t.Errorf("auto_add after 异常: %v", after)
 	}
 	wAfterShare := f.do(t, "GET", "/v1/bookings", f.tokens["customer"], "", nil)
-	if wAfterShare.Code != http.StatusNotImplemented {
-		t.Fatalf("分享入口自动加入后 GET bookings status=%d body=%s, want 501", wAfterShare.Code, wAfterShare.Body.String())
+	if wAfterShare.Code != http.StatusOK {
+		t.Fatalf("分享入口自动加入后 GET bookings status=%d body=%s, want 200", wAfterShare.Code, wAfterShare.Body.String())
 	}
 
 	// 外部登录渠道开关：channel.external 默认关闭。

@@ -7,8 +7,11 @@ package httpapi
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -18,6 +21,7 @@ import (
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/authz"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/db"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/featureflag"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/storage"
 )
 
 // Deps 是路由装配所需依赖（显式注入，禁止全局单例，见架构 §8.1）。
@@ -46,6 +50,9 @@ type Deps struct {
 	Pilot PilotChecker
 	// Audit 是审计日志写入连接；为空时使用 DB（DB 也为空则不写审计）。
 	Audit *gorm.DB
+	// BlobStore 可传入对象存储实例；当其为 *storage.LocalStore 时挂载本地直传（PUT /v1/media/local/<key>）
+	// 与媒体访问（GET /media/<key>）路由，配合预签名 URL 完成本地直传闭环。
+	BlobStore storage.BlobStore
 }
 
 // ReadyCheck 是就绪探测的具体依赖检查函数。
@@ -112,6 +119,9 @@ func NewRouter(deps Deps) *gin.Engine {
 	RegisterHandlersWithOptions(r, server, GinServerOptions{
 		ErrorHandler: bindErrorHandler,
 	})
+	if local, ok := deps.BlobStore.(*storage.LocalStore); ok && local != nil {
+		registerLocalMediaRoutes(r, local)
+	}
 	r.NoRoute(noRouteHandler)
 	return r
 }
@@ -140,4 +150,54 @@ func (s *defaultServer) GetReadyz(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, ReadyResponse{Status: ReadyResponseStatusOk, Checks: map[string]string{"db": "ok"}})
+}
+
+// registerLocalMediaRoutes 挂载本地对象存储的预签名直传与媒体访问路由（仅 BLOB_STORE=local）。
+func registerLocalMediaRoutes(r *gin.Engine, local *storage.LocalStore) {
+	r.PUT("/v1/media/local/*key", func(c *gin.Context) {
+		key := strings.TrimPrefix(c.Param("key"), "/")
+		q := c.Request.URL.Query()
+		exp, err1 := strconv.ParseInt(q.Get("exp"), 10, 64)
+		size, err2 := strconv.ParseInt(q.Get("size"), 10, 64)
+		mime := q.Get("mime")
+		sig := q.Get("sig")
+		if err1 != nil || err2 != nil || key == "" || mime == "" || size <= 0 ||
+			!local.VerifyPutURL(key, mime, size, exp, sig, time.Now().UTC()) {
+			respondError(c, apperr.Forbidden("上传地址无效或已过期"))
+			return
+		}
+		if ct := strings.TrimSpace(c.GetHeader("Content-Type")); ct != "" {
+			base := ct
+			if i := strings.Index(base, ";"); i >= 0 {
+				base = strings.TrimSpace(base[:i])
+			}
+			if !strings.EqualFold(base, mime) {
+				respondError(c, apperr.Validation("Content-Type 与预签名声明不一致"))
+				return
+			}
+		}
+		data, err := io.ReadAll(io.LimitReader(c.Request.Body, size+1))
+		if err != nil || int64(len(data)) > size {
+			respondError(c, apperr.Validation("上传内容超过声明大小"))
+			return
+		}
+		if int64(len(data)) != size {
+			respondError(c, apperr.Validation("上传内容大小与声明不一致"))
+			return
+		}
+		if _, err := local.Put(c.Request.Context(), key, mime, data); err != nil {
+			writeAppError(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	})
+	r.GET("/media/*key", func(c *gin.Context) {
+		key := strings.TrimPrefix(c.Param("key"), "/")
+		data, mime, err := local.Get(c.Request.Context(), key)
+		if err != nil {
+			respondError(c, apperr.NotFound("媒体不存在"))
+			return
+		}
+		c.Data(http.StatusOK, mime, data)
+	})
 }

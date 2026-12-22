@@ -29,6 +29,9 @@ func TestLoadDefaults(t *testing.T) {
 	if c.BackupDir != "./backups" {
 		t.Errorf("BackupDir = %q", c.BackupDir)
 	}
+	if c.BlobDir != "./blobs" {
+		t.Errorf("BlobDir = %q", c.BlobDir)
+	}
 	if c.ProductName != "夜宵共创" {
 		t.Errorf("ProductName = %q, want 夜宵共创", c.ProductName)
 	}

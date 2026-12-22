@@ -3,18 +3,26 @@ package app
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"github.com/imalvingao/DeliciousFood/services/api/internal/billing"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/builtin"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/ops"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/org"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/payment"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/db"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/featureflag"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/storage"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/social"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/trade"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/user"
 )
 
@@ -27,6 +35,22 @@ type ServerDeps struct {
 	Clock        clock.Clock
 	ReadyTimeout time.Duration
 	ReadyCheck   ReadyCheckFunc
+	// 预订/支付配置（T10）。
+	AppEnv              string
+	PaymentProvider     string
+	PaymentTimeout      time.Duration
+	MockPaymentSecret   string
+	TokenSecret         string
+	WeChatPaymentConfig payment.WechatConfig
+	// 内容与社交域（T11）配置。
+	FeatureFlags  *featureflag.Resolver
+	BlobStore     string
+	BlobDir       string
+	S3Endpoint    string
+	S3Bucket      string
+	S3AccessKey   string
+	S3SecretKey   string
+	PublicBaseURL string
 
 	// 登录渠道配置与可选注入（测试用）；ChannelRegistry 非空时优先于默认适配器集合。
 	WeChatAppID     string
@@ -38,9 +62,15 @@ type ServerDeps struct {
 // 未覆写的方法由内嵌的 httpapi.Unimplemented 返回 501 NOT_IMPLEMENTED。
 type Server struct {
 	httpapi.Unimplemented
-	org   *org.Handler
-	user  *user.Handler
-	ready ReadyCheckFunc
+	org     *org.Handler
+	user    *user.Handler
+	trade   *trade.Handler
+	ops     *ops.Handler
+	payment *payment.Handler
+	billing *billing.Handler
+	social  *social.Handler
+	blob    storage.BlobStore
+	ready   ReadyCheckFunc
 }
 
 var _ httpapi.ServerInterface = (*Server)(nil)
@@ -60,6 +90,52 @@ func NewServer(deps ServerDeps) *Server {
 		reg = builtin.NewDefaultRegistry(builtin.WeChatConfig{AppID: deps.WeChatAppID, AppSecret: deps.WeChatAppSecret})
 	}
 	userSvc := user.NewServiceWithOptions(userRepo, deps.DB, clk, user.ServiceOptions{Registry: reg})
+	tradeRepo := trade.NewRepo(deps.DB)
+	tradeSvc := trade.NewService(tradeRepo, deps.DB, clk)
+	opsRepo := ops.NewRepo(deps.DB)
+	opsSvc := ops.NewService(opsRepo, deps.DB, clk)
+	paymentRepo := payment.NewRepo(deps.DB)
+	paymentSvc := payment.NewService(paymentRepo, tradeRepo, tradeSvc, deps.DB, clk, payment.Options{
+		AppEnv:         deps.AppEnv,
+		Provider:       deps.PaymentProvider,
+		PaymentTimeout: deps.PaymentTimeout,
+		MockSecret:     deps.MockPaymentSecret,
+		TokenSecret:    deps.TokenSecret,
+		WeChat:         deps.WeChatPaymentConfig,
+	})
+
+	billingRepo := billing.NewRepo(deps.DB)
+	billingSvc := billing.NewService(billingRepo, deps.DB, clk, nil, billing.Options{WorkerID: "api"})
+	paymentSvc.SetRefundSuccessHook(func(ctx context.Context, tx *gorm.DB, ev payment.RefundSuccessEvent) error {
+		return billingSvc.HandleRefundSuccess(ctx, tx, billing.RefundSuccessEvent{
+			MerchantID: ev.MerchantID,
+			BookingID:  ev.BookingID,
+			SessionID:  ev.SessionID,
+			RefundID:   ev.RefundID,
+			PaymentID:  ev.PaymentID,
+			AmountFen:  ev.AmountFen,
+			Now:        ev.Now,
+		})
+	})
+
+	// 内容与社交域（T11）：功能开关解析器、对象存储与分享令牌签名密钥。
+	flags := deps.FeatureFlags
+	if flags == nil && deps.DB != nil {
+		flags = featureflag.NewResolver(deps.DB, nil)
+	}
+	var blobStore storage.BlobStore
+	if strings.EqualFold(strings.TrimSpace(deps.BlobStore), "s3") {
+		blobStore = storage.NewS3Store(deps.S3Endpoint, deps.S3Bucket, deps.S3AccessKey, deps.S3SecretKey, deps.PublicBaseURL)
+	} else {
+		blobStore = storage.NewLocalStore(deps.BlobDir, deps.TokenSecret, deps.PublicBaseURL)
+	}
+	socialSvc := social.NewService(social.NewRepo(deps.DB), deps.DB, clk, tradeRepo, social.Options{
+		Flags:         flags,
+		Store:         blobStore,
+		ShareSecret:   deps.TokenSecret,
+		PublicBaseURL: deps.PublicBaseURL,
+		Access:        userSvc,
+	})
 
 	timeout := deps.ReadyTimeout
 	if timeout <= 0 {
@@ -70,11 +146,20 @@ func NewServer(deps ServerDeps) *Server {
 		check = func(ctx context.Context) error { return db.Ping(ctx, deps.DB, timeout) }
 	}
 	return &Server{
-		org:   org.NewHandler(orgSvc),
-		user:  user.NewHandler(userSvc),
-		ready: check,
+		org:     org.NewHandler(orgSvc),
+		user:    user.NewHandler(userSvc),
+		trade:   trade.NewHandler(tradeSvc, userSvc),
+		ops:     ops.NewHandler(opsSvc),
+		payment: payment.NewHandler(paymentSvc, userSvc),
+		billing: billing.NewHandler(billingSvc, userSvc, opsSvc),
+		social:  social.NewHandler(socialSvc),
+		blob:    blobStore,
+		ready:   check,
 	}
 }
+
+// BlobStore 返回内容域使用的对象存储实例（供 main 装配本地直传路由）。
+func (s *Server) BlobStore() storage.BlobStore { return s.blob }
 
 // ---- 健康检查（与 httpapi.defaultServer 行为一致） ----
 
@@ -220,4 +305,295 @@ func (s *Server) PostAdminRoleGrants(c *gin.Context) {
 }
 func (s *Server) PostAdminRoleGrantRevoke(c *gin.Context, id string) {
 	s.user.PostAdminRoleGrantRevoke(c, id)
+}
+
+// ---- ops 模块转发 ----
+
+func (s *Server) GetAdminOperatingTemplates(c *gin.Context, p httpapi.GetAdminOperatingTemplatesParams) {
+	s.ops.GetAdminOperatingTemplates(c, p)
+}
+func (s *Server) PostAdminOperatingTemplates(c *gin.Context) { s.ops.PostAdminOperatingTemplates(c) }
+func (s *Server) PostAdminOperatingTemplatePublish(c *gin.Context, id string) {
+	s.ops.PostAdminOperatingTemplatePublish(c, id)
+}
+func (s *Server) PostAdminOperatingTemplateArchive(c *gin.Context, id string) {
+	s.ops.PostAdminOperatingTemplateArchive(c, id)
+}
+func (s *Server) GetAgentDashboard(c *gin.Context) { s.ops.GetAgentDashboard(c) }
+func (s *Server) GetAgentCities(c *gin.Context)    { s.ops.GetAgentCities(c) }
+func (s *Server) GetAgentMerchants(c *gin.Context, p httpapi.GetAgentMerchantsParams) {
+	s.ops.GetAgentMerchants(c, p)
+}
+func (s *Server) GetAgentMerchant(c *gin.Context, id string) { s.ops.GetAgentMerchant(c, id) }
+func (s *Server) GetAgentLeads(c *gin.Context, p httpapi.GetAgentLeadsParams) {
+	s.ops.GetAgentLeads(c, p)
+}
+func (s *Server) PostAgentLeads(c *gin.Context)                  { s.ops.PostAgentLeads(c) }
+func (s *Server) GetAgentLead(c *gin.Context, id string)         { s.ops.GetAgentLead(c, id) }
+func (s *Server) PatchAgentLead(c *gin.Context, id string)       { s.ops.PatchAgentLead(c, id) }
+func (s *Server) PostAgentLeadStage(c *gin.Context, id string)   { s.ops.PostAgentLeadStage(c, id) }
+func (s *Server) PostAgentLeadConvert(c *gin.Context, id string) { s.ops.PostAgentLeadConvert(c, id) }
+func (s *Server) GetAgentTemplates(c *gin.Context, p httpapi.GetAgentTemplatesParams) {
+	s.ops.GetAgentTemplates(c, p)
+}
+func (s *Server) GetAgentTrainingTasks(c *gin.Context, p httpapi.GetAgentTrainingTasksParams) {
+	s.ops.GetAgentTrainingTasks(c, p)
+}
+func (s *Server) PostAgentTrainingTasks(c *gin.Context) { s.ops.PostAgentTrainingTasks(c) }
+func (s *Server) PatchAgentTrainingTask(c *gin.Context, id string) {
+	s.ops.PatchAgentTrainingTask(c, id)
+}
+func (s *Server) GetAgentInspections(c *gin.Context, p httpapi.GetAgentInspectionsParams) {
+	s.ops.GetAgentInspections(c, p)
+}
+func (s *Server) PostAgentInspections(c *gin.Context) { s.ops.PostAgentInspections(c) }
+func (s *Server) GetAgentServiceTickets(c *gin.Context, p httpapi.GetAgentServiceTicketsParams) {
+	s.ops.GetAgentServiceTickets(c, p)
+}
+func (s *Server) PostAgentServiceTickets(c *gin.Context) { s.ops.PostAgentServiceTickets(c) }
+func (s *Server) PatchAgentServiceTicket(c *gin.Context, id string) {
+	s.ops.PatchAgentServiceTicket(c, id)
+}
+
+// ---- trade 模块转发 ----
+
+func (s *Server) GetMerchantDishes(c *gin.Context, p httpapi.GetMerchantDishesParams) {
+	s.trade.GetMerchantDishes(c, p)
+}
+func (s *Server) PostMerchantDishes(c *gin.Context) { s.trade.PostMerchantDishes(c) }
+func (s *Server) PatchMerchantDish(c *gin.Context, id string) {
+	s.trade.PatchMerchantDish(c, id)
+}
+func (s *Server) PatchMerchantSessionMenuItem(c *gin.Context, id string) {
+	s.trade.PatchMerchantSessionMenuItem(c, id)
+}
+func (s *Server) GetMerchantSessions(c *gin.Context, p httpapi.GetMerchantSessionsParams) {
+	s.trade.GetMerchantSessions(c, p)
+}
+func (s *Server) PostMerchantSessions(c *gin.Context) { s.trade.PostMerchantSessions(c) }
+func (s *Server) PostMerchantSessionsCopy(c *gin.Context) {
+	s.trade.PostMerchantSessionsCopy(c)
+}
+func (s *Server) GetMerchantSession(c *gin.Context, id string) {
+	s.trade.GetMerchantSession(c, id)
+}
+func (s *Server) PatchMerchantSession(c *gin.Context, id string) {
+	s.trade.PatchMerchantSession(c, id)
+}
+func (s *Server) PostMerchantSessionCancel(c *gin.Context, id string) {
+	s.trade.PostMerchantSessionCancel(c, id)
+}
+func (s *Server) PatchMerchantSessionLocation(c *gin.Context, id string) {
+	s.trade.PatchMerchantSessionLocation(c, id)
+}
+func (s *Server) GetMerchantSessionPrepSummary(c *gin.Context, id string) {
+	s.trade.GetMerchantSessionPrepSummary(c, id)
+}
+func (s *Server) PostMerchantSessionPublish(c *gin.Context, id string) {
+	s.trade.PostMerchantSessionPublish(c, id)
+}
+func (s *Server) GetMerchantTimeSlots(c *gin.Context, p httpapi.GetMerchantTimeSlotsParams) {
+	s.trade.GetMerchantTimeSlots(c, p)
+}
+func (s *Server) PatchMerchantTimeSlots(c *gin.Context) { s.trade.PatchMerchantTimeSlots(c) }
+func (s *Server) GetPublicMerchantSessions(c *gin.Context, id string, p httpapi.GetPublicMerchantSessionsParams) {
+	s.trade.GetPublicMerchantSessions(c, id, p)
+}
+func (s *Server) GetPublicMerchantSession(c *gin.Context, id string, sid string) {
+	s.trade.GetPublicMerchantSession(c, id, sid)
+}
+func (s *Server) GetMerchantToday(c *gin.Context, id string) { s.trade.GetMerchantToday(c, id) }
+func (s *Server) PostBookingAcknowledgeChange(c *gin.Context, id string) {
+	s.trade.PostBookingAcknowledgeChange(c, id)
+}
+func (s *Server) PostBookingRefund(c *gin.Context, id string, p httpapi.PostBookingRefundParams) {
+	s.trade.PostBookingRefund(c, id, p)
+}
+
+// ---- payment / booking / redemption / reconcile 模块转发（T10） ----
+
+func (s *Server) PostBookings(c *gin.Context, p httpapi.PostBookingsParams) {
+	s.payment.PostBookings(c, p)
+}
+func (s *Server) GetBookings(c *gin.Context, p httpapi.GetBookingsParams) {
+	s.payment.GetBookings(c, p)
+}
+func (s *Server) GetBooking(c *gin.Context, id string) { s.payment.GetBooking(c, id) }
+func (s *Server) PostBookingRedeem(c *gin.Context, id string) {
+	s.payment.PostBookingRedeem(c, id)
+}
+func (s *Server) PostBookingRedeemToken(c *gin.Context, id string) {
+	s.payment.PostBookingRedeemToken(c, id)
+}
+func (s *Server) PostBookingCancel(c *gin.Context, id string) {
+	s.payment.PostBookingCancel(c, id)
+}
+func (s *Server) PostPaymentCallback(c *gin.Context, provider string) {
+	s.payment.PostPaymentCallback(c, provider)
+}
+func (s *Server) PostRefundCallback(c *gin.Context, provider string) {
+	s.payment.PostRefundCallback(c, provider)
+}
+func (s *Server) PostPaymentMockConfirm(c *gin.Context, id string) {
+	s.payment.PostPaymentMockConfirm(c, id)
+}
+func (s *Server) GetPayment(c *gin.Context, id string) { s.payment.GetPayment(c, id) }
+func (s *Server) GetMerchantOrders(c *gin.Context, p httpapi.GetMerchantOrdersParams) {
+	s.payment.GetMerchantOrders(c, p)
+}
+func (s *Server) PostMerchantOrderConfirm(c *gin.Context, id string) {
+	s.payment.PostMerchantOrderConfirm(c, id)
+}
+func (s *Server) GetMerchantRedemptionLookup(c *gin.Context, p httpapi.GetMerchantRedemptionLookupParams) {
+	s.payment.GetMerchantRedemptionLookup(c, p)
+}
+func (s *Server) PostMerchantRedemptions(c *gin.Context) {
+	s.payment.PostMerchantRedemptions(c)
+}
+func (s *Server) GetAdminReconcileCases(c *gin.Context, p httpapi.GetAdminReconcileCasesParams) {
+	s.payment.GetAdminReconcileCases(c, p)
+}
+func (s *Server) PostAdminReconcileCaseResolve(c *gin.Context, id string) {
+	s.payment.PostAdminReconcileCaseResolve(c, id)
+}
+func (s *Server) GetAdminBookings(c *gin.Context, p httpapi.GetAdminBookingsParams) {
+	s.payment.GetAdminBookings(c, p)
+}
+func (s *Server) PostAdminBookingRefund(c *gin.Context, id string, p httpapi.PostAdminBookingRefundParams) {
+	s.payment.PostAdminBookingRefund(c, id, p)
+}
+func (s *Server) GetAdminOutboxTasks(c *gin.Context, p httpapi.GetAdminOutboxTasksParams) {
+	s.payment.GetAdminOutboxTasks(c, p)
+}
+
+// ---- billing 模块转发（T15：营业日账单、费率版本、调整与代理收益账本） ----
+
+func (s *Server) GetAdminAgentLedger(c *gin.Context, p httpapi.GetAdminAgentLedgerParams) {
+	s.billing.GetAdminAgentLedger(c, p)
+}
+func (s *Server) PostAdminAgentLedgerConfirm(c *gin.Context, id string) {
+	s.billing.PostAdminAgentLedgerConfirm(c, id)
+}
+func (s *Server) PostAdminAgentLedgerSettle(c *gin.Context, id string) {
+	s.billing.PostAdminAgentLedgerSettle(c, id)
+}
+func (s *Server) GetAdminBills(c *gin.Context, p httpapi.GetAdminBillsParams) {
+	s.billing.GetAdminBills(c, p)
+}
+func (s *Server) PostAdminBillAdjust(c *gin.Context, id string) {
+	s.billing.PostAdminBillAdjust(c, id)
+}
+func (s *Server) PostAdminBillConfirm(c *gin.Context, id string) {
+	s.billing.PostAdminBillConfirm(c, id)
+}
+func (s *Server) PostAdminBillMarkPaid(c *gin.Context, id string) {
+	s.billing.PostAdminBillMarkPaid(c, id)
+}
+func (s *Server) PostAdminBillWaive(c *gin.Context, id string) {
+	s.billing.PostAdminBillWaive(c, id)
+}
+func (s *Server) GetAdminTariffs(c *gin.Context)  { s.billing.GetAdminTariffs(c) }
+func (s *Server) PostAdminTariffs(c *gin.Context) { s.billing.PostAdminTariffs(c) }
+func (s *Server) GetAgentRevenue(c *gin.Context, p httpapi.GetAgentRevenueParams) {
+	s.billing.GetAgentRevenue(c, p)
+}
+func (s *Server) PostAgentRevenueSettlementRequests(c *gin.Context) {
+	s.billing.PostAgentRevenueSettlementRequests(c)
+}
+func (s *Server) GetMerchantBills(c *gin.Context, p httpapi.GetMerchantBillsParams) {
+	s.billing.GetMerchantBills(c, p)
+}
+
+// ---- 内容与社交域转发（T11） ----
+
+func (s *Server) GetPublicMerchantContents(c *gin.Context, id string, p httpapi.GetPublicMerchantContentsParams) {
+	s.social.GetPublicMerchantContents(c, id, p)
+}
+func (s *Server) GetContent(c *gin.Context, p httpapi.GetContentParams) { s.social.GetContent(c, p) }
+func (s *Server) PostContent(c *gin.Context)                            { s.social.PostContent(c) }
+func (s *Server) PatchContent(c *gin.Context, id string)                { s.social.PatchContent(c, id) }
+func (s *Server) PostContentReactions(c *gin.Context, id string) {
+	s.social.PostContentReactions(c, id)
+}
+func (s *Server) DeleteContentReactions(c *gin.Context, id string) {
+	s.social.DeleteContentReactions(c, id)
+}
+func (s *Server) GetMerchantContents(c *gin.Context, p httpapi.GetMerchantContentsParams) {
+	s.social.GetMerchantContents(c, p)
+}
+func (s *Server) PostMerchantContents(c *gin.Context) { s.social.PostMerchantContents(c) }
+func (s *Server) PatchMerchantContent(c *gin.Context, id string) {
+	s.social.PatchMerchantContent(c, id)
+}
+func (s *Server) DeleteMerchantContent(c *gin.Context, id string) {
+	s.social.DeleteMerchantContent(c, id)
+}
+func (s *Server) PostMerchantContentPostReviewReply(c *gin.Context, id string, reviewId string) {
+	s.social.PostMerchantContentPostReviewReply(c, id, reviewId)
+}
+func (s *Server) PostMerchantMediaUploadUrl(c *gin.Context) { s.social.PostMerchantMediaUploadUrl(c) }
+func (s *Server) PostMerchantMediaComplete(c *gin.Context, id string) {
+	s.social.PostMerchantMediaComplete(c, id)
+}
+func (s *Server) GetMerchantReviews(c *gin.Context, p httpapi.GetMerchantReviewsParams) {
+	s.social.GetMerchantReviews(c, p)
+}
+func (s *Server) PostMerchantReviewReply(c *gin.Context, id string) {
+	s.social.PostMerchantReviewReply(c, id)
+}
+func (s *Server) PostMerchantReviewReport(c *gin.Context, id string) {
+	s.social.PostMerchantReviewReport(c, id)
+}
+func (s *Server) PostBookingReview(c *gin.Context, id string)       { s.social.PostBookingReview(c, id) }
+func (s *Server) PostReviewReactions(c *gin.Context, id string)     { s.social.PostReviewReactions(c, id) }
+func (s *Server) GetIdeas(c *gin.Context, p httpapi.GetIdeasParams) { s.social.GetIdeas(c, p) }
+func (s *Server) PostIdeas(c *gin.Context)                          { s.social.PostIdeas(c) }
+func (s *Server) GetIdea(c *gin.Context, id string)                 { s.social.GetIdea(c, id) }
+func (s *Server) PostIdeaVotes(c *gin.Context, id string)           { s.social.PostIdeaVotes(c, id) }
+func (s *Server) DeleteIdeaVotes(c *gin.Context, id string)         { s.social.DeleteIdeaVotes(c, id) }
+func (s *Server) PostIdeaComments(c *gin.Context, id string)        { s.social.PostIdeaComments(c, id) }
+func (s *Server) GetMerchantIdeas(c *gin.Context, p httpapi.GetMerchantIdeasParams) {
+	s.social.GetMerchantIdeas(c, p)
+}
+func (s *Server) PostMerchantIdeaReply(c *gin.Context, id string) {
+	s.social.PostMerchantIdeaReply(c, id)
+}
+func (s *Server) PostMerchantIdeaAccept(c *gin.Context, id string) {
+	s.social.PostMerchantIdeaAccept(c, id)
+}
+func (s *Server) PostMerchantIdeaReject(c *gin.Context, id string) {
+	s.social.PostMerchantIdeaReject(c, id)
+}
+func (s *Server) PostMerchantIdeaTrial(c *gin.Context, id string) {
+	s.social.PostMerchantIdeaTrial(c, id)
+}
+func (s *Server) PostMerchantIdeaLaunch(c *gin.Context, id string) {
+	s.social.PostMerchantIdeaLaunch(c, id)
+}
+func (s *Server) PostMerchantShareCards(c *gin.Context) { s.social.PostMerchantShareCards(c) }
+func (s *Server) PostShareCardResolve(c *gin.Context, token string) {
+	s.social.PostShareCardResolve(c, token)
+}
+func (s *Server) PostShareEvents(c *gin.Context)       { s.social.PostShareEvents(c) }
+func (s *Server) PostModerationReports(c *gin.Context) { s.social.PostModerationReports(c) }
+func (s *Server) PostModerationCaseAppeal(c *gin.Context, id string) {
+	s.social.PostModerationCaseAppeal(c, id)
+}
+func (s *Server) GetModerationMine(c *gin.Context, p httpapi.GetModerationMineParams) {
+	s.social.GetModerationMine(c, p)
+}
+func (s *Server) GetAdminModerationCases(c *gin.Context, p httpapi.GetAdminModerationCasesParams) {
+	s.social.GetAdminModerationCases(c, p)
+}
+func (s *Server) PostAdminModerationCaseResolve(c *gin.Context, id string) {
+	s.social.PostAdminModerationCaseResolve(c, id)
+}
+func (s *Server) PostAdminModerationCaseAppealDecide(c *gin.Context, id string) {
+	s.social.PostAdminModerationCaseAppealDecide(c, id)
+}
+func (s *Server) GetAdminContents(c *gin.Context, p httpapi.GetAdminContentsParams) {
+	s.social.GetAdminContents(c, p)
+}
+func (s *Server) PostAdminContentReview(c *gin.Context, id string) {
+	s.social.PostAdminContentReview(c, id)
 }
