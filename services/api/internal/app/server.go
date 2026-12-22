@@ -13,6 +13,7 @@ import (
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/db"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/trade"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/user"
 )
 
@@ -33,6 +34,7 @@ type Server struct {
 	httpapi.Unimplemented
 	org   *org.Handler
 	user  *user.Handler
+	trade *trade.Handler
 	ready ReadyCheckFunc
 }
 
@@ -49,6 +51,8 @@ func NewServer(deps ServerDeps) *Server {
 	orgSvc := org.NewService(orgRepo, deps.DB, clk)
 	userRepo := user.NewRepo(deps.DB)
 	userSvc := user.NewService(userRepo, deps.DB, clk)
+	tradeRepo := trade.NewRepo(deps.DB)
+	tradeSvc := trade.NewService(tradeRepo, deps.DB, clk)
 
 	timeout := deps.ReadyTimeout
 	if timeout <= 0 {
@@ -61,6 +65,7 @@ func NewServer(deps ServerDeps) *Server {
 	return &Server{
 		org:   org.NewHandler(orgSvc),
 		user:  user.NewHandler(userSvc),
+		trade: trade.NewHandler(tradeSvc, userSvc),
 		ready: check,
 	}
 }
@@ -208,4 +213,59 @@ func (s *Server) PostAdminRoleGrants(c *gin.Context) {
 }
 func (s *Server) PostAdminRoleGrantRevoke(c *gin.Context, id string) {
 	s.user.PostAdminRoleGrantRevoke(c, id)
+}
+
+// ---- trade 模块转发 ----
+
+func (s *Server) GetMerchantDishes(c *gin.Context, p httpapi.GetMerchantDishesParams) {
+	s.trade.GetMerchantDishes(c, p)
+}
+func (s *Server) PostMerchantDishes(c *gin.Context) { s.trade.PostMerchantDishes(c) }
+func (s *Server) PatchMerchantDish(c *gin.Context, id string) {
+	s.trade.PatchMerchantDish(c, id)
+}
+func (s *Server) PatchMerchantSessionMenuItem(c *gin.Context, id string) {
+	s.trade.PatchMerchantSessionMenuItem(c, id)
+}
+func (s *Server) GetMerchantSessions(c *gin.Context, p httpapi.GetMerchantSessionsParams) {
+	s.trade.GetMerchantSessions(c, p)
+}
+func (s *Server) PostMerchantSessions(c *gin.Context) { s.trade.PostMerchantSessions(c) }
+func (s *Server) PostMerchantSessionsCopy(c *gin.Context) {
+	s.trade.PostMerchantSessionsCopy(c)
+}
+func (s *Server) GetMerchantSession(c *gin.Context, id string) {
+	s.trade.GetMerchantSession(c, id)
+}
+func (s *Server) PatchMerchantSession(c *gin.Context, id string) {
+	s.trade.PatchMerchantSession(c, id)
+}
+func (s *Server) PostMerchantSessionCancel(c *gin.Context, id string) {
+	s.trade.PostMerchantSessionCancel(c, id)
+}
+func (s *Server) PatchMerchantSessionLocation(c *gin.Context, id string) {
+	s.trade.PatchMerchantSessionLocation(c, id)
+}
+func (s *Server) GetMerchantSessionPrepSummary(c *gin.Context, id string) {
+	s.trade.GetMerchantSessionPrepSummary(c, id)
+}
+func (s *Server) PostMerchantSessionPublish(c *gin.Context, id string) {
+	s.trade.PostMerchantSessionPublish(c, id)
+}
+func (s *Server) GetMerchantTimeSlots(c *gin.Context, p httpapi.GetMerchantTimeSlotsParams) {
+	s.trade.GetMerchantTimeSlots(c, p)
+}
+func (s *Server) PatchMerchantTimeSlots(c *gin.Context) { s.trade.PatchMerchantTimeSlots(c) }
+func (s *Server) GetPublicMerchantSessions(c *gin.Context, id string, p httpapi.GetPublicMerchantSessionsParams) {
+	s.trade.GetPublicMerchantSessions(c, id, p)
+}
+func (s *Server) GetPublicMerchantSession(c *gin.Context, id string, sid string) {
+	s.trade.GetPublicMerchantSession(c, id, sid)
+}
+func (s *Server) GetMerchantToday(c *gin.Context, id string) { s.trade.GetMerchantToday(c, id) }
+func (s *Server) PostBookingAcknowledgeChange(c *gin.Context, id string) {
+	s.trade.PostBookingAcknowledgeChange(c, id)
+}
+func (s *Server) PostBookingRefund(c *gin.Context, id string, p httpapi.PostBookingRefundParams) {
+	s.trade.PostBookingRefund(c, id, p)
 }

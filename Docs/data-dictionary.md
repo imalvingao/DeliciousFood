@@ -58,3 +58,21 @@
 测试种子（`--env=test` / `SEED_MODE=test`）：仅创建 `TEST_CITY`、`TEST_MERCHANT`（`TEST_` 前缀），不写生产种子。
 
 管理员初始密码经 `SEED_PLATFORM_ADMIN_PASSWORD` / `SEED_MERCHANT_ADMIN_PASSWORD` 注入，仅存 bcrypt（cost 12）摘要；留空时拒绝创建身份，不打印明文。
+
+## 6. 交易场次与菜单（B 组，T09）
+
+> 迁移文件：`services/api/migrations/0003_trade_sessions.up.sql` / `.down.sql`（独立编号；`booking`/`booking_item`/`payment`/`refund`/`outbox_task`/`event_log` 由 T10/T11 迁移补充）。
+> 模块：`services/api/internal/trade`。
+
+| 表 | 说明 | 关键唯一约束 / 约束 |
+|---|---|---|
+| `dish` | 商户菜品库 | 主键 `id`；FK `merchant_id → merchant(id)`；`price_fen ≥ 0`；`status IN (active,inactive)`；索引 `(merchant_id,status)` |
+| `business_session` | 营业场次 | 复合 FK `(merchant_id, city_id) → merchant(id, city_id)`（保证场次所属城市与商户一致）；CHECK `end_at > start_at`；`status IN (draft,published,cancelled,ended)`；`version` 乐观并发版本；`day` 为营业日 `DATE`；`rule_snapshot_json` 固化订金比例/取消截止/退款与爽约文案/规则版本 |
+| `session_menu_item` | 场次菜单项（库存唯一事实源） | `UNIQUE(session_id, dish_id)`；FK `session_id → business_session(id)`、`merchant_id → merchant(id)`、`dish_id → dish(id)`；CHECK `capacity ≥ 0`、`sold_qty ≥ 0`、`sold_qty ≤ capacity`、`price_fen ≥ 0`；`is_sold_out` 由手动或 `sold_qty >= capacity` 自动置位；`status IN (active,inactive)`；`name_snapshot`/`description_snapshot` 保存下单前菜品快照 |
+| `time_slot` | 营业场次时段 | `UNIQUE(session_id, start_time)`；FK `session_id → business_session(id)`、`merchant_id → merchant(id)`；CHECK `capacity ≥ 0`、`reserved_qty ≥ 0`、`reserved_qty ≤ capacity`、`end_time > start_time`；`reserved_qty` 按订单维度计数（1 单占 1）；`status IN (active,full,closed)` |
+
+补充约定：
+
+- 场次 `rule_snapshot_json` 默认值（首期）：`deposit_ratio_bp=2000`（20%）、`cancel_cutoff_hours=0`、`refund_policy_text`（开席前顾客通过小程序取消并通知到商户全额退订金；商户取消或变更地点全额退订金）、`missed_policy_text`（开席后未到店/爽约不退订金）、`rule_version=v1`。
+- 历史快照不可变：地点变更不修改既有 `booking.location_snapshot_json`，仅写 `booking.pending_change_notice_json`（含 `requires_acknowledgement`、`before`/`after`、`session_version`、`reason`、`changed_at`）。
+- T09 对 T10/T11 表（`booking`、`booking_item`、`payment`、`refund`、`outbox_task`、`event_log`）采用运行时表存在性守卫 + 原始 SQL，迁移未建表时安全降级（返回空/0/安全跳过）；T10 迁移落地后按同一列投影启用联动。

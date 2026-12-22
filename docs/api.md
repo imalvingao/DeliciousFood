@@ -215,7 +215,7 @@
 - 未匹配路由（`NoRoute`）：404 `NOT_FOUND`（`接口不存在`）。
 - 参数绑定错误（路径/查询/请求头）：oapi-codegen `ErrorHandler` 转为 400 `VALIDATION_FAILED` 并填充 `details.fields`；非 400 状态归一化为 500 `INTERNAL_ERROR`，不泄露底层细节。
 - `/healthz` 返回 200 `{"status":"ok"}`；`/readyz` 数据库可用返回 200 `{"status":"ok","checks":{"db":"ok"}}`，不可用返回 503 `DEPENDENCY_UNAVAILABLE`。
-- T02 契约骨架阶段其余业务操作由 `Unimplemented` 占位实现返回 501 `NOT_IMPLEMENTED`（`接口尚未实现`）；T04 已实现 org/user 模块处理器，T05 已实现功能开关/白名单/审计管理接口（数据面处理器随后续任务实现）。
+- T02 契约骨架阶段其余业务操作由 `Unimplemented` 占位实现返回 501 `NOT_IMPLEMENTED`（`接口尚未实现`）；T04 已实现 org/user 模块处理器，T05 已实现功能开关/白名单/审计管理接口，T09 已实现交易场次/菜单/库存/时段及公开查询/顾客确认与退款触发接口（见 §9）；其余数据面处理器随后续任务实现。
 - 请求体解析：`BindJSON(c, dst)` 失败返回 400 `VALIDATION_FAILED`；时间区间：`ParseTimeRange(c)` 解析 `from`/`to`（RFC3339，UTC），非法或 `from > to` 返回 400。
 - 分页辅助：`NormalizePage` / `NewPage`（来自生成参数 `*int`）/ `ParsePage`（查询串）/ `NewPageResponse`，默认 `page=1, page_size=20`，上限 100，越界返回 400 `VALIDATION_FAILED`；`items` 为 nil 时输出 `[]`。
 
@@ -275,8 +275,47 @@ make lint-openapi
 ## 8. 已知限制与后续任务
 
 - `placeholderTokenResolver` 与内存幂等存储为 T02 骨架；T05 已接入 `app.SessionResolver`（`auth_session` 实时查询）与 `RoleGrant` 实时授权，生产令牌生命周期与登录流程仍由 T06（认证）完成。
-- 业务数据面处理器（下单、内容发布、场次管理等）按后续任务推进，当前到达 handler 的已授权请求返回 501 `NOT_IMPLEMENTED`；每次实现需保持与契约一致并补充对应测试。
+- 业务数据面处理器（下单、内容发布、账单等）按后续任务推进，当前到达 handler 的已授权请求返回 501 `NOT_IMPLEMENTED`；每次实现需保持与契约一致并补充对应测试。
+- T09 已落地 `internal/trade`（菜品库、营业场次、场次菜单项/库存、时段、备菜汇总、公开场次查询、订单变更确认与退款触发）；`booking`/`booking_item`/`payment`/`refund`/`outbox_task`/`event_log` 由 T10/T11 迁移建立，trade 模块对这些表按“表存在性守卫 + 原始 SQL”访问，缺表时安全降级（返回空/0，不报错）；T10 落地后取消营业/地点变更/确认/退款触发的跨表联动自动生效。
+- 场次复制默认按上一已发布场次整体顺延 1 天；可选请求体 `{day?, start_at?, end_at?}` 覆盖目标日期/时间，并同步平移时段（`start_at` 覆盖按起止差平移，仅 `day` 覆盖按自然日差平移），不复制已售数量与时段已预订计数。
+- 库存以 `session_menu_item`（`capacity`/`sold_qty`/`is_sold_out`）为唯一事实源，更新使用 `SELECT ... FOR UPDATE` 按主键顺序加锁；`AdjustSessionMenuItemSoldQty` 在 `sold_qty` 达到 `capacity` 时自动置 `is_sold_out=true`，释放库存仅回退 `sold_qty`，自动/手动售罄标记需由业务显式清除（`PATCH /v1/merchant/session-menu-items/{id}`）。时段容量按订单维度计数（1 单占 1 容量），满额置 `full`，释放后自动恢复 `active`。
 - `/readyz` 当前仅检查数据库连通性；Redis/对象存储检查由后续任务按依赖接入。
 - 功能开关解析每次请求实时读 DB（`LoadFlags` 单条 SQL，不做进程内缓存）；高并发场景下如需降低 DB 压力可后续增加短 TTL 缓存，但需保证 `killed=true` 及时生效。
 - 授权与功能开关拒绝审计在请求事务之外独立写入；若数据库不可用则审计写入静默失败（不阻断主流程），需由数据库高可用与日志告警兜底。
 - `/v1/agent/*` 等路由的处理器仍为占位实现，T05 仅保证权限链、开关与审计在其上生效。
+
+---
+
+## 9. 交易场次、菜单、库存与时段（T09）
+
+- 模块：`services/api/internal/trade`（`model.go` / `repo.go` / `service.go` / `handlers.go` / `dto.go`），经 `internal/app/server.go` 转发接入 OpenAPI 路由。
+- 迁移：`services/api/migrations/0003_trade_sessions.up.sql`（`dish`、`business_session`、`session_menu_item`、`time_slot`）。
+- 权限：`/v1/merchant/*` 的 GET 允许 `merchant_owner` 与 `merchant_staff`；写接口（`sessions*`、`time-slots*`、`session-menu-items*`、`dishes*`）要求 `session.edit` 权限点（`merchant_owner` 默认具备，`merchant_staff` 默认不具备）；公开查询（`/v1/merchants/:id/today`、`/v1/merchants/:id/sessions*`）无需令牌；`POST /v1/bookings/:id/acknowledge-change`、`POST /v1/bookings/:id/refund` 需有效会话（顾客本人 / 商户 owner / 平台管理员）。
+- 功能开关 `trade.booking`：新建、复制、发布场次受其控制（关闭返回 403 `FEATURE_DISABLED`，`details.feature_key="trade.booking"`）；已有场次查询/编辑/取消/地点变更/备菜汇总、时段查询/更新、菜单项更新与菜品库、公开查询为 `bypass_on_disable`，关闭时仍可用。
+
+### 9.1 接口清单
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET/POST /v1/merchant/dishes`、`PATCH /v1/merchant/dishes/{id}` | 菜品库分页/创建/更新（`name` 必填 ≤128，`price_fen ≥ 0`，`status ∈ active,inactive`） |
+| `GET/POST /v1/merchant/sessions`、`GET/PATCH /v1/merchant/sessions/{id}` | 场次分页（`status`/`from`/`to` 过滤）/创建草稿/详情（含 `orders_summary`）/编辑草稿 |
+| `POST /v1/merchant/sessions/copy` | 复制上一已发布场次为新草稿；请求体可选 `{day?, start_at?, end_at?}`；无已发布场次返回 404 `NOT_FOUND`（`该商户暂无已发布场次`） |
+| `POST /v1/merchant/sessions/{id}/publish` | 发布草稿（校验见 9.2）；写入 `session_published` 事件（`dedup_key=session_published:<id>:<version>`） |
+| `POST /v1/merchant/sessions/{id}/cancel` | 取消场次（可选 `{reason?}`，≤255 字符）；对未完成订单批量写全额退款记录、`notify_session_cancelled` outbox 与 `session_cancelled_notice`/`session_cancelled` 事件 |
+| `PATCH /v1/merchant/sessions/{id}/location` | 地点变更（`address` 必填 ≤255，`lat ∈ [-90,90]`，`lng ∈ [-180,180]`，`reason` ≤255）；不修改历史 `booking.location_snapshot_json`，对已发布场次的有效订单写入 `booking.pending_change_notice_json`、`notify_session_changed` outbox 与 `session_location_changed` 事件 |
+| `GET /v1/merchant/sessions/{id}/prep-summary` | 备菜汇总：按场次菜单项汇总已售数量（仅 `paid/confirmed/redeemed` 订单），按时段汇总订单数与人数；`total_qty` 为菜品容量 |
+| `PATCH /v1/merchant/session-menu-items/{id}` | 局部更新场次菜单项：`price_fen`、`total_qty`（≥已售）、`is_sold_out`（无剩余库存时不可取消）、`status ∈ active,inactive` |
+| `GET/PATCH /v1/merchant/time-slots` | 查询（`session_id` 可选）/批量更新时段；请求体支持 `[...]`、`{"items":[...]}`、`{"slots":[...]}`，每项 `{id, capacity?, status?}`，`capacity ≥ reserved_qty`，`status ∈ active,full,closed`；`active` 且容量耗尽自动置 `full` |
+| `GET /v1/merchants/{id}/today`（公开） | 商户今日主页：按城市时区与 `business_day_cutoff_hours` 计算营业日；无当日场次时 `session=null`、`next_session` 为最近待开场；含默认规则快照 |
+| `GET /v1/merchants/{id}/sessions`、`GET /v1/merchants/{id}/sessions/{sid}`（公开） | 仅返回 `published` 场次（列表不含 `items`/`slots`；详情含菜单项与时段）；草稿/跨商户/不存在返回 404 |
+| `POST /v1/bookings/{id}/acknowledge-change` | 顾客本人确认已知悉变更：清空 `pending_change_notice_json` 并写 `booking_change_acknowledged` 事件 |
+| `POST /v1/bookings/{id}/refund` | 触发退款：写入 `refund`（`status=pending`）、订单置 `refund_pending`，写 `booking_refund_requested` 事件与 `booking.refund_request` 审计；幂等键优先级 `Idempotency-Key` 头 > 查询参数 > 请求体 `idempotency_key`；退款执行由 T10 提供 |
+
+### 9.2 状态机与发布校验
+
+- 场次状态：`draft → published | cancelled`，`published → cancelled | ended`；草稿可编辑与变更地点，已发布不可再编辑草稿内容但可变更地点/取消；`cancelled`/`ended` 不支持变更地点。
+- 发布校验（任一不满足返回 400 `VALIDATION_FAILED`，`message="场次发布校验失败"`，`details.fields` 逐项给出）：`day` 非零；`start_at < end_at`；至少 1 个 `on_sale` 菜品（`status=active` 且未售罄且 `capacity - sold_qty > 0`）；时段容量合计 > 0。非 `draft` 状态再次发布返回 409 `INVALID_STATE_TRANSITION`。
+- 场次编辑（草稿）：替换 `items`/`slots` 时保留同菜品/同时段的已售与已预订计数；已售出菜品不可移除、容量不可小于已售；已预订时段不可移除、容量不可小于已预订。
+- 库存与时段占用服务方法（供 T10 下单/取消/退款/过期在同一事务内复用）：`AdjustSessionMenuItemSoldQty(ctx, sessionMenuItemID, delta)`（超卖 409 `STOCK_INSUFFICIENT`，下架 409 `STOCK_INSUFFICIENT`）与 `ReserveTimeSlot(ctx, slotID, delta)`（满/关闭 409 `SLOT_FULL`），均对目标行 `SELECT ... FOR UPDATE`；批量时段更新按主键升序加锁避免死锁；写事务对 MySQL 1213/1205 瞬时并发错误自动重试（最多 5 次）。
+- 审计动作：`dish.create|update`、`session.create|copy|update|publish|cancel|location_change`、`session_menu_item.update`、`time_slot.batch_update`、`booking.refund_request`；`audit_log` 统一记录 actor/scope/target/before/after，`event_log` 以 `dedup_key` 幂等写入。
+- 说明：`business_session`/`session_menu_item`/`time_slot` 与 `booking` 等 T10/T11 表通过“表存在性守卫”解耦，迁移未包含对应表时取消/地点变更/确认/退款仍可执行但不产生跨表副作用；带订单的联动由集成测试以 stub 表验证（见 `tests/integration/t09_trade_test.go`、`t09_trade_flow_test.go`）。

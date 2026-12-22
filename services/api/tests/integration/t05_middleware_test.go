@@ -389,8 +389,8 @@ func TestT05IntegrationAuthzMatrixAndAudit(t *testing.T) {
 		},
 		{name: "no token on merchant route 401", method: "GET", path: "/v1/merchant/sessions", wantStatus: 401, wantCode: "UNAUTHENTICATED"},
 		{name: "owner profile patch succeeds", method: "PATCH", path: "/v1/merchant/profile", token: f.tokens["owner"], body: `{"name":"TEST_新名字"}`, wantStatus: 200},
-		{name: "owner list sessions reaches handler 501", method: "GET", path: "/v1/merchant/sessions", token: f.tokens["owner"], wantStatus: 501},
-		{name: "staff list sessions reaches handler 501", method: "GET", path: "/v1/merchant/sessions", token: f.tokens["staff"], wantStatus: 501},
+		{name: "owner list sessions reaches handler 200", method: "GET", path: "/v1/merchant/sessions", token: f.tokens["owner"], wantStatus: 200},
+		{name: "staff list sessions reaches handler 200", method: "GET", path: "/v1/merchant/sessions", token: f.tokens["staff"], wantStatus: 200},
 		{name: "staff redemption uses default trade.redeem permission", method: "POST", path: "/v1/merchant/redemptions", token: f.tokens["staff"], body: `{}`, wantStatus: 501},
 		{
 			name: "staff forbidden on merchant profile patch (owner only)", method: "PATCH", path: "/v1/merchant/profile", token: f.tokens["staff"], body: `{"name":"TEST_x"}`,
@@ -558,10 +558,10 @@ func TestT05IntegrationRevokeGrantImmediate(t *testing.T) {
 	now := time.Date(2026, 2, 1, 8, 0, 0, 0, time.UTC)
 	f := t05Seed(t, gdb, now)
 
-	// 撤销前 owner 拥有商户角色，可通过授权进入 handler（501 占位）。
+	// 撤销前 owner 拥有商户角色，可通过授权进入 handler（T09 已实现 → 200 空分页）。
 	w := f.do(t, "GET", "/v1/merchant/sessions", f.tokens["owner"], "", nil)
-	if w.Code != http.StatusNotImplemented {
-		t.Fatalf("撤销前 owner status=%d body=%s, want 501", w.Code, w.Body.String())
+	if w.Code != http.StatusOK {
+		t.Fatalf("撤销前 owner status=%d body=%s, want 200", w.Code, w.Body.String())
 	}
 	// 通过管理接口撤销 owner 的 role_grant。
 	wRevoke := f.do(t, "POST", "/v1/admin/role-grants/"+t05ID(35)+"/revoke", f.tokens["admin"], `{"reason":"TEST_撤销授权"}`, nil)

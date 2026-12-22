@@ -112,7 +112,7 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		}
 	})
 
-	// 第 1 次 up：应应用 0001_bootstrap + 0002_platform_org_auth（version=2）。
+	// 第 1 次 up：应应用 0001_bootstrap + 0002_platform_org_auth + 0003_trade_sessions（version=3）。
 	withMigrator(t, func(m *db.Migrator) {
 		if err := m.Up(); err != nil {
 			t.Fatalf("第 1 次 up 失败: %v", err)
@@ -121,8 +121,8 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("读取版本失败: %v", err)
 		}
-		if !ok || v != 2 || dirty {
-			t.Fatalf("version = (%d, dirty=%v, ok=%v), want (2, false, true)", v, dirty, ok)
+		if !ok || v != 3 || dirty {
+			t.Fatalf("version = (%d, dirty=%v, ok=%v), want (3, false, true)", v, dirty, ok)
 		}
 	})
 	gdb := openDB(t)
@@ -144,7 +144,8 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 	}
 	for _, idx := range []string{"uk_city_platform_code", "uk_merchant_id_city", "uk_merchant_id_platform",
 		"uk_user_identity_provider_app_subject", "uk_merchant_customer_merchant_user", "uk_auth_session_token_hash",
-		"uk_role_grant_active_key", "uk_merchant_agent_binding_active", "uk_feature_flag_scope_key", "uk_pilot_whitelist_scope"} {
+		"uk_role_grant_active_key", "uk_merchant_agent_binding_active", "uk_feature_flag_scope_key", "uk_pilot_whitelist_scope",
+		"uk_session_menu_item_session_dish", "uk_time_slot_session_start"} {
 		var n int64
 		if err := gdb.Raw(
 			"SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name = ? AND non_unique = 0",
@@ -164,7 +165,7 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		}
 	})
 
-	// down 1 步：仅回滚 0002_platform_org_auth，version 回到 1，A 组表与触发器删除，bootstrap_marker 保留。
+	// down 1 步：仅回滚 0003_trade_sessions，version 回到 2，交易表删除，A 组表保留。
 	withMigrator(t, func(m *db.Migrator) {
 		if err := m.Steps(-1); err != nil {
 			t.Fatalf("down 1 失败: %v", err)
@@ -173,21 +174,46 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("读取版本失败: %v", err)
 		}
+		if !ok || v != 2 || dirty {
+			t.Fatalf("down 1 后 version = (%d, dirty=%v, ok=%v), want (2, false, true)", v, dirty, ok)
+		}
+	})
+	gdb = openDB(t)
+	for _, name := range []string{"dish", "business_session", "session_menu_item", "time_slot"} {
+		if tableExists(t, gdb, name) {
+			t.Fatalf("down 1 后交易表 %s 仍存在", name)
+		}
+	}
+	for _, name := range aGroupTables {
+		if !tableExists(t, gdb, name) {
+			t.Fatalf("down 1 后 A 组表 %s 应保留", name)
+		}
+	}
+
+	// 再 down 1 步：回滚 0002_platform_org_auth，version 回到 1，A 组表与触发器删除，bootstrap_marker 保留。
+	withMigrator(t, func(m *db.Migrator) {
+		if err := m.Steps(-1); err != nil {
+			t.Fatalf("down 1 步（至 v1）失败: %v", err)
+		}
+		v, dirty, ok, err := m.Version()
+		if err != nil {
+			t.Fatalf("读取版本失败: %v", err)
+		}
 		if !ok || v != 1 || dirty {
-			t.Fatalf("down 1 后 version = (%d, dirty=%v, ok=%v), want (1, false, true)", v, dirty, ok)
+			t.Fatalf("down 至 v1 后 version = (%d, dirty=%v, ok=%v), want (1, false, true)", v, dirty, ok)
 		}
 	})
 	gdb = openDB(t)
 	if !tableExists(t, gdb, "bootstrap_marker") {
-		t.Fatalf("down 1 后 bootstrap_marker 应保留")
+		t.Fatalf("down 至 v1 后 bootstrap_marker 应保留")
 	}
 	for _, name := range aGroupTables {
 		if tableExists(t, gdb, name) {
-			t.Fatalf("down 1 后 A 组表 %s 仍存在", name)
+			t.Fatalf("down 至 v1 后 A 组表 %s 仍存在", name)
 		}
 	}
 	if triggerExists(t, gdb, "trg_audit_log_no_update") {
-		t.Fatalf("down 1 后审计触发器仍存在")
+		t.Fatalf("down 至 v1 后审计触发器仍存在")
 	}
 
 	// 继续 down 至空库：0001_bootstrap 回滚，bootstrap_marker 删除。
@@ -214,8 +240,8 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 			t.Fatalf("第 2 次 up 失败: %v", err)
 		}
 		v, dirty, ok, err := m.Version()
-		if err != nil || !ok || dirty || v != 2 {
-			t.Fatalf("第 2 次 up 后 version = (%d, dirty=%v, ok=%v, err=%v), want (2,false,true,nil)", v, dirty, ok, err)
+		if err != nil || !ok || dirty || v != 3 {
+			t.Fatalf("第 2 次 up 后 version = (%d, dirty=%v, ok=%v, err=%v), want (3,false,true,nil)", v, dirty, ok, err)
 		}
 	})
 	gdb = openDB(t)
@@ -232,7 +258,7 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 	}
 
 	// 校验表字符集与排序规则（utf8mb4_0900_ai_ci）符合架构约定。
-	for _, tbl := range []string{"bootstrap_marker", "merchant", "audit_log"} {
+	for _, tbl := range []string{"bootstrap_marker", "merchant", "audit_log", "dish", "business_session", "session_menu_item", "time_slot"} {
 		var collation string
 		if err := gdb.Raw(
 			"SELECT table_collation FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
@@ -273,8 +299,8 @@ func TestMigratorForceAndVersion(t *testing.T) {
 			t.Fatalf("up 失败: %v", err)
 		}
 		v, dirty, ok, err := m.Version()
-		if err != nil || !ok || dirty || v != 2 {
-			t.Fatalf("version = (%d, %v, %v, %v), want (2,false,true,nil)", v, dirty, ok, err)
+		if err != nil || !ok || dirty || v != 3 {
+			t.Fatalf("version = (%d, %v, %v, %v), want (3,false,true,nil)", v, dirty, ok, err)
 		}
 		if err := m.Force(int(v)); err != nil {
 			t.Fatalf("force 失败: %v", err)
