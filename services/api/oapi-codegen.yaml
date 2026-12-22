@@ -1,0 +1,17 @@
+# oapi-codegen 配置（架构 §8.1：OpenAPI 先行；编辑 openapi/openapi.yaml 后执行 make gen）
+# 生成目标：internal/httpapi/openapi.gen.go（gin-server 接口、参数绑定包装器与模型类型）
+# 生成文件禁止手工修改；版本固定 v2.4.1 以保障生成幂等。
+package: httpapi
+
+generate:
+  models: true
+  gin-server: true
+
+output: internal/httpapi/openapi.gen.go
+output-options:
+  skip-prune: false
+  nullable-type: true
+  name-normalizer: ToCamelCase
+  # 覆盖内置 gin 接口模板：在 ServerInterface 之外额外生成 Unimplemented 占位实现（统一 501）。
+  user-templates:
+    gin/gin-interface.tmpl: openapi/templates/gin/gin-interface.tmpl

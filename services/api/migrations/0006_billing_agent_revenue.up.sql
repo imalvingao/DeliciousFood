@@ -1,0 +1,115 @@
+-- 0006_billing_agent_revenue：营业日收费、账单与代理收益账本（T15）——tariff_version、
+-- service_day_bill、billing_adjustment、agent_revenue_ledger。
+-- 依据：架构 v0.1 §4.6 与 I74-93 已确认口径；独立编号迁移，不修改 0001–0005。
+-- 说明：首期 SaaS 日费 660 分/有效营业日（fee_type=saas_day_fee），按 merchant_id + business_day + fee_type 唯一；
+--       代理收益账本首期由 agent_revenue.enabled 开关控制（默认 false），但完整建表与实现。
+--       历史账单保留发生时 city_id 与 tariff_version 快照，不因商户迁移或费率调整重算。
+
+CREATE TABLE `tariff_version` (
+  `id` CHAR(26) NOT NULL COMMENT 'ULID 主键',
+  `platform_id` CHAR(26) NOT NULL COMMENT '平台 ID',
+  `fee_type` VARCHAR(32) NOT NULL COMMENT '计费类型：saas_day_fee',
+  `version` INT NOT NULL COMMENT '版本号（同平台同费种递增）',
+  `amount_fen` INT NOT NULL COMMENT '固定费用金额（分）；首期 SaaS 日费 660 分',
+  `ratio_bp` INT NOT NULL DEFAULT 0 COMMENT '分成比例（基点，0–10000）',
+  `effective_from` DATETIME(3) NOT NULL COMMENT '生效开始时间（UTC）',
+  `effective_to` DATETIME(3) NULL COMMENT '生效结束时间（UTC，空表示长期有效）',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'draft' COMMENT '状态：draft/active/retired',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间（UTC）',
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间（UTC）',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_tariff_version_platform_fee_version` (`platform_id`, `fee_type`, `version`),
+  KEY `idx_tariff_version_platform_fee_status` (`platform_id`, `fee_type`, `status`),
+  CONSTRAINT `fk_tariff_version_platform` FOREIGN KEY (`platform_id`) REFERENCES `platform` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `chk_tariff_version_fee_type` CHECK (`fee_type` IN ('saas_day_fee')),
+  CONSTRAINT `chk_tariff_version_version` CHECK (`version` >= 1),
+  CONSTRAINT `chk_tariff_version_amount` CHECK (`amount_fen` >= 0),
+  CONSTRAINT `chk_tariff_version_ratio` CHECK (`ratio_bp` >= 0 AND `ratio_bp` <= 10000),
+  CONSTRAINT `chk_tariff_version_status` CHECK (`status` IN ('draft', 'active', 'retired'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='计费费率版本';
+
+CREATE TABLE `service_day_bill` (
+  `id` CHAR(26) NOT NULL COMMENT 'ULID 主键',
+  `bill_no` VARCHAR(64) NOT NULL COMMENT '账单号（唯一）',
+  `merchant_id` CHAR(26) NOT NULL COMMENT '商户 ID',
+  `city_id` CHAR(26) NOT NULL COMMENT '城市 ID（账单发生时快照）',
+  `business_day` DATE NOT NULL COMMENT '营业日（取 business_session.day）',
+  `fee_type` VARCHAR(32) NOT NULL COMMENT '计费类型：saas_day_fee',
+  `tariff_version` INT NOT NULL COMMENT '计费费率版本快照',
+  `amount_fen` INT NOT NULL COMMENT '基础金额（分）',
+  `adjustment_fen` INT NOT NULL DEFAULT 0 COMMENT '调整金额（分，可为负）',
+  `payable_fen` INT NOT NULL COMMENT '应付金额（分）= amount_fen + adjustment_fen',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT '状态：pending/confirmed/waived/invoiced/paid/cancelled',
+  `confirmed_at` DATETIME(3) NULL COMMENT '确认时间（UTC）',
+  `paid_at` DATETIME(3) NULL COMMENT '支付/标记已付时间（UTC）',
+  `waived_at` DATETIME(3) NULL COMMENT '豁免时间（UTC）',
+  `waive_reason` VARCHAR(500) NULL COMMENT '豁免原因',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间（UTC）',
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间（UTC）',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_service_day_bill_bill_no` (`bill_no`),
+  UNIQUE KEY `uk_service_day_bill_merchant_day_fee` (`merchant_id`, `business_day`, `fee_type`),
+  KEY `idx_service_day_bill_city_day` (`city_id`, `business_day`),
+  KEY `idx_service_day_bill_status` (`status`),
+  KEY `idx_service_day_bill_merchant_status` (`merchant_id`, `status`),
+  CONSTRAINT `fk_service_day_bill_merchant` FOREIGN KEY (`merchant_id`) REFERENCES `merchant` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_service_day_bill_city` FOREIGN KEY (`city_id`) REFERENCES `city` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `chk_service_day_bill_fee_type` CHECK (`fee_type` IN ('saas_day_fee')),
+  CONSTRAINT `chk_service_day_bill_status` CHECK (`status` IN ('pending', 'confirmed', 'waived', 'invoiced', 'paid', 'cancelled')),
+  CONSTRAINT `chk_service_day_bill_amount` CHECK (`amount_fen` >= 0 AND `payable_fen` >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='商户营业日账单';
+
+CREATE TABLE `billing_adjustment` (
+  `id` CHAR(26) NOT NULL COMMENT 'ULID 主键',
+  `bill_id` CHAR(26) NOT NULL COMMENT '关联账单 ID',
+  `type` VARCHAR(32) NOT NULL COMMENT '调整类型：refund_adjust/waive/manual',
+  `amount_fen` INT NOT NULL COMMENT '调整金额（分，可为负）',
+  `reason` VARCHAR(500) NOT NULL COMMENT '调整原因',
+  `source_type` VARCHAR(32) NOT NULL COMMENT '来源类型：refund/bill/manual',
+  `source_id` CHAR(26) NOT NULL COMMENT '来源单据 ID（退款 ID/账单 ID/调整自身 ID）',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT '状态：pending/approved/rejected',
+  `approved_by` CHAR(26) NULL COMMENT '审批人用户 ID',
+  `approved_at` DATETIME(3) NULL COMMENT '审批时间（UTC）',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间（UTC）',
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间（UTC）',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_billing_adjustment_bill_type_source` (`bill_id`, `type`, `source_type`, `source_id`),
+  KEY `idx_billing_adjustment_bill_status` (`bill_id`, `status`),
+  KEY `idx_billing_adjustment_status` (`status`),
+  CONSTRAINT `fk_billing_adjustment_bill` FOREIGN KEY (`bill_id`) REFERENCES `service_day_bill` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_billing_adjustment_approved_by` FOREIGN KEY (`approved_by`) REFERENCES `user` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `chk_billing_adjustment_type` CHECK (`type` IN ('refund_adjust', 'waive', 'manual')),
+  CONSTRAINT `chk_billing_adjustment_status` CHECK (`status` IN ('pending', 'approved', 'rejected'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='账单调整单（退款调整/豁免/人工调整）';
+
+CREATE TABLE `agent_revenue_ledger` (
+  `id` CHAR(26) NOT NULL COMMENT 'ULID 主键',
+  `agent_id` CHAR(26) NOT NULL COMMENT '代理 ID',
+  `city_id` CHAR(26) NOT NULL COMMENT '城市 ID',
+  `merchant_id` CHAR(26) NOT NULL COMMENT '商户 ID',
+  `bill_id` CHAR(26) NULL COMMENT '关联账单 ID（可空）',
+  `rule_snapshot_json` JSON NOT NULL COMMENT '计算时的规则快照（费率版本、比例、基数等）',
+  `base_amount_fen` INT NOT NULL DEFAULT 0 COMMENT '计算基数（净实收，分）',
+  `type` VARCHAR(16) NOT NULL COMMENT '类型：accrual/adjustment/settlement',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT '状态：pending/confirmed/settled/reversed',
+  `amount_fen` INT NOT NULL COMMENT '收益金额（分，可为负）',
+  `source_type` VARCHAR(32) NOT NULL COMMENT '来源类型：service_day_bill/billing_adjustment/settlement_request',
+  `source_id` CHAR(26) NOT NULL COMMENT '来源单据 ID（账单/调整单/结算登记自身 ID）',
+  `business_day` DATE NULL COMMENT '营业日',
+  `confirmed_at` DATETIME(3) NULL COMMENT '确认时间（UTC）',
+  `settled_at` DATETIME(3) NULL COMMENT '结算时间（UTC）',
+  `note` VARCHAR(500) NULL COMMENT '备注',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间（UTC）',
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间（UTC）',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_agent_revenue_ledger_agent_type_source` (`agent_id`, `type`, `source_id`),
+  KEY `idx_agent_revenue_ledger_agent_status` (`agent_id`, `status`),
+  KEY `idx_agent_revenue_ledger_city_day` (`city_id`, `business_day`),
+  KEY `idx_agent_revenue_ledger_bill` (`bill_id`),
+  CONSTRAINT `fk_agent_revenue_ledger_agent` FOREIGN KEY (`agent_id`) REFERENCES `agent` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_agent_revenue_ledger_city` FOREIGN KEY (`city_id`) REFERENCES `city` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_agent_revenue_ledger_merchant` FOREIGN KEY (`merchant_id`) REFERENCES `merchant` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_agent_revenue_ledger_bill` FOREIGN KEY (`bill_id`) REFERENCES `service_day_bill` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `chk_agent_revenue_ledger_type` CHECK (`type` IN ('accrual', 'adjustment', 'settlement')),
+  CONSTRAINT `chk_agent_revenue_ledger_status` CHECK (`status` IN ('pending', 'confirmed', 'settled', 'reversed'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='代理收益账本';
