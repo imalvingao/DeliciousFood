@@ -4,21 +4,29 @@ import ForbiddenPage from '@/components/ForbiddenPage';
 import ProtectedLayout from '@/layouts/ProtectedLayout';
 import { useAuth } from '@/lib/auth-context';
 import { canAccessRoute } from '@/lib/permissions';
+import AgentLedgerPage from '@/pages/AgentLedgerPage';
 import AgentsPage from '@/pages/AgentsPage';
 import AiAdvicePage from '@/pages/AiAdvicePage';
 import AnalyticsPage from '@/pages/AnalyticsPage';
 import AuditLogsPage from '@/pages/AuditLogsPage';
+import BillsPage from '@/pages/BillsPage';
 import CitiesPage from '@/pages/CitiesPage';
 import DashboardPage from '@/pages/Dashboard';
 import DistributionTasksPage from '@/pages/DistributionTasksPage';
 import FeatureFlagsPage from '@/pages/FeatureFlagsPage';
+import InspectionsPage from '@/pages/InspectionsPage';
 import KnowledgePage from '@/pages/KnowledgePage';
+import LeadsPage from '@/pages/LeadsPage';
 import LoginPage from '@/pages/Login';
 import MerchantsPage from '@/pages/MerchantsPage';
 import ModerationPage from '@/pages/ModerationPage';
 import PlaceholderPage from '@/pages/Placeholder';
 import ReconcilePage from '@/pages/ReconcilePage';
 import RoleGrantsPage from '@/pages/RoleGrantsPage';
+import TariffsPage from '@/pages/TariffsPage';
+import TemplatesPage from '@/pages/TemplatesPage';
+import TicketsPage from '@/pages/TicketsPage';
+import TrainingPage from '@/pages/TrainingPage';
 import UsersPage from '@/pages/UsersPage';
 import {
   ADMIN_ROUTES,
@@ -39,7 +47,7 @@ export function RequireRouteAccess({ route, children }: { route: AdminRoute; chi
   return <>{children}</>;
 }
 
-/** 路由路径 → 页面组件（T07/T17 已交付页面，其余保持占位页供后续任务替换）。 */
+/** 路由路径 → 页面组件（T07/T16/T17/T21 已交付页面，其余保持占位页供后续任务替换）。 */
 export function renderRoutePage(route: AdminRoute): ReactNode {
   switch (route.path) {
     case '/dashboard':
@@ -70,6 +78,22 @@ export function renderRoutePage(route: AdminRoute): ReactNode {
       return <AuditLogsPage />;
     case '/analytics':
       return <AnalyticsPage />;
+    case '/bills':
+      return <BillsPage />;
+    case '/tariffs':
+      return <TariffsPage />;
+    case '/agent-ledger':
+      return <AgentLedgerPage />;
+    case '/templates':
+      return <TemplatesPage />;
+    case '/leads':
+      return <LeadsPage />;
+    case '/training':
+      return <TrainingPage />;
+    case '/inspections':
+      return <InspectionsPage />;
+    case '/tickets':
+      return <TicketsPage />;
     default:
       return <PlaceholderPage route={route} />;
   }

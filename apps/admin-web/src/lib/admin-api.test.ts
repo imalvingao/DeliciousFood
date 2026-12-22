@@ -337,4 +337,206 @@ describe('admin-web 管理端 API 封装（路径 / 方法 / 请求体 / 错误�
     expect(apiError.userMessage).toBe('该功能暂未开放');
     expect(apiError.details).toEqual({ feature_key: 'city_agent.enabled' });
   });
+  it('城市运营（T14）：看板、线索、运营模板、培训任务、巡检记录与服务工单接口正确', async () => {
+    const { apiModule } = await loadApi();
+
+    await apiModule.listAgentCities();
+    expect(captured[0]?.method).toBe('GET');
+    expect(captured[0]?.url).toBe('http://localhost/api/v1/agent/cities');
+
+    await apiModule.listAgentMerchants({ page: 1, pageSize: 20 });
+    expect(captured[1]?.url).toBe('http://localhost/api/v1/agent/merchants?page=1&page_size=20');
+
+    await apiModule.fetchAgentDashboard();
+    expect(captured[2]?.url).toBe('http://localhost/api/v1/agent/dashboard');
+
+    await apiModule.listAgentLeads({ page: 2, pageSize: 10, stage: 'onboarding' });
+    expect(captured[3]?.url).toBe(
+      'http://localhost/api/v1/agent/leads?page=2&page_size=10&stage=onboarding',
+    );
+
+    await apiModule.createAgentLead({
+      city_id: 'city-1',
+      merchant_name: '新线索商户',
+      contact_name: '王五',
+      contact_phone: '13800000001',
+    });
+    expect(captured[4]?.method).toBe('POST');
+    expect(captured[4]?.url).toBe('http://localhost/api/v1/agent/leads');
+    expect(captured[4]?.body).toEqual({
+      city_id: 'city-1',
+      merchant_name: '新线索商户',
+      contact_name: '王五',
+      contact_phone: '13800000001',
+    });
+
+    await apiModule.updateAgentLead('lead-1', { merchant_name: '改名线索' });
+    expect(captured[5]?.method).toBe('PATCH');
+    expect(captured[5]?.url).toBe('http://localhost/api/v1/agent/leads/lead-1');
+    expect(captured[5]?.body).toEqual({ merchant_name: '改名线索' });
+
+    await apiModule.advanceAgentLeadStage('lead-1', { stage: 'contract_signed', note: '已签约' });
+    expect(captured[6]?.method).toBe('POST');
+    expect(captured[6]?.url).toBe('http://localhost/api/v1/agent/leads/lead-1/stage');
+    expect(captured[6]?.body).toEqual({ stage: 'contract_signed', note: '已签约' });
+
+    await apiModule.convertAgentLead('lead-1', { merchant_name: '转化商户', owner_phone: '13800000001' });
+    expect(captured[7]?.method).toBe('POST');
+    expect(captured[7]?.url).toBe('http://localhost/api/v1/agent/leads/lead-1/convert');
+    expect(captured[7]?.body).toEqual({ merchant_name: '转化商户', owner_phone: '13800000001' });
+
+    await apiModule.listOperatingTemplates({ page: 1, pageSize: 10, status: 'draft', scopeType: 'city' });
+    expect(captured[8]?.url).toBe(
+      'http://localhost/api/v1/admin/operating-templates?page=1&page_size=10&status=draft&scope_type=city',
+    );
+
+    const templateInput = {
+      title: '晚市菜单 SOP',
+      category: 'menu_publish',
+      content: '# 内容',
+      scope_type: 'platform' as const,
+      status: 'draft' as const,
+    };
+    await apiModule.createOperatingTemplate(templateInput);
+    expect(captured[9]?.method).toBe('POST');
+    expect(captured[9]?.url).toBe('http://localhost/api/v1/admin/operating-templates');
+    expect(captured[9]?.body).toEqual(templateInput);
+
+    await apiModule.publishOperatingTemplate('tpl-1');
+    expect(captured[10]?.method).toBe('POST');
+    expect(captured[10]?.url).toBe('http://localhost/api/v1/admin/operating-templates/tpl-1/publish');
+
+    await apiModule.archiveOperatingTemplate('tpl-1');
+    expect(captured[11]?.method).toBe('POST');
+    expect(captured[11]?.url).toBe('http://localhost/api/v1/admin/operating-templates/tpl-1/archive');
+
+    await apiModule.listAgentTrainingTasks({ page: 1, pageSize: 10, status: 'pending' });
+    expect(captured[12]?.url).toBe(
+      'http://localhost/api/v1/agent/training-tasks?page=1&page_size=10&status=pending',
+    );
+
+    const trainingInput = {
+      title: 'SOP 培训',
+      owner_type: 'merchant' as const,
+      owner_id: 'merchant-1',
+    };
+    await apiModule.createAgentTrainingTask(trainingInput);
+    expect(captured[13]?.method).toBe('POST');
+    expect(captured[13]?.url).toBe('http://localhost/api/v1/agent/training-tasks');
+    expect(captured[13]?.body).toEqual(trainingInput);
+
+    await apiModule.patchAgentTrainingTask('task-1', { status: 'completed', feedback: { note: '已完成' } });
+    expect(captured[14]?.method).toBe('PATCH');
+    expect(captured[14]?.url).toBe('http://localhost/api/v1/agent/training-tasks/task-1');
+    expect(captured[14]?.body).toEqual({ status: 'completed', feedback: { note: '已完成' } });
+
+    await apiModule.listAgentInspections({ page: 1, pageSize: 10 });
+    expect(captured[15]?.url).toBe('http://localhost/api/v1/agent/inspections?page=1&page_size=10');
+
+    const inspectionInput = {
+      merchant_id: 'merchant-1',
+      score: 95,
+      note: '现场整洁',
+      status: 'submitted',
+    };
+    await apiModule.createAgentInspection(inspectionInput);
+    expect(captured[16]?.method).toBe('POST');
+    expect(captured[16]?.url).toBe('http://localhost/api/v1/agent/inspections');
+    expect(captured[16]?.body).toEqual(inspectionInput);
+
+    await apiModule.listAgentServiceTickets({ page: 1, pageSize: 10, status: 'open' });
+    expect(captured[17]?.url).toBe(
+      'http://localhost/api/v1/agent/service-tickets?page=1&page_size=10&status=open',
+    );
+
+    await apiModule.createAgentServiceTicket({
+      merchant_id: 'merchant-1',
+      type: 'complaint',
+      priority: 'high',
+      title: '上菜慢',
+    });
+    expect(captured[18]?.method).toBe('POST');
+    expect(captured[18]?.url).toBe('http://localhost/api/v1/agent/service-tickets');
+    expect(captured[18]?.body).toEqual({
+      merchant_id: 'merchant-1',
+      type: 'complaint',
+      priority: 'high',
+      title: '上菜慢',
+    });
+
+    await apiModule.patchAgentServiceTicket('ticket-1', {
+      status: 'resolved',
+      resolution: '已补偿',
+      priority: 'normal',
+    });
+    expect(captured[19]?.method).toBe('PATCH');
+    expect(captured[19]?.url).toBe('http://localhost/api/v1/agent/service-tickets/ticket-1');
+    expect(captured[19]?.body).toEqual({ status: 'resolved', resolution: '已补偿', priority: 'normal' });
+  });
+
+  it('计费与账本（T15）：账单确认/支付/豁免/调整、费率版本、代理收益账本接口正确', async () => {
+    const { apiModule } = await loadApi();
+
+    await apiModule.listAdminBills({
+      page: 1,
+      pageSize: 10,
+      cityId: 'city-1',
+      merchantId: 'merchant-1',
+      businessDay: '2026-12-20',
+    });
+    expect(captured[0]?.method).toBe('GET');
+    expect(captured[0]?.url).toBe(
+      'http://localhost/api/v1/admin/bills?page=1&page_size=10&city_id=city-1&merchant_id=merchant-1&business_day=2026-12-20',
+    );
+
+    await apiModule.confirmAdminBill('bill-1');
+    expect(captured[1]?.method).toBe('POST');
+    expect(captured[1]?.url).toBe('http://localhost/api/v1/admin/bills/bill-1/confirm');
+
+    await apiModule.markAdminBillPaid('bill-1');
+    expect(captured[2]?.method).toBe('POST');
+    expect(captured[2]?.url).toBe('http://localhost/api/v1/admin/bills/bill-1/mark-paid');
+    expect(captured[2]?.body).toEqual({});
+
+    await apiModule.waiveAdminBill('bill-1', '政策豁免');
+    expect(captured[3]?.method).toBe('POST');
+    expect(captured[3]?.url).toBe('http://localhost/api/v1/admin/bills/bill-1/waive');
+    expect(captured[3]?.body).toEqual({ reason: '政策豁免' });
+
+    await apiModule.adjustAdminBill('bill-1', -50, '协商减免');
+    expect(captured[4]?.method).toBe('POST');
+    expect(captured[4]?.url).toBe('http://localhost/api/v1/admin/bills/bill-1/adjust');
+    expect(captured[4]?.body).toEqual({ adjustment_fen: -50, reason: '协商减免' });
+
+    await apiModule.listAdminTariffs();
+    expect(captured[5]?.method).toBe('GET');
+    expect(captured[5]?.url).toBe('http://localhost/api/v1/admin/tariffs');
+
+    const tariffInput = {
+      fee_type: 'saas_day_fee' as const,
+      amount_fen: 660,
+      ratio_bp: 2000,
+      status: 'active' as const,
+    };
+    await apiModule.createAdminTariff(tariffInput);
+    expect(captured[6]?.method).toBe('POST');
+    expect(captured[6]?.url).toBe('http://localhost/api/v1/admin/tariffs');
+    expect(captured[6]?.body).toEqual(tariffInput);
+
+    await apiModule.listAdminAgentLedger({ page: 2, pageSize: 5, agentId: 'agent-1', status: 'pending' });
+    expect(captured[7]?.method).toBe('GET');
+    expect(captured[7]?.url).toBe(
+      'http://localhost/api/v1/admin/agent-ledger?page=2&page_size=5&agent_id=agent-1&status=pending',
+    );
+
+    await apiModule.confirmAdminAgentLedgerEntry('entry-1');
+    expect(captured[8]?.method).toBe('POST');
+    expect(captured[8]?.url).toBe('http://localhost/api/v1/admin/agent-ledger/entry-1/confirm');
+
+    await apiModule.settleAdminAgentLedgerEntry('entry-1');
+    expect(captured[9]?.method).toBe('POST');
+    expect(captured[9]?.url).toBe('http://localhost/api/v1/admin/agent-ledger/entry-1/settle');
+    expect(captured[9]?.body).toEqual({});
+  });
+
 });

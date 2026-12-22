@@ -1,14 +1,14 @@
-# apps/admin-web 运营管理后台（T07 + T17 + T21）
+# apps/admin-web 运营管理后台（T07 + T16 + T17 + T21）
 
 React 18 + TypeScript + Vite 6 + Ant Design 5 + React Router 6 + TanStack Query 5。
 所有请求统一经 `packages/api-client` 发出，页面内禁止直接 `fetch` 或硬编码 API 路径。
 
-## 已交付功能（T07 / T17 / T21）
+## 已交付功能（T07 / T16 / T17 / T21）
 
 | 模块 | 路由 | 说明 |
 |---|---|---|
 | 登录与会话 | `/login` | 账号/密码登录（`POST /v1/auth/login` provider=password），`GET /v1/auth/me` 恢复角色上下文；令牌存 `localStorage`（`df_admin_token`）；退出调用 `POST /v1/auth/logout` 并清令牌 |
-| 运营总览 | `/dashboard` | 按角色展示平台/城市/商户看板：平台管理员经 `GET /v1/admin/dashboard` 查看平台/城市指标与时间/城市筛选；城市运营/代理经 `GET /v1/agent/dashboard`；商户经 `GET /v1/merchant/dashboard`。分母为 0 的指标显示“—”、说明原因且不出现 NaN。保留产品名、6.60 元/有效营业日口径、`/healthz` 与 `/readyz` 探针；接口返回 501/功能开关关闭时展示能力提示与空数据 |
+| 运营总览 | `/dashboard` | 按角色展示平台/城市/商户看板：平台管理员经 `GET /v1/admin/dashboard` 查看平台/城市指标与时间/城市筛选，并展示 `AgentDashboardPanel` 代理看板（`city_agent.enabled` 关闭时显示停用提示且不请求）；城市运营/代理经 `GET /v1/agent/dashboard`；商户经 `GET /v1/merchant/dashboard`。分母为 0 的指标显示“—”、说明原因且不出现 NaN。保留产品名、6.60 元/有效营业日口径、`/healthz` 与 `/readyz` 探针；接口返回 501/功能开关关闭时展示能力提示与空数据 |
 | 城市运营 | `/cities` | 列表/分页、新建、编辑（编码/名称/时区/状态，表单校验与二次确认） |
 | 商户管理 | `/merchants` | 列表/筛选、新建、编辑、绑定代理、转移城市（原因必填） |
 | 代理管理 | `/agents` | 列表、新建、编辑、城市授权/收回 |
@@ -22,7 +22,28 @@ React 18 + TypeScript + Vite 6 + Ant Design 5 + React Router 6 + TanStack Query 
 | AI 建议复核 | `/ai-advice` | AI 服务状态卡（`GET /v1/ai/status`）；`ai.city` 开启时展示城市助手与内容计划入口（`city.recommendation` / `city.content_plan` / `city.training_task`），生成后轮询任务并展示结果与证据窗口/样本量/不确定性；AI 建议列表筛选（范围/助手/状态）、证据窗口/样本量/不确定性说明与“降级输出”标记；降级时明确展示“AI 模型未配置，以下为模板化结果”；详情抽屉；通过（可选说明）、驳回（理由必填 ≤255 字）、反馈（是否采纳/评分/效果说明）；开关关闭或接口未接入时提示且不伪造建议 |
 | 知识条目管理 | `/knowledge` | 知识条目列表与状态筛选（草稿/待审核/已发布/已归档）、新建条目（分类/标题/内容/标签）；生命周期操作：提交审核（草稿→待审核）、驳回退回草稿（原因必填）、发布（待审核→已发布，版本递增）、归档（非归档→已归档）；二次确认与成功/失败提示，状态冲突（409）与校验错误统一展示 |
 | 分发任务复核 | `/distribution-tasks` | 分发任务列表（默认待审核 `pending_review`）、状态筛选与状态机提示；审核通过（说明可选）/驳回（理由必填 ≤512 字）与留痕提示；接口未就绪（T18）或 `content.publish` 关闭时提示且不伪造任务 |
-| 其他路由 | 其余 6 条 | 保持占位页（bills / tariffs / agent-ledger / templates / training / tickets，由后续任务交付） |
+
+### 城市运营与计费账本（T16）
+
+| 模块 | 路由 | 说明 |
+|---|---|---|
+| 招募线索 | `/leads` | 线索看板（按阶段分列）与列表；新建/编辑、阶段推进（`lead→contacted→visited→onboarding→contract_signed→active`，可标记 `lost`）、线索转商户；后端状态冲突 409 统一展示 |
+| 模板管理 | `/templates` | 运营模板列表/筛选、新建、查看内容、发布（draft/pending_review→published）、归档；覆盖菜单发布/备餐/定价/押金/共创/留存等分类与平台/城市/商户作用域 |
+| 培训任务 | `/training` | 培训任务列表/筛选、下发（指定商户/代理主体）、状态推进、提交反馈（自动完成 pending/in_progress/overdue） |
+| 巡检记录 | `/inspections` | 巡检列表/筛选、新建（0–100 分自动推导通过/待整改/不通过）、详情抽屉展示检查项/媒体/附件与整改说明 |
+| 服务工单 | `/tickets` | 工单列表/状态筛选、新建（投诉/支持/异常订单/巡检跟进，优先级与指派）、状态流转与解决方案登记 |
+| 营业日账单 | `/bills` | 列表（城市/商户/营业日筛选）、详情抽屉、确认、标记已支付、豁免（原因必填）、人工调整（元输入→分提交，校验非零且应付不为负；成功后立即生效并刷新）；金额同时展示“元”与“分”（660 分显示为 `6.60 元` / `660 分`） |
+| 费率版本 | `/tariffs` | 版本列表、新建（`saas_day_fee`、元→分、分成基点 `ratio_bp` 显示 `bp（%）`、生效时间、draft/active）；新建 active 版本自动使旧 active 版本失效 |
+| 代理收益账本 | `/agent-ledger` | 按代理/状态查询账本；展示来源类型、来源单据、营业日、带符号金额（元 + 分）、状态；待确认→已确认→已结算流转（含二次确认） |
+| 运营总览扩展 | `/dashboard` | `AgentDashboardPanel` 展示代理看板：授权城市、商户数/活跃商户、待跟进线索、未关闭工单、待确认/已确认/已结算收益（元）、线索阶段分布、培训状态分布；`city_agent.enabled` 全局关闭时平台管理员看到停用提示，城市运营/代理按授权范围加载，其他角色不请求 |
+
+### 权限、路由与功能开关
+
+- `src/lib/permissions.ts` 定义角色及访问规则：
+  - `/dashboard`：`BACKOFFICE_ROLES`（platform_admin / city_operator / city_agent / merchant_owner / merchant_staff）
+  - `/leads`、`/training`、`/inspections`、`/tickets`：`OPS_ROLES`（platform_admin 可代管，city_operator / city_agent 按授权城市/代理隔离）
+  - 其余管理路由（含 `/bills`、`/tariffs`、`/agent-ledger`、`/templates`）：仅 `platform_admin`
+- 菜单按角色与平台级功能开关共同过滤：`requiresFlags` 中任一全局开关关闭时隐藏对应菜单（`/leads`、`/training`、`/inspections`、`/tickets` 依赖 `city_agent.enabled`；`/bills`、`/tariffs` 依赖 `billing.saas_fee`；`/agent-ledger` 依赖 `agent_revenue.enabled`；`/templates` 不依赖上述开关）。
 
 ### 权限与路由保护
 
@@ -54,8 +75,8 @@ pnpm --filter admin-web build
 pnpm lint                         # 根目录 ESLint
 ```
 
-- 单元测试：`src/lib/{permissions,errors,product,auth,api,admin-api,metrics,adminDomain,t17-api}.test.ts`、`src/router/routes.test.ts`、`src/lib/no-raw-fetch.test.ts`。
-- 组件/路由集成测试（jsdom + Testing Library，API 通过 `vi.mock('@/lib/api')` 隔离）：`src/router/permission-routing.test.tsx`、`src/pages/FeatureFlagsPage.test.tsx`、`src/pages/AdminPages.test.tsx`（城市/商户/代理/角色撤销/用户冻结与授权/审计详情）、`src/pages/ModerationPage.test.tsx`、`src/pages/ReconcilePage.test.tsx`、`src/pages/DashboardPage.test.tsx`、`src/pages/AnalyticsPage.test.tsx`、`src/pages/AiAdvicePage.test.tsx`、`src/pages/KnowledgePage.test.tsx`、`src/pages/DistributionTasksPage.test.tsx`。
+- 单元测试：`src/lib/{permissions,errors,product,auth,api,admin-api,format,metrics,adminDomain,t17-api}.test.ts`、`src/router/routes.test.ts`、`src/lib/no-raw-fetch.test.ts`。其中 `admin-api.test.ts` 覆盖 T14/T15 前端 API 包装器，`format.test.ts` 覆盖分→元换算（660 分=6.60 元）、元→分及状态/阶段标签映射。
+- 组件/路由集成测试（jsdom + Testing Library，API 通过 `vi.mock('@/lib/api')` 隔离）：`src/router/permission-routing.test.tsx`（含 T16 角色/功能开关菜单与看板）、`src/pages/FeatureFlagsPage.test.tsx`、`src/pages/AdminPages.test.tsx`、`src/pages/OpsPages.test.tsx`（线索看板/模板/培训/巡检/工单）、`src/pages/BillingPages.test.tsx`（账单/费率/账本）、`src/components/AgentDashboardPanel.test.tsx`、`src/pages/ModerationPage.test.tsx`、`src/pages/ReconcilePage.test.tsx`、`src/pages/DashboardPage.test.tsx`、`src/pages/AnalyticsPage.test.tsx`、`src/pages/AiAdvicePage.test.tsx`、`src/pages/KnowledgePage.test.tsx`、`src/pages/DistributionTasksPage.test.tsx`。
 - `vitest.config`（`vite.config.ts` 的 `test` 段）默认环境为 `node`；需要 DOM 的测试文件顶部标注 `// @vitest-environment jsdom`，`src/test/setup.ts` 补齐 `localStorage`/`matchMedia`/`ResizeObserver`/`scrollTo` 等 jsdom 能力。
 
 ## 真实后端集成测试
@@ -71,10 +92,12 @@ pnpm lint                         # 根目录 ESLint
 7. 商户管理员登录成功但访问后台管理接口返回 403 `FORBIDDEN`；
 8. 未登录访问返回 401 `UNAUTHENTICATED`；
 9. 界面端到端（jsdom 渲染真实 `AppRoutes`）：平台运营经登录页登录 → 总览探针 → 功能开关带原因确认切换；商户管理员菜单隐藏、直接访问 `/feature-flags` 显示 `FORBIDDEN`。
-10. T17（真实 API + 隔离库）：内容待审 → 平台审核通过 → 举报 `open` 工单 → `uphold` 处理 → 商户申诉 → 审计日志关联 `appeal_case_id` → 申诉裁决 `restore`；mock 支付回调（HMAC 验签）生成 `orphan_callback` → 对账列表筛选 → 处理为 `ignored` → 审计与重复处理 409；
-11. T17 界面端到端：`/moderation` 内容审核队列通过真实待审内容；`/reconcile` 通过界面弹窗处理真实孤儿回调工单；
-12. T17 降级验证：`/v1/admin/dashboard`、`/v1/admin/analytics/overview`、`/v1/merchant/dashboard`、`/v1/admin/distribution-tasks*` 当前返回 501 `NOT_IMPLEMENTED` 时，相关页面显示“尚未接入”提示且不崩溃、不展示伪造数据；
-13. T21（真实 API + 隔离库 + 真实 worker）：AI 建议全链路（`/v1/ai/status`、城市助手内容计划生成/轮询、证据窗口与样本量、降级提示、列表筛选、通过/重复通过 409、反馈持久化、驳回校验与状态流转）、知识条目生命周期（新建草稿→提交审核→发布 v2→归档及重复操作 409、驳回退回草稿）；界面端到端覆盖 `/ai-advice` 城市助手生成与 `ai.city` 关闭隐藏、AI 建议列表通过/驳回/反馈、`/knowledge` 新建→提交→发布→归档。
+10. T14/T15/T16（真实 API + 隔离库，需先导入 `fixtures/t16-billing.sql`）：代理看板、线索新建/编辑/阶段推进→转化商户、运营模板发布/归档、培训任务下发/反馈自动完成、巡检得分推导结果、工单创建/指派/解决；费率版本创建与唯一 active、660 分/`saas_day_fee` 账单、人工调整（-50 分→610 分及超额调整 400 校验）、确认/标记支付、绑定代理后支付自动记提 132 分收益、账本确认→结算、账单豁免；商户管理员访问城市运营与计费账本接口返回 403 `FORBIDDEN`；
+11. T16 界面端到端：线索看板、模板、培训、巡检、工单展示真实后端数据；账单 660 分=6.60 元与详情、费率版本 vN/660 分/2000 bp、代理收益账本已结算/1.32 元/132 分；功能开关关闭时菜单隐藏且 `/v1/agent/*` 返回 403 `FEATURE_DISABLED`；
+12. T17（真实 API + 隔离库）：内容待审 → 平台审核通过 → 举报 `open` 工单 → `uphold` 处理 → 商户申诉 → 审计日志关联 `appeal_case_id` → 申诉裁决 `restore`；mock 支付回调（HMAC 验签）生成 `orphan_callback` → 对账列表筛选 → 处理为 `ignored` → 审计与重复处理 409；
+13. T17 界面端到端：`/moderation` 内容审核队列通过真实待审内容；`/reconcile` 通过界面弹窗处理真实孤儿回调工单；
+14. T17 降级验证：`/v1/admin/dashboard`、`/v1/admin/analytics/overview`、`/v1/merchant/dashboard`、`/v1/admin/distribution-tasks*` 当前返回 501 `NOT_IMPLEMENTED` 时，相关页面显示“尚未接入”提示且不崩溃、不展示伪造数据；
+15. T21（真实 API + 隔离库 + 真实 worker）：AI 建议全链路（`/v1/ai/status`、城市助手内容计划生成/轮询、证据窗口与样本量、降级提示、列表筛选、通过/重复通过 409、反馈持久化、驳回校验与状态流转）、知识条目生命周期（新建草稿→提交审核→发布 v2→归档及重复操作 409、驳回退回草稿）；界面端到端覆盖 `/ai-advice` 城市助手生成与 `ai.city` 关闭隐藏、AI 建议列表通过/驳回/反馈、`/knowledge` 新建→提交→发布→归档。
 
 > T17/T21 真实后端依赖 T06（登录会话）、T07（组织/角色/开关/审计）、T10（支付/对账）、T11（内容/举报/申诉）、T14（代理看板）与 T20（AI 生成/建议/知识条目/worker）。本次验证使用当前分支构建的 API 与 worker（隔离 MySQL 库），前端使用当前分支代码；后端仅做联调依赖，未在本次提交中修改服务端实现。
 >
@@ -124,6 +147,6 @@ pnpm --filter admin-web test:integration
 - 当前分支后端 `/v1/admin/dashboard`、`/v1/admin/analytics/overview`、`/v1/merchant/dashboard`、`/v1/admin/distribution-tasks*` 仍返回 501 `NOT_IMPLEMENTED`（待 T18/T19 交付）；页面以“接口尚未接入”能力提示与空数据降级，不伪造指标或建议。AI 相关接口（T20）已接入真实后端。
 - 契约差异（前端侧兼容，未修改服务端）：`ReconcileCase` OpenAPI 枚举仍为旧集合（`payment_mismatch/...`），服务端实际返回 `late_callback/amount_mismatch/orphan_callback/refund_failed`，前端按 `string` 兼容并展示中文标签；`ModerationCase` DTO 暂未返回 `appeal_of`，前端通过 `GET /v1/admin/audit-logs?action=moderation.case.appeal` 的 `after_json.appeal_case_id` 与 `moderation.case.create` 的 `after_json.appeal_of` 建立申诉关联；`MetricCard.value` 契约声明为 `number`，前端兼容 `null`（分母为 0 时经 `formatMetric` 展示“— + 原因”，不出现 NaN）。
 - 后端 `FeatureFlag` DTO 暂未返回 `killed` 字段，列表无法直接展示 killed 状态；前端在紧急关闭成功后展示结果提示，并通过版本历史与审计日志追溯。待服务端补充字段后可在列表中直接标记。
-- 未内置 Playwright 浏览器端到端用例；仓库当前未声明 `@playwright/test` 依赖，真实浏览器验收由 T23 验收套件执行。本目录的真实后端测试在 jsdom 中渲染真实页面并通过真实 HTTP 请求验证。
-- T21 测试基线（2026-12-22）：`pnpm --filter admin-web test` 21 个文件 / 151 项通过；真实后端集成 15/15 通过（`AI_PROVIDER=mock` 与 `AI_PROVIDER` 留空降级两种模式各执行一次）。
-- 其余 7 条业务路由仍为占位页，不在 T07/T17 范围。
+- Playwright 冒烟与浏览器端到端用例见根目录 `playwright.config.ts` 及 `apps/admin-web/e2e`、`apps/miniapp/e2e`（T12/T21 交付）；本目录的真实后端集成测试同样在 jsdom 中渲染真实页面并通过真实 HTTP 请求验证。
+- T21 测试基线（合并 T12/T16/T17 后更新，以最终实测为准）：`pnpm --filter admin-web test` 全量通过；真实后端集成覆盖 T07/T16/T17/T21（`AI_PROVIDER=mock` 与 `AI_PROVIDER` 留空降级两种模式各执行一次）。
+- 账单调整审批：当前 OpenAPI 与服务端仅提供即时生效的人工调整接口（无独立待审批/审批端点），因此前端调整弹窗明确提示“调整提交后立即生效（视为已完成审批）”并调用调整接口，由服务端记录 `approved_by` 与审计日志；未虚构独立审批流。待契约提供审批端点后再扩展待审批/审批界面。

@@ -5,7 +5,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createHmac } from 'node:crypto';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App as AntdApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
@@ -67,6 +67,36 @@ import {
   reviewKnowledgeEntry,
   publishKnowledgeEntry,
   archiveKnowledgeEntry,
+  adjustAdminBill,
+  advanceAgentLeadStage,
+  archiveOperatingTemplate,
+  bindMerchantAgent,
+  confirmAdminAgentLedgerEntry,
+  confirmAdminBill,
+  convertAgentLead,
+  createAdminTariff,
+  createAgentInspection,
+  createAgentLead,
+  createAgentServiceTicket,
+  createAgentTrainingTask,
+  createOperatingTemplate,
+  fetchAgentDashboard,
+  listAdminAgentLedger,
+  listAdminBills,
+  listAdminTariffs,
+  listAgentCities,
+  listAgentInspections,
+  listAgentLeads,
+  listAgentServiceTickets,
+  listAgentTrainingTasks,
+  listOperatingTemplates,
+  markAdminBillPaid,
+  patchAgentServiceTicket,
+  patchAgentTrainingTask,
+  publishOperatingTemplate,
+  settleAdminAgentLedgerEntry,
+  updateAgentLead,
+  waiveAdminBill,
 } from '@/lib/api';
 import { clearAdminToken, getAdminToken, setAdminToken } from '@/lib/auth';
 
@@ -1212,5 +1242,451 @@ describe('admin-web 真实后端 T21 集成（AI 建议 / 城市助手 / 知识�
       },
       { timeout: 10000 },
     );
+  });
+});
+
+describe('admin-web 真实后端 T16 城市运营与计费账本集成（隔离 MySQL 库）', () => {
+  let adminToken = '';
+  let adminUserId = '';
+  let testCityId = '';
+  let seededMerchantId = '';
+  let createdLead: Awaited<ReturnType<typeof createAgentLead>>;
+  let createdMerchantId = '';
+  let createdMerchantName = '';
+  let trainingFeedbackNote = '';
+  let createdTemplate: Awaited<ReturnType<typeof createOperatingTemplate>>;
+  let createdTraining: Awaited<ReturnType<typeof createAgentTrainingTask>>;
+  let createdTicket: Awaited<ReturnType<typeof createAgentServiceTicket>>;
+  let createdTariff: Awaited<ReturnType<typeof createAdminTariff>>;
+  let createdLedger: Awaited<ReturnType<typeof settleAdminAgentLedgerEntry>>;
+  const originalFlags: Record<string, boolean> = {};
+  const FLAG_KEYS = ['city_agent.enabled', 'billing.saas_fee', 'agent_revenue.enabled'] as const;
+
+  beforeAll(async () => {
+    expect(requiredEnv('VITE_API_BASE_URL')).toBeTruthy();
+    expect(API_BASE_URL.startsWith('http://127.0.0.1')).toBe(true);
+    clearAdminToken();
+    const login = await loginWithPassword({ username: platformUsername(), password: platformPassword() });
+    adminToken = login.access_token;
+    setAdminToken(adminToken);
+    const me = await fetchAuthMe();
+    adminUserId = me.user.id;
+
+    const flags = await listFeatureFlags({ scopeType: 'global' });
+    for (const key of FLAG_KEYS) {
+      originalFlags[key] = flags.find((flag) => flag.feature_key === key)?.enabled ?? false;
+    }
+    for (const key of FLAG_KEYS) {
+      const flag = flags.find((item) => item.feature_key === key);
+      if (flag) {
+        // 平台级紧急关闭（killed=true）优先级最高，普通 PUT 不会清除；先回滚到未被 kill 的历史快照。
+        const history = await listFeatureFlagHistory({ featureKey: key, page: 1, pageSize: 100 });
+        const sorted = [...history.items].sort((a, b) => b.version - a.version);
+        const latest = sorted[0];
+        const latestKilled = (latest?.new_value as { killed?: boolean } | undefined)?.killed === true;
+        if (latestKilled) {
+          const target = sorted.find(
+            (entry) => (entry.old_value as { killed?: boolean } | undefined)?.killed === false,
+          );
+          if (target) {
+            await rollbackFeatureFlag(flag.id, target.version, 'T16 集成测试解除紧急关闭');
+          }
+        }
+      }
+      await putFeatureFlag({
+        feature_key: key,
+        scope_type: 'global',
+        enabled: true,
+        reason: 'T16 集成测试开启',
+      });
+    }
+
+    const cities = await listAgentCities();
+    const testCity = cities.find((city) => city.code === 'TEST_CITY');
+    if (!testCity) {
+      throw new Error('缺少 TEST_CITY（请先执行 cmd/seed --test）');
+    }
+    testCityId = testCity.id;
+    const merchants = await listMerchants({ page: 1, pageSize: 100 });
+    const seededMerchant = merchants.items.find((merchant) => merchant.name === 'TEST_MERCHANT');
+    if (!seededMerchant) {
+      throw new Error('缺少 TEST_MERCHANT（请先执行 cmd/seed --test）');
+    }
+    seededMerchantId = seededMerchant.id;
+  });
+
+  afterAll(async () => {
+    try {
+      setAdminToken(adminToken);
+      const current = await listFeatureFlags({ scopeType: 'global' });
+      for (const key of FLAG_KEYS) {
+        const nowEnabled = current.find((flag) => flag.feature_key === key)?.enabled ?? false;
+        if (nowEnabled !== originalFlags[key]) {
+          await putFeatureFlag({
+            feature_key: key,
+            scope_type: 'global',
+            enabled: originalFlags[key] ?? false,
+            reason: 'T16 集成测试恢复',
+          });
+        }
+      }
+      await logoutSession();
+    } finally {
+      clearAdminToken();
+    }
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('T14 城市运营真实接口：看板、线索全阶段→转化商户、模板发布归档、培训反馈、巡检与工单流转', async () => {
+    setAdminToken(adminToken);
+    const dashboard = await fetchAgentDashboard();
+    expect(dashboard.agent.name).toBe('平台运营');
+    expect(dashboard.cities?.some((city) => city.id === testCityId)).toBe(true);
+    expect(dashboard.merchant_count).toBeGreaterThanOrEqual(1);
+
+    const suffix = `${Date.now().toString(36).toUpperCase()}`;
+    const lead = await createAgentLead({
+      city_id: testCityId,
+      merchant_name: `T16线索商户${suffix}`,
+      contact_name: 'T16联系人',
+      address: 'T16 测试路 1 号',
+      source: 'T16 集成',
+      notes: 'T16 初始备注',
+    });
+    createdLead = lead;
+    expect(lead.stage).toBe('lead');
+
+    const leadList = await listAgentLeads({ page: 1, pageSize: 100, stage: 'lead' });
+    expect(leadList.items.some((item) => item.id === lead.id)).toBe(true);
+    const updatedLead = await updateAgentLead(lead.id, {
+      notes: 'T16 更新备注',
+      source: 'T16 更新来源',
+    });
+    expect(updatedLead.notes).toBe('T16 更新备注');
+    expect(updatedLead.source).toBe('T16 更新来源');
+
+    for (const stage of ['contacted', 'visited', 'onboarding']) {
+      const advanced = await advanceAgentLeadStage(lead.id, { stage, note: `T16 推进 ${stage}` });
+      expect(advanced.stage).toBe(stage);
+    }
+    await expectApiError(advanceAgentLeadStage(lead.id, { stage: 'active' }), {
+      code: 'INVALID_STATE_TRANSITION',
+      status: 409,
+    });
+
+    const merchantName = `T16转化商户${suffix}`;
+    const converted = await convertAgentLead(lead.id, {
+      merchant_name: merchantName,
+      category: '烧烤',
+      description: 'T16 线索转化商户',
+      address: 'T16 测试路 1 号',
+    });
+    expect(converted.converted_merchant_id).toBeTruthy();
+    createdMerchantId = converted.converted_merchant_id ?? '';
+    createdMerchantName = merchantName;
+    const merchantList = await listMerchants({ page: 1, pageSize: 100 });
+    const convertedMerchant = merchantList.items.find((item) => item.id === createdMerchantId);
+    expect(convertedMerchant?.name).toBe(merchantName);
+    expect(convertedMerchant?.status).toBe('active');
+
+    const template = await createOperatingTemplate({
+      title: `T16运营模板${suffix}`,
+      category: 'menu_publish',
+      content: '# T16 模板内容\n按步骤执行',
+      scope_type: 'platform',
+      status: 'draft',
+    });
+    createdTemplate = template;
+    expect(template.status).toBe('draft');
+    const draftTemplates = await listOperatingTemplates({
+      page: 1,
+      pageSize: 100,
+      status: 'draft',
+      scopeType: 'platform',
+    });
+    expect(draftTemplates.items.some((item) => item.id === template.id)).toBe(true);
+    const publishedTemplate = await publishOperatingTemplate(template.id);
+    expect(publishedTemplate.status).toBe('published');
+    expect(publishedTemplate.published_at).toBeTruthy();
+    const archivedTemplate = await archiveOperatingTemplate(template.id);
+    expect(archivedTemplate.status).toBe('archived');
+
+    const task = await createAgentTrainingTask({
+      title: `T16培训任务${suffix}`,
+      description: 'T16 培训说明',
+      owner_type: 'merchant',
+      owner_id: createdMerchantId,
+    });
+    expect(task.status).toBe('pending');
+    expect(task.owner_type).toBe('merchant');
+    const pendingTasks = await listAgentTrainingTasks({ page: 1, pageSize: 100, status: 'pending' });
+    expect(pendingTasks.items.some((item) => item.id === task.id)).toBe(true);
+    const inProgressTask = await patchAgentTrainingTask(task.id, { status: 'in_progress' });
+    expect(inProgressTask.status).toBe('in_progress');
+    const feedbackNote = `T16 完成反馈 ${suffix}`;
+    trainingFeedbackNote = feedbackNote;
+    const completedTask = await patchAgentTrainingTask(task.id, {
+      feedback: { note: feedbackNote },
+    });
+    expect(completedTask.status).toBe('completed');
+    expect(completedTask.completed_at).toBeTruthy();
+    expect(completedTask.feedback).toMatchObject({ note: feedbackNote });
+    createdTraining = completedTask;
+
+    const inspection = await createAgentInspection({
+      merchant_id: createdMerchantId,
+      score: 88,
+      note: 'T16 巡检备注',
+      findings: [
+        { item: '证照公示', passed: true },
+        { item: '明码标价', passed: false, note: '待更换价签' },
+      ],
+      media_urls: ['https://example.com/t16-inspection.jpg'],
+      status: 'submitted',
+    });
+    expect(inspection.result).toBe('rectify');
+    expect(inspection.score).toBe(88);
+    expect(inspection.status).toBe('submitted');
+    expect(inspection.findings?.length).toBe(2);
+    const inspections = await listAgentInspections({ page: 1, pageSize: 100 });
+    expect(inspections.items.some((item) => item.id === inspection.id && item.result === 'rectify')).toBe(true);
+
+    const ticket = await createAgentServiceTicket({
+      merchant_id: createdMerchantId,
+      type: 'complaint',
+      priority: 'high',
+      title: `T16工单${suffix}`,
+      description: 'T16 工单描述',
+    });
+    expect(ticket.ticket_no.startsWith('ST-')).toBe(true);
+    expect(ticket.status).toBe('open');
+    const openTickets = await listAgentServiceTickets({ page: 1, pageSize: 100, status: 'open' });
+    expect(openTickets.items.some((item) => item.id === ticket.id)).toBe(true);
+    const workingTicket = await patchAgentServiceTicket(ticket.id, {
+      status: 'in_progress',
+      priority: 'urgent',
+      assignee_user_id: adminUserId,
+    });
+    expect(workingTicket.status).toBe('in_progress');
+    expect(workingTicket.priority).toBe('urgent');
+    expect(workingTicket.assignee_user_id).toBe(adminUserId);
+    const resolvedTicket = await patchAgentServiceTicket(ticket.id, {
+      status: 'resolved',
+      resolution: 'T16 已处理完成',
+    });
+    expect(resolvedTicket.status).toBe('resolved');
+    expect(resolvedTicket.resolution).toBe('T16 已处理完成');
+    expect(resolvedTicket.resolved_at).toBeTruthy();
+    createdTicket = resolvedTicket;
+  });
+
+  it('T15 计费与账本真实接口：费率版本、账单调整/确认/标记支付/豁免、支付后收益入账与确认结算', async () => {
+    setAdminToken(adminToken);
+    const tariff = await createAdminTariff({
+      fee_type: 'saas_day_fee',
+      amount_fen: 660,
+      ratio_bp: 2000,
+      status: 'active',
+    });
+    createdTariff = tariff;
+    expect(tariff.amount_fen).toBe(660);
+    expect(tariff.version).toBeGreaterThanOrEqual(1);
+    expect(tariff.status).toBe('active');
+    const tariffs = await listAdminTariffs();
+    const activeTariffs = tariffs.filter((item) => item.status === 'active');
+    expect(activeTariffs).toHaveLength(1);
+    expect(activeTariffs[0]?.id).toBe(tariff.id);
+
+    const billsForDay = async (day: string) =>
+      (await listAdminBills({ businessDay: day, page: 1, pageSize: 100 })).items;
+
+    const adjustBill = (await billsForDay('2025-01-01')).find(
+      (bill) => bill.bill_no === 'T16-INT-BILL-ADJ',
+    );
+    const payBill = (await billsForDay('2025-01-02')).find(
+      (bill) => bill.bill_no === 'T16-INT-BILL-PAY',
+    );
+    const waiveBill = (await billsForDay('2025-01-03')).find(
+      (bill) => bill.bill_no === 'T16-INT-BILL-WAIVE',
+    );
+    if (!adjustBill || !payBill || !waiveBill) {
+      throw new Error(
+        '缺少 T16 账单夹具，请先将 apps/admin-web/src/integration/fixtures/t16-billing.sql 导入隔离测试库',
+      );
+    }
+    expect(adjustBill.amount_fen).toBe(660);
+    expect(adjustBill.payable_fen).toBe(660);
+    expect(adjustBill.status).toBe('pending');
+    expect(adjustBill.fee_type).toBe('saas_day_fee');
+
+    const adjusted = await adjustAdminBill(adjustBill.id, -50, 'T16 集成调整');
+    expect(adjusted.adjustment_fen).toBe(-50);
+    expect(adjusted.payable_fen).toBe(610);
+    expect(adjusted.status).toBe('pending');
+    await expectApiError(adjustAdminBill(adjustBill.id, -1000, 'T16 过度调整'), {
+      code: 'VALIDATION_FAILED',
+      status: 400,
+    });
+
+    const agentList = await listAgents({ page: 1, pageSize: 100 });
+    const agent = agentList.items.find((item) => item.name === 'T16-INT-AGENT');
+    if (!agent) {
+      throw new Error(
+        '缺少 T16-INT-AGENT（请先将 apps/admin-web/src/integration/fixtures/t16-billing.sql 导入隔离测试库）',
+      );
+    }
+    const granted = await grantAgentCity(agent.id, testCityId);
+    expect(granted.city_ids ?? []).toContain(testCityId);
+    const bound = await bindMerchantAgent(seededMerchantId, agent.id, 'T16 集成测试绑定');
+    expect(bound.agent_id).toBe(agent.id);
+
+    const confirmed = await confirmAdminBill(payBill.id);
+    expect(confirmed.status).toBe('confirmed');
+    expect(confirmed.confirmed_at).toBeTruthy();
+    const paid = await markAdminBillPaid(payBill.id);
+    expect(paid.status).toBe('paid');
+    expect(paid.paid_at).toBeTruthy();
+
+    const ledgerPage = await listAdminAgentLedger({ agentId: agent.id, page: 1, pageSize: 100 });
+    const accrual = ledgerPage.items.find((entry) => entry.source_id === payBill.id);
+    if (!accrual) {
+      throw new Error('账单标记已支付后未生成代理收益账本条目');
+    }
+    expect(accrual.source_type).toBe('saas_fee_share');
+    expect(accrual.amount_fen).toBe(132);
+    expect(accrual.status).toBe('pending');
+    expect(accrual.business_day ?? '').toContain('2025-01-02');
+    const confirmedLedger = await confirmAdminAgentLedgerEntry(accrual.id);
+    expect(confirmedLedger.status).toBe('confirmed');
+    expect(confirmedLedger.confirmed_at).toBeTruthy();
+    const settledLedger = await settleAdminAgentLedgerEntry(accrual.id);
+    expect(settledLedger.status).toBe('settled');
+    expect(settledLedger.settled_at).toBeTruthy();
+    createdLedger = settledLedger;
+
+    const waived = await waiveAdminBill(waiveBill.id, 'T16 集成豁免');
+    expect(waived.status).toBe('waived');
+    expect(waived.payable_fen).toBe(0);
+    expect(waived.waive_reason).toBe('T16 集成豁免');
+  });
+
+  it('T16 权限边界：商户管理员访问城市运营与计费账本接口返回 FORBIDDEN', async () => {
+    clearAdminToken();
+    const login = await loginWithPassword({ username: merchantUsername(), password: merchantPassword() });
+    setAdminToken(login.access_token);
+    await expectApiError(listAgentLeads(), { code: 'FORBIDDEN', status: 403 });
+    await expectApiError(listAdminBills(), { code: 'FORBIDDEN', status: 403 });
+    await expectApiError(listAdminTariffs(), { code: 'FORBIDDEN', status: 403 });
+    await expectApiError(listAdminAgentLedger(), { code: 'FORBIDDEN', status: 403 });
+    await logoutSession();
+    clearAdminToken();
+  });
+
+  it('T16 界面端到端：线索看板/模板/培训/巡检/工单展示真实后端数据', async () => {
+    setAdminToken(adminToken);
+
+    renderApp('/leads');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByTestId('leads-kanban', {}, { timeout: 8000 })).toBeTruthy();
+    expect(await screen.findByTestId(`lead-card-${createdLead.id}`)).toBeTruthy();
+    expect(screen.getByTestId(`lead-converted-${createdLead.id}`)).toBeTruthy();
+    cleanup();
+
+    renderApp('/templates');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText(createdTemplate.title, {}, { timeout: 8000 })).toBeTruthy();
+    expect(screen.getAllByText('已归档').length).toBeGreaterThan(0);
+    cleanup();
+
+    renderApp('/training');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText(createdTraining.title, {}, { timeout: 8000 })).toBeTruthy();
+    const trainingRow = screen.getByText(createdTraining.title).closest('tr');
+    expect(trainingRow).toBeTruthy();
+    expect(within(trainingRow as HTMLElement).getByText('已完成')).toBeTruthy();
+    expect(within(trainingRow as HTMLElement).getByText(trainingFeedbackNote)).toBeTruthy();
+    cleanup();
+
+    renderApp('/inspections');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText(createdMerchantName, {}, { timeout: 8000 })).toBeTruthy();
+    const inspectionRow = screen.getByText(createdMerchantName).closest('tr');
+    expect(inspectionRow).toBeTruthy();
+    expect(within(inspectionRow as HTMLElement).getByText('88')).toBeTruthy();
+    expect(within(inspectionRow as HTMLElement).getByText('待整改')).toBeTruthy();
+    expect(within(inspectionRow as HTMLElement).getByText('2 项（1 项未通过）')).toBeTruthy();
+    cleanup();
+
+    renderApp('/tickets');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText(createdTicket.ticket_no, {}, { timeout: 8000 })).toBeTruthy();
+    expect(screen.getByText(createdTicket.title)).toBeTruthy();
+    expect(screen.getAllByText('已解决').length).toBeGreaterThan(0);
+  });
+
+  it('T16 界面端到端：账单（660 分=6.60 元）、费率版本与代理收益账本展示真实后端数据', async () => {
+    setAdminToken(adminToken);
+
+    renderApp('/bills');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText('T16-INT-BILL-PAY', {}, { timeout: 8000 })).toBeTruthy();
+    expect(screen.getAllByText('6.60 元').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('660 分').length).toBeGreaterThan(0);
+    const billRow = screen.getByText('T16-INT-BILL-PAY').closest('tr');
+    expect(billRow).toBeTruthy();
+    fireEvent.click(within(billRow as HTMLElement).getByRole('button', { name: '查看' }));
+    expect(await screen.findByText('账单详情 · T16-INT-BILL-PAY')).toBeTruthy();
+    expect(screen.getAllByText('6.60 元（660 分）').length).toBeGreaterThan(0);
+    cleanup();
+
+    renderApp('/tariffs');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText(`v${createdTariff.version}`, {}, { timeout: 8000 })).toBeTruthy();
+    const tariffRow = screen.getByText(`v${createdTariff.version}`).closest('tr');
+    expect(tariffRow).toBeTruthy();
+    expect(within(tariffRow as HTMLElement).getByText('6.60 元')).toBeTruthy();
+    expect(within(tariffRow as HTMLElement).getByText('660 分')).toBeTruthy();
+    expect(within(tariffRow as HTMLElement).getByText('2000 bp（20.00%）')).toBeTruthy();
+    cleanup();
+
+    renderApp('/agent-ledger');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText(createdLedger.source_id ?? '', {}, { timeout: 8000 })).toBeTruthy();
+    const ledgerRow = screen.getByText(createdLedger.source_id ?? '').closest('tr');
+    expect(ledgerRow).toBeTruthy();
+    expect(within(ledgerRow as HTMLElement).getByText('已结算')).toBeTruthy();
+    expect(within(ledgerRow as HTMLElement).getByText('1.32 元')).toBeTruthy();
+    expect(within(ledgerRow as HTMLElement).getByText('132 分')).toBeTruthy();
+  });
+
+  it('T16 功能开关关闭：平台管理员菜单按开关隐藏且 /v1/agent 接口返回 FEATURE_DISABLED', async () => {
+    setAdminToken(adminToken);
+    await putFeatureFlag({
+      feature_key: 'city_agent.enabled',
+      scope_type: 'global',
+      enabled: false,
+      reason: 'T16 集成测试关闭代理菜单',
+    });
+    await putFeatureFlag({
+      feature_key: 'agent_revenue.enabled',
+      scope_type: 'global',
+      enabled: false,
+      reason: 'T16 集成测试关闭账本菜单',
+    });
+
+    renderApp('/dashboard');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByTestId('agent-dashboard-disabled', {}, { timeout: 8000 })).toBeTruthy();
+    expect(screen.queryByTestId('nav-leads')).toBeNull();
+    expect(screen.queryByTestId('nav-training')).toBeNull();
+    expect(screen.queryByTestId('nav-inspections')).toBeNull();
+    expect(screen.queryByTestId('nav-tickets')).toBeNull();
+    expect(screen.queryByTestId('nav-agent-ledger')).toBeNull();
+    expect(screen.getByTestId('nav-bills')).toBeTruthy();
+    expect(screen.getByTestId('nav-templates')).toBeTruthy();
+    await expectApiError(listAgentLeads(), { code: 'FEATURE_DISABLED', status: 403 });
   });
 });
