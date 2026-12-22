@@ -398,7 +398,7 @@ TEST_ACCEPTANCE_DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:
   1. `ac04_frontend_same_api_test.go`：`resolveRepoPath` 改为先按原始大小写校验完整路径，失败后逐段枚举大小写不敏感候选并递归回溯，仅采用使最终文件真实存在的候选（`docs/README.md`、`api.md`、`acceptance-report.md` 仍解析到 `docs/`，`data-dictionary.md` 在 Linux 上解析到 `Docs/`）；未重命名 `Docs/`，路径不统一问题继续登记为 OBS-AC-03。
   2. `ac11_saas_billing_test.go`：在静态契约/文档断言与 `acSetup` 之间增加判定——未设置 `TEST_ACCEPTANCE_DATABASE_URL` 时静态断言已实际执行（失败即 FAIL），随后 `t.Skip` 跳过依赖真实 MySQL 的运行时开关矩阵；设置验收 DSN 时行为不变（全部 22 个用例真实执行）。
   3. 验证：Run 7（APFS 区分大小写卷上的仓库副本，`docs/` 与 `Docs/` 独立）有 DSN 22/22 PASS、无 DSN 时 acceptance 包 `ok`（acceptance 1 PASS / 21 SKIP）；Run 8 本地 macOS `make test-acceptance` 22/22 PASS；Run 9 本地与区分大小写副本无验收 DSN 执行 `go test ./...` 退出码 0（integration 等其他包 PASS）。
-  4. 待新 head 推送后以 PR #5 的 CI 三个任务（Backend / OpenAPI / Frontend）结论为准，见交付评论。
+  4. CI 核验：返工提交推送至 PR #5 后，GitHub Actions 的 3 个任务（Backend / OpenAPI / Frontend）均为 success；Backend 日志中 `services/api/tests/acceptance` 包为 `ok`（无 DSN 时静态用例执行、运行时用例 Skip）。PR：https://github.com/imalvingao/DeliciousFood/pull/5 。
 - 回归方式：后续每个业务模块合入后，重新执行 `make test-acceptance`；脚本内 BLOCKED 项会因端点不再返回 501 而自动进入真实断言；若断言失败即暴露缺陷并登记。
 
 ### 6.3 遗留风险
