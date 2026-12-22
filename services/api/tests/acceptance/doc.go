@@ -8,8 +8,9 @@
 // 或使用仓库根目录 `make test-acceptance`（默认回退到 TEST_DATABASE_URL）。
 //
 // 设计约定：
-//   - 未设置 TEST_ACCEPTANCE_DATABASE_URL 时整包 Skip，保证 `go test ./...`（make test-go / CI）
-//     不会与 tests/integration 并发争用同一测试库；
+//   - 未设置 TEST_ACCEPTANCE_DATABASE_URL 时（如 CI 的 `go test ./...`）：不依赖数据库的静态断言照常执行
+//     （TestAC16 完整执行；TestAC11 先执行静态契约/文档断言，失败即 FAIL，通过后在 acSetup 前 Skip 运行时部分），
+//     其余用例经 acSetup Skip，避免与 tests/integration 并发争用同一测试库；
 //   - 每个用例自行 resetSchema（up→down→up），用例之间无状态依赖，可重复执行；
 //   - 仅使用 TEST_ 前缀数据与独立测试 fixture，不读写生产 seed；seed 用例仅验证生产种子口径本身；
 //   - 当被测业务端点仍为骨架（HTTP 501 NOT_IMPLEMENTED）时，用例以显式 BLOCKED 记录，不视为通过也不视为失败；

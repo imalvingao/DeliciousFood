@@ -10,32 +10,66 @@ import (
 
 // repoPath 返回相对仓库根目录的路径（测试运行目录为 services/api/tests/acceptance）。
 // 仓库中 docs/ 与 Docs/ 在大小写不敏感的文件系统（macOS）上可能合并显示，
-// 在 Linux 上则是两个独立目录；这里按段做大小写不敏感解析，保证跨平台一致。
+// 在 Linux 上则是两个独立目录（docs/ 存 README.md、api.md、acceptance-report.md，
+// Docs/ 存 data-dictionary.md）。因此解析不能只看第一段名字匹配，而要：
+//  1. 先按原始大小写尝试完整路径；
+//  2. 失败时逐段做大小写不敏感搜索并回溯，只有能让最终路径真实存在的候选才被采用。
 func repoPath(parts ...string) string {
 	root := filepath.Join("..", "..", "..", "..")
 	return resolveRepoPath(root, parts...)
 }
 
 func resolveRepoPath(root string, parts ...string) string {
-	cur := root
-	for _, seg := range parts {
-		candidate := filepath.Join(cur, seg)
-		if _, err := os.Stat(candidate); err == nil {
-			cur = candidate
-			continue
-		}
-		entries, err := os.ReadDir(cur)
-		if err == nil {
-			for _, e := range entries {
-				if strings.EqualFold(e.Name(), seg) {
-					candidate = filepath.Join(cur, e.Name())
-					break
-				}
-			}
-		}
-		cur = candidate
+	if p, ok := resolveRepoPathExact(root, parts); ok {
+		return p
 	}
-	return cur
+	if p, ok := resolveRepoPathFold(root, parts); ok {
+		return p
+	}
+	// 未找到：返回按原始拼写拼接的路径，调用方的报错信息与旧行为一致。
+	return filepath.Join(append([]string{root}, parts...)...)
+}
+
+// resolveRepoPathExact 按原始大小写拼接，并确认最终路径存在。
+func resolveRepoPathExact(root string, parts []string) (string, bool) {
+	p := filepath.Join(append([]string{root}, parts...)...)
+	if _, err := os.Stat(p); err == nil {
+		return p, true
+	}
+	return "", false
+}
+
+// resolveRepoPathFold 在每一段上枚举大小写不敏感的候选目录项（精确拼写优先），
+// 递归尝试直到最后一段真实存在。这样当同名不同大小写的多个目录并存时，
+// 会跳过不含目标文件的目录（如 Linux 上的 docs/ 不含 data-dictionary.md），
+// 继续尝试 Docs/，而不是在第一段就停下。
+func resolveRepoPathFold(root string, parts []string) (string, bool) {
+	if len(parts) == 0 {
+		if _, err := os.Stat(root); err == nil {
+			return root, true
+		}
+		return "", false
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", false
+	}
+	exact := make([]string, 0, 1)
+	folded := make([]string, 0, 1)
+	for _, e := range entries {
+		switch {
+		case e.Name() == parts[0]:
+			exact = append(exact, e.Name())
+		case strings.EqualFold(e.Name(), parts[0]):
+			folded = append(folded, e.Name())
+		}
+	}
+	for _, name := range append(exact, folded...) {
+		if p, ok := resolveRepoPathFold(filepath.Join(root, name), parts[1:]); ok {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 func mustReadRepoFile(t *testing.T, parts ...string) string {

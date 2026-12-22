@@ -108,6 +108,11 @@ func TestAC11_SaaSBusinessDayBilling(t *testing.T) {
 	}
 
 	// ---- 2. 运行时：开关策略（默认开启 / 关闭后 bypass 与拦截矩阵） ----
+	// 未设置 TEST_ACCEPTANCE_DATABASE_URL 时（如 CI 的 `go test ./...`）：
+	// 上面的静态契约/文档断言已实际执行（任何失败都会使本用例 FAIL），仅跳过依赖真实 MySQL 的运行时部分。
+	if getenv(acceptanceEnv) == "" {
+		t.Skipf("未设置 %s：AC-11 静态契约/文档断言已通过，跳过依赖真实 MySQL 的运行时开关矩阵（运行方式见 services/api/tests/README.md 或 make test-acceptance）", acceptanceEnv)
+	}
 	gdb := acSetup(t)
 	f := acSeed(t, gdb)
 	owner := f.tokens["owner"]

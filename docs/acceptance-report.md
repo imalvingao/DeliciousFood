@@ -2,7 +2,7 @@
 
 > 任务：T23 / I74-101（测试工程师 QA）
 > 分支：`feat/i74-101-acceptance-tests`（基线 `818b2f7`，T01–T05 已合入；T06~T22 尚未交付）
-> 报告版本：v1.0（2026-12-22）
+> 报告版本：v1.1（2026-12-22；v1.0 后按 T23 核验意见返工：修正跨平台路径解析与无验收 DSN 时的静态断言行为，见 §6.2）
 > 需求基线：I74-73《产品需求与验收标准基线》/ I74-74《系统架构设计 v0.1》§7.2、§10
 > 口径说明：本报告只使用已确认口径——SaaS 服务费 **6.6 元/有效营业日 = 660 分**（`fee_type=saas_day_fee`）；订金默认 20%、默认无取消截止线、提前通知取消全额退、开席后/爽约不退、商户取消/变更地点全退；产品名称占位“夜宵共创”。旧计费口径（已作废）不作为任何断言。
 
@@ -57,8 +57,9 @@ TEST_ACCEPTANCE_DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:
 
 - 每个测试函数在开始时执行 `acResetSchema`（全量 up → 全量 down → 全量 up），用例间无状态依赖；
 - 串行执行（`-p 1`，包内测试默认串行），避免共享测试库互相干扰；
-- 未设置 `TEST_ACCEPTANCE_DATABASE_URL` 时整包 Skip，不影响 `go test ./...` 与 CI；
-- 运行记录：首轮（报告落盘前）21 PASS / 1 FAIL（仅 `TestAC16_DocsAndRunbook` 因本报告文件尚未创建而失败，属预期）；报告落盘并修正 AC-16 文件读取断言后连续四轮复跑均为 **22/22 PASS**（详见 §3 统计与 §6 复跑记录）。
+- 未设置 `TEST_ACCEPTANCE_DATABASE_URL` 时（CI `make test-go` 的 `go test ./...`）：不依赖数据库的静态断言照常执行——`TestAC16_DocsAndRunbook` 完整执行并 PASS；`TestAC11_SaaSBusinessDayBilling` 先执行静态契约/文档断言（失败即 FAIL），通过后在 `acSetup` 之前 `t.Skip` 跳过依赖真实 MySQL 的运行时部分；其余 20 个测试函数经 `acSetup` → `acceptanceDSN` 跳过。这样既不削弱设置验收 DSN 时的真实断言，也保证 `go test ./...` 在 CI 稳定通过；
+- 仓库路径解析 `resolveRepoPath` 先按原始大小写尝试完整路径，失败后逐段做大小写不敏感搜索并回溯，仅采纳最终文件真实存在的候选（Linux 大小写敏感文件系统上 `docs/` 与 `Docs/` 是两个目录，`data-dictionary.md` 位于 `Docs/`，解析会跳过不含该文件的 `docs/` 而选中 `Docs/`）；
+- 运行记录：首轮（报告落盘前）21 PASS / 1 FAIL（仅 `TestAC16_DocsAndRunbook` 因本报告文件尚未创建而失败，属预期）；报告落盘并修正 AC-16 文件读取断言后连续四轮复跑均为 **22/22 PASS**；返工后本地复跑与 Linux 大小写敏感环境模拟复跑均为 **22/22 PASS**，无验收 DSN 时 `go test ./...` 通过（详见 §3 统计与 §6 复跑记录）。
 
 ---
 
@@ -66,15 +67,16 @@ TEST_ACCEPTANCE_DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:
 
 ### 3.1 测试统计
 
-| 指标 | 首轮（报告前） | 复跑（报告后 ×4） |
-| --- | --- | --- |
-| Go 测试函数（顶层 Test） | 22 | 22 |
-| PASS | 21 | 22 |
-| FAIL | 1（AC-16 缺报告文件） | 0 |
-| 日志 BLOCKED 条目（依赖未交付模块/环境） | 259 | 260 |
-| 日志 GAP 条目（契约/文档/交付物缺口） | 51 | 60 |
-| 日志 OBS 条目（观察项，不改判定） | 1 | 1 |
-| Playwright 用例（e2e/specs） | 11（未执行，环境缺依赖） | 11（未执行） |
+| 指标 | 首轮（报告前） | 复跑（报告后 ×4） | 返工后复跑（含 Linux 大小写敏感模拟） |
+| --- | --- | --- | --- |
+| Go 测试函数（顶层 Test） | 22 | 22 | 22 |
+| PASS | 21 | 22 | 22 |
+| FAIL | 1（AC-16 缺报告文件） | 0 | 0 |
+| 日志 BLOCKED 条目（依赖未交付模块/环境） | 259 | 260 | 260 |
+| 日志 GAP 条目（契约/文档/交付物缺口） | 51 | 60 | 60 |
+| 日志 OBS 条目（观察项，不改判定） | 1 | 1 | 1 |
+| 无验收 DSN 的 `go test ./...`（CI 形态） | — | — | PASS（acceptance：1 PASS / 21 SKIP；包 ok） |
+| Playwright 用例（e2e/specs） | 11（未执行，环境缺依赖） | 11（未执行） | 11（未执行） |
 
 > 说明：BLOCKED/GAP 是测试内的日志条目数（按探测点/缺口计数），不是测试函数失败；每个 AC 的测试函数在其“可执行部分”做硬断言，未交付部分显式记录 BLOCKED/GAP。
 
@@ -366,7 +368,7 @@ TEST_ACCEPTANCE_DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:
 | DEF-AC-13 | 备份→恢复演练未执行、架构基线未归档 `docs/` | AC-16；NE-01-07 | P2 | 同上 | 检查 `infra/scripts/` 与 `docs/` | 演练记录与基线文档在 `docs/` | 缺失；BLOCKED/GAP | T22、T02/T24 | 待交付 |
 | OBS-AC-01 | `POST /v1/share-events` 为公开操作（`security: []`），携带顾客令牌时不触发白名单门禁 | AC-06；NE-01-06、NE-10-01 | P3 | 本地测试库 | 白名单开启时带顾客令牌调用 `POST /v1/share-events` | 若需归属用户/限流应在 handler 解析可选会话 | 直接用公开通道（当前 501） | T11（handler 内处理） | 观察项 |
 | OBS-AC-02 | `e2e/helpers.ts` 的 `blocked()` 未被 spec 使用，spec 统一用 `test.skip(...)` 标注 BLOCKED | AC-04 | P3 | 静态检查 | 检索 `e2e/specs` | 统一阻塞语义 | `blocked()` 未调用（无功能影响） | T23 后续清理或前端任务统一 | 观察项 |
-| OBS-AC-03 | 仓库中数据字典实际跟踪路径为 `Docs/data-dictionary.md`（大写 D），而 `docs/README.md`、README 与测试均按 `docs/data-dictionary.md` 引用；macOS 大小写不敏感文件系统上不可见，Linux 上会出现两个目录 | AC-16、AC-09 | P3 | 静态检查 `git ls-tree` | `git ls-tree -r HEAD --name-only \| grep -i data-dictionary` | 统一为 `docs/` 小写目录 | 已由验收脚本的 `repoPath` 做大小写不敏感解析以兼容两种布局；建议后续任务统一路径 | T02/后续文档维护任务 | 观察项 |
+| OBS-AC-03 | 仓库中数据字典实际跟踪路径为 `Docs/data-dictionary.md`（大写 D），而 `docs/README.md`、README 与测试均按 `docs/data-dictionary.md` 引用；macOS 大小写不敏感文件系统上不可见，Linux 上会出现两个目录（始终是两份独立目录，`docs/` 下没有 data-dictionary.md） | AC-16、AC-09 | P3 | 静态检查 `git ls-tree`；Linux 大小写敏感文件系统（APFS 区分大小写卷模拟） | `git ls-tree -r HEAD --name-only \| grep -i data-dictionary`；在区分大小写卷上运行验收包 | 统一为 `docs/` 小写目录 | 验收脚本 `repoPath` 已改为逐段大小写不敏感回溯、仅采纳最终文件存在的候选，Linux 上能正确定位 `Docs/data-dictionary.md`（Run 7 验证 22/22 PASS）；`Docs/` 目录本身未重命名（避免与 T02/T04 冲突），建议后续任务统一路径 | T02/后续文档维护任务 | 观察项 |
 
 > 无 P0 缺陷。P1 均为“业务实现尚未交付”的阶段性问题（Stage 5 按计划推进），不视为已交付版本的实现缺陷，但当前不能给出通过验收。
 
@@ -383,11 +385,20 @@ TEST_ACCEPTANCE_DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:
 | Run 3 | 2026-12-22（立即重复运行） | 同上 | 22 PASS / 0 FAIL，耗时 3.863s |
 | Run 4 | 2026-12-22（`gofmt -w` 后） | 同上 | 22 PASS / 0 FAIL，耗时 4.119s |
 | Run 5 | 2026-12-22（`repoPath` 跨平台大小写兼容修正后） | 同上 | 22 PASS / 0 FAIL，耗时 4.214s；BLOCKED 260 / GAP 60 / OBS 1 |
+| Run 6 | 2026-12-22（提测前最终复跑） | 同上 | 22 PASS / 0 FAIL，耗时 3.983s；BLOCKED 260 / GAP 60 / OBS 1 |
+| Run 7 | 2026-12-22（返工后，Linux 大小写敏感模拟：APFS 区分大小写卷上的仓库副本，`docs/` 与 `Docs/` 为独立目录） | `go test -count=1 -p 1 ./tests/acceptance/... -v`（同一 `deliciousfood_test`） | 22 PASS / 0 FAIL，耗时 4.017s；BLOCKED 260 / GAP 60 / OBS 1（与 Run 6 一致） |
+| Run 8 | 2026-12-22（返工后，本地 macOS；`make test-acceptance`） | `make test-acceptance`（`TEST_ACCEPTANCE_DATABASE_URL` 指向 `deliciousfood_test`） | 22 PASS / 0 FAIL，耗时 4.022s；BLOCKED 260 / GAP 60 / OBS 1（`go test -v` 同结果，耗时 3.937s） |
+| Run 9 | 2026-12-22（返工后，无验收 DSN，模拟 CI `make test-go`） | `go test ./...`（未设置 `TEST_ACCEPTANCE_DATABASE_URL`；本地 macOS 与 APFS 区分大小写卷副本各执行一次；`TEST_DATABASE_URL` 指向测试库） | 退出码 0；acceptance 包 `ok`（`TestAC16_DocsAndRunbook` PASS，其余 21 个 SKIP；无 FAIL）；integration 及其他包 PASS |
 
 ### 6.2 复跑记录
 
-- Run 2~Run 5：`ok github.com/imalvingao/DeliciousFood/services/api/tests/acceptance`，22 个测试函数全部 PASS；四轮结果一致（无状态残留，`resetSchema` 生效）。
+- Run 2~Run 6：`ok github.com/imalvingao/DeliciousFood/services/api/tests/acceptance`，22 个测试函数全部 PASS；各轮结果一致（无状态残留，`resetSchema` 生效）。
 - Run 1 → Run 2 期间修正：`ac16_docs_runbook_test.go` 原先对 `docs/*.md` 调用 `mustExistRepoFile` 却把返回值当文件内容做 `strings.Contains`，导致所有内容断言失败；已改为 `mustReadRepoFile`（真实缺陷，已在提测前修复并复跑）。
+- **v1.1 返工（T23 核验缺口 1）**：PR #5 首版 head `c7692a6` 的 CI Backend 任务在 Linux 上失败——`TestAC11_SaaSBusinessDayBilling` 与 `TestAC16_DocsAndRunbook` 报 `open ../../../../docs/data-dictionary.md: no such file or directory`。根因：仓库中数据字典实际跟踪在 `Docs/data-dictionary.md`（大写 D），Linux 大小写敏感文件系统上 `docs/` 与 `Docs/` 是两个目录；旧版 `resolveRepoPath` 逐段 `EqualFold` 找到第一个名为 `docs` 的目录即停止，未校验后续路径是否存在。修复：
+  1. `ac04_frontend_same_api_test.go`：`resolveRepoPath` 改为先按原始大小写校验完整路径，失败后逐段枚举大小写不敏感候选并递归回溯，仅采用使最终文件真实存在的候选（`docs/README.md`、`api.md`、`acceptance-report.md` 仍解析到 `docs/`，`data-dictionary.md` 在 Linux 上解析到 `Docs/`）；未重命名 `Docs/`，路径不统一问题继续登记为 OBS-AC-03。
+  2. `ac11_saas_billing_test.go`：在静态契约/文档断言与 `acSetup` 之间增加判定——未设置 `TEST_ACCEPTANCE_DATABASE_URL` 时静态断言已实际执行（失败即 FAIL），随后 `t.Skip` 跳过依赖真实 MySQL 的运行时开关矩阵；设置验收 DSN 时行为不变（全部 22 个用例真实执行）。
+  3. 验证：Run 7（APFS 区分大小写卷上的仓库副本，`docs/` 与 `Docs/` 独立）有 DSN 22/22 PASS、无 DSN 时 acceptance 包 `ok`（acceptance 1 PASS / 21 SKIP）；Run 8 本地 macOS `make test-acceptance` 22/22 PASS；Run 9 本地与区分大小写副本无验收 DSN 执行 `go test ./...` 退出码 0（integration 等其他包 PASS）。
+  4. 待新 head 推送后以 PR #5 的 CI 三个任务（Backend / OpenAPI / Frontend）结论为准，见交付评论。
 - 回归方式：后续每个业务模块合入后，重新执行 `make test-acceptance`；脚本内 BLOCKED 项会因端点不再返回 501 而自动进入真实断言；若断言失败即暴露缺陷并登记。
 
 ### 6.3 遗留风险
