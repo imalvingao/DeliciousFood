@@ -1,1 +1,57 @@
+# ---- 依赖与构建产物 ----
+node_modules/
+.pnpm-store/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+.vite/
+.turbo/
+.cache/
+
+# 小程序构建产物
+apps/miniapp/dist/
+apps/miniapp/.temp/
+apps/miniapp/.swc/
+
+# ---- 环境变量与本地密钥（禁止入库） ----
+.env
+.env.*
+!.env.example
+infra/.env
+infra/.env.*
+!infra/.env.example
+!infra/.env.prod.example
+*.pem
+*.key
+
+# ---- Go ----
+services/api/bin/
+services/api/coverage.out
+services/api/*.test
+*.exe
+*.out
+
+# ---- 本地运行与备份 ----
+backups/
+infra/backups/
+*.log
+*.sqlite
+*.db
+
+# ---- Multica / 运行期托管文件（不得提交） ----
+.multica/
+.claude/
+_in/
+CLAUDE.md
+.multica_sidecar_manifest.json
+.managed_env.json
+
+# ---- 编辑器与操作系统 ----
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*~
