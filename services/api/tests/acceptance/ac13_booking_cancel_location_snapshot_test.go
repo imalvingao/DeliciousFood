@@ -135,24 +135,24 @@ func TestAC13_BookingCancelLocationChangeAndSnapshot(t *testing.T) {
 
 	// owner 正常调用 → 到达 501 骨架（T09/T10 未交付 → BLOCKED）
 	w = f.do("PATCH", "/v1/merchant/sessions/"+probe+"/location", owner, bodyLoc, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-13 owner 变更场次地点 PATCH /v1/merchant/sessions/{id}/location（T09/T10 未交付）")
+	expectBlockedOr(t, w, http.StatusNotFound, "AC-13 owner 变更场次地点 PATCH /v1/merchant/sessions/{id}/location（T09/T10 未交付）")
 	w = f.do("POST", "/v1/merchant/sessions/"+probe+"/cancel", owner, `{"reason":"TEST_取消营业"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-13 owner 取消营业 POST /v1/merchant/sessions/{id}/cancel（T09/T10 未交付）")
+	expectBlockedOr(t, w, http.StatusNotFound, "AC-13 owner 取消营业 POST /v1/merchant/sessions/{id}/cancel（T09/T10 未交付）")
 	w = f.do("POST", "/v1/bookings/"+probe+"/acknowledge-change", cust, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-13 顾客确认变更 POST /v1/bookings/{id}/acknowledge-change（T09 未交付）")
+	expectBlockedOr(t, w, http.StatusNotFound, "AC-13 顾客确认变更 POST /v1/bookings/{id}/acknowledge-change（T09 未交付）")
 	w = f.do("POST", "/v1/bookings/"+probe+"/cancel", cust, `{"reason":"TEST_提前通知取消"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-13 顾客取消订单 POST /v1/bookings/{id}/cancel（T09 未交付）")
+	expectBlockedOr(t, w, http.StatusNotFound, "AC-13 顾客取消订单 POST /v1/bookings/{id}/cancel（T09 未交付）")
 	w = f.do("POST", "/v1/bookings/"+probe+"/refund", owner, `{"reason":"TEST_商户取消退款"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-13 商户发起退款 POST /v1/bookings/{id}/refund（T09 未交付）")
+	expectBlockedOr(t, w, http.StatusNotFound, "AC-13 商户发起退款 POST /v1/bookings/{id}/refund（T09 未交付）")
 
 	// 关闭 trade.booking：owner 变更地点/取消营业应 bypass 开关（不被 FEATURE_DISABLED 拒绝）
 	f.setGlobalFlag("trade.booking", false)
 	w = f.do("PATCH", "/v1/merchant/sessions/"+probe+"/location", owner, bodyLoc, nil)
 	expectNotFeatureDisabled(t, w, "AC-13 关闭 trade.booking 后 PATCH location 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-13 关闭 trade.booking 后 PATCH location bypass（T09/T10 未交付）")
+	expectBlockedOr(t, w, http.StatusNotFound, "AC-13 关闭 trade.booking 后 PATCH location bypass（T09/T10 未交付）")
 	w = f.do("POST", "/v1/merchant/sessions/"+probe+"/cancel", owner, `{"reason":"TEST_取消营业"}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-13 关闭 trade.booking 后 POST session cancel 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-13 关闭 trade.booking 后 POST session cancel bypass（T09/T10 未交付）")
+	expectBlockedOr(t, w, http.StatusNotFound, "AC-13 关闭 trade.booking 后 POST session cancel bypass（T09/T10 未交付）")
 
 	// 关闭 trade.booking 时 staff 仍 403 FORBIDDEN（权限先于开关）
 	w = f.do("PATCH", "/v1/merchant/sessions/"+probe+"/location", staff, bodyLoc, nil)
@@ -166,13 +166,13 @@ func TestAC13_BookingCancelLocationChangeAndSnapshot(t *testing.T) {
 	f.setGlobalFlag("trade.payment", false)
 	w = f.do("POST", "/v1/bookings/"+probe+"/acknowledge-change", cust, `{}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-13 关闭 trade.payment 后 acknowledge-change 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-13 关闭 trade.payment 后 acknowledge-change bypass（T09 未交付）")
+	expectBlockedOr(t, w, http.StatusNotFound, "AC-13 关闭 trade.payment 后 acknowledge-change bypass（T09 未交付）")
 	w = f.do("POST", "/v1/bookings/"+probe+"/cancel", cust, `{"reason":"TEST_提前通知取消"}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-13 关闭 trade.payment 后 booking cancel 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-13 关闭 trade.payment 后 booking cancel bypass（T09 未交付）")
+	expectBlockedOr(t, w, http.StatusNotFound, "AC-13 关闭 trade.payment 后 booking cancel bypass（T09 未交付）")
 	w = f.do("POST", "/v1/bookings/"+probe+"/refund", owner, `{"reason":"TEST_商户取消退款"}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-13 关闭 trade.payment 后 booking refund 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-13 关闭 trade.payment 后 booking refund bypass（T09 未交付）")
+	expectBlockedOr(t, w, http.StatusNotFound, "AC-13 关闭 trade.payment 后 booking refund bypass（T09 未交付）")
 	// 关闭 trade.payment 时顾客下单（无 bypass）应 403 FEATURE_DISABLED。
 	w = f.do("POST", "/v1/bookings", cust, `{"session_id":"`+acNewID(t)+`"}`, nil)
 	expectFeatureDisabled(t, w, "trade.payment", "AC-13 关闭 trade.payment 后 POST /v1/bookings 应 403")

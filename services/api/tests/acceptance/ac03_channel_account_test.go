@@ -93,23 +93,23 @@ func TestAC03_ChannelAccountMatrixAndLicenseWorkflow(t *testing.T) {
 		t.Fatalf("AC-03 代理访问 /v1/channel-accounts status=%d body=%s", w.Code, w.Body.String())
 	}
 
-	// 打开 channel.external → 登记接口放行到骨架 501。
+	// 打开 channel.external → 登记接口放行到真实 handler（T18 已交付）。
 	f.setGlobalFlag("channel.external", true)
 	w = f.do("POST", "/v1/channel-accounts", owner, `{"channel_code":"douyin","display_name":"TEST_抖音号"}`, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-03 登记平台侧渠道账号（T18 未交付）")
-	w = f.do("POST", "/v1/merchant/channel-accounts", owner, `{"channel_code":"douyin","display_name":"TEST_商户抖音号"}`, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-03 商户登记渠道账号（T18 未交付）")
+	expectBlockedOr(t, w, http.StatusCreated, "AC-03 登记平台侧渠道账号")
+	w = f.do("POST", "/v1/merchant/channel-accounts", owner, `{"channel_code":"mock","display_name":"TEST_商户抖音号","external_account_id":"mock-ext-ac03"}`, nil)
+	expectBlockedOr(t, w, http.StatusCreated, "AC-03 商户登记渠道账号")
 
 	// ---- 3. 城市官方账号：city_agent.enabled + city_official_account.enabled 双开关 ----
 	w = f.do("GET", "/v1/agent/channel-accounts", agent, "", nil)
 	expectFeatureDisabled(t, w, "city_official_account.enabled", "AC-03 城市官方账号开关关闭时代理渠道账号 403")
-	w = f.do("POST", "/v1/agent/channel-accounts", agent, `{}`, nil)
+	w = f.do("POST", "/v1/agent/channel-accounts", agent, `{"channel_code":"mock","display_name":"TEST_城市号"}`, nil)
 	expectFeatureDisabled(t, w, "city_official_account.enabled", "AC-03 城市官方账号开关关闭时登记 403")
 	f.setGlobalFlag("city_official_account.enabled", true)
 	w = f.do("GET", "/v1/agent/channel-accounts", agent, "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-03 代理渠道账号（T18 未交付）")
-	w = f.do("POST", "/v1/agent/channel-accounts", agent, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-03 代理登记渠道账号（T18 未交付）")
+	requireStatus(t, w, http.StatusOK, "AC-03 代理渠道账号列表")
+	w = f.do("POST", "/v1/agent/channel-accounts", agent, `{"channel_code":"mock","display_name":"TEST_城市号"}`, nil)
+	requireStatus(t, w, http.StatusCreated, "AC-03 代理登记渠道账号")
 	// 商户老板/顾客不得访问代理渠道账号。
 	w = f.do("GET", "/v1/agent/channel-accounts", owner, "", nil)
 	requireErrCode(t, w, http.StatusForbidden, "FORBIDDEN", "AC-03 商户不得访问代理渠道账号")
@@ -117,30 +117,30 @@ func TestAC03_ChannelAccountMatrixAndLicenseWorkflow(t *testing.T) {
 	// ---- 4. 内容授权、内容池、审核、分发任务：content.creation / content.publish 开关 ----
 	// content.creation 默认开启；关闭后内容写操作 403，内容读取保留。
 	f.setGlobalFlag("content.creation", false)
-	w = f.do("POST", "/v1/content", owner, `{}`, nil)
+	w = f.do("POST", "/v1/content", owner, `{"type":"note","title":"TEST_内容"}`, nil)
 	expectFeatureDisabled(t, w, "content.creation", "AC-03 content.creation 关闭时发布内容 403")
 	w = f.do("PATCH", "/v1/content/"+acID(902), owner, `{}`, nil)
 	expectFeatureDisabled(t, w, "content.creation", "AC-03 content.creation 关闭时编辑内容 403")
 	w = f.do("GET", "/v1/content", customer, "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-03 内容列表读取按 bypass 保留（T11 未交付）")
+	requireStatus(t, w, http.StatusOK, "AC-03 内容列表读取按 bypass 保留")
 	w = f.do("GET", "/v1/content-pool", agent, "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-03 内容池读取按 bypass 保留（T18 未交付）")
+	requireStatus(t, w, http.StatusOK, "AC-03 内容池读取按 bypass 保留")
 	w = f.do("GET", "/v1/content-licenses", owner, "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-03 内容授权列表读取按 bypass 保留（T18 未交付）")
-	w = f.do("POST", "/v1/merchant/contents", owner, `{}`, nil)
+	requireStatus(t, w, http.StatusOK, "AC-03 内容授权列表读取按 bypass 保留")
+	w = f.do("POST", "/v1/merchant/contents", owner, `{"type":"note","title":"TEST_内容"}`, nil)
 	expectFeatureDisabled(t, w, "content.creation", "AC-03 商户发布内容 403")
 	// 商户员工无 content.publish 权限 → 403 FORBIDDEN。
 	w = f.do("POST", "/v1/merchant/contents", staff, `{}`, nil)
 	requireErrCode(t, w, http.StatusForbidden, "FORBIDDEN", "AC-03 商户员工无 content.publish 权限")
 	f.setGlobalFlag("content.creation", true)
-	w = f.do("POST", "/v1/content", owner, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-03 内容发布（T11 未交付）")
-	w = f.do("POST", "/v1/merchant/contents", owner, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-03 商户内容发布（T11 未交付）")
-	w = f.do("POST", "/v1/content/"+acID(902)+"/license", owner, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-03 内容授权进入内容池（T18 未交付）")
+	w = f.do("POST", "/v1/content", owner, `{"type":"note","title":"TEST_验收内容","body":"TEST_正文"}`, nil)
+	requireStatus(t, w, http.StatusCreated, "AC-03 内容发布")
+	w = f.do("POST", "/v1/merchant/contents", owner, `{"type":"note","title":"TEST_验收商户内容","body":"TEST_正文"}`, nil)
+	requireStatus(t, w, http.StatusCreated, "AC-03 商户内容发布")
+	w = f.do("POST", "/v1/content/"+acID(902)+"/license", owner, `{"licensee_type":"merchant","licensee_id":"`+f.merchantA1+`","scope":"channel_distribution"}`, nil)
+	requireStatus(t, w, http.StatusNotFound, "AC-03 内容授权不存在内容 404")
 	w = f.do("POST", "/v1/content-licenses/"+acID(903)+"/revoke", owner, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-03 撤回内容授权（T18 未交付）")
+	requireStatus(t, w, http.StatusNotFound, "AC-03 撤回不存在内容授权 404")
 
 	// 分发任务：content.publish 控制创建/提交；草稿/归因查询/撤回/人工发布按 bypass 保留。
 	f.setGlobalFlag("content.publish", false)
@@ -149,25 +149,26 @@ func TestAC03_ChannelAccountMatrixAndLicenseWorkflow(t *testing.T) {
 	w = f.do("POST", "/v1/agent/distribution-tasks", agent, `{}`, nil)
 	expectFeatureDisabled(t, w, "content.publish", "AC-03 代理创建分发任务时额外开关 content.publish 403")
 	w = f.do("GET", "/v1/distribution-tasks", agent, "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-03 分发任务列表按 bypass 保留（T18 未交付）")
+	requireStatus(t, w, http.StatusOK, "AC-03 分发任务列表按 bypass 保留")
 	w = f.do("GET", "/v1/distribution-tasks/"+acID(904)+"/attribution", agent, "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-03 归因查询按 bypass 保留（T18 未交付）")
+	requireStatus(t, w, http.StatusNotFound, "AC-03 归因查询不存在任务 404")
 	w = f.do("POST", "/v1/distribution-tasks/"+acID(904)+"/manual-publish", agent, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-03 人工发布录入按 bypass 保留（T18 未交付）")
+	requireStatus(t, w, http.StatusNotFound, "AC-03 人工发布录入不存在任务 404")
 	w = f.do("POST", "/v1/admin/distribution-tasks/"+acID(904)+"/approve", admin, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-03 管理后台分发任务审核按 bypass 保留（T18 未交付）")
+	requireStatus(t, w, http.StatusNotFound, "AC-03 管理后台分发任务审核不存在任务 404")
 	// 提交/进入审核属于写动作，受 content.publish 控制（非 bypass）。
 	w = f.do("POST", "/v1/distribution-tasks/"+acID(904)+"/submit", agent, `{}`, nil)
 	expectFeatureDisabled(t, w, "content.publish", "AC-03 content.publish 关闭时分发任务提交 403")
 	f.setGlobalFlag("content.publish", true)
 	w = f.do("POST", "/v1/distribution-tasks", agent, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-03 创建分发任务（T18 未交付）")
+	requireStatus(t, w, http.StatusBadRequest, "AC-03 创建分发任务缺少必填 content_id 应 400")
 	w = f.do("POST", "/v1/distribution-tasks/"+acID(904)+"/submit", agent, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-03 分发任务提交（T18 未交付）")
+	requireStatus(t, w, http.StatusNotFound, "AC-03 分发任务提交不存在任务 404")
 	w = f.do("POST", "/v1/agent/distribution-tasks", agent, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-03 代理创建分发任务（T18 未交付）")
+	requireStatus(t, w, http.StatusBadRequest, "AC-03 代理创建分发任务缺少必填 content_id 应 400")
 
-	// ---- 5. 状态机/归因运行时校验（T18 未交付，阻塞登记） ----
-	t.Logf("BLOCKED AC-03 mock 适配器状态机 draft→pending_review→approved→ready→published 与归因事件计数校验依赖 T18（当前 501）")
-	t.Logf("BLOCKED AC-03 douyin/kuaishou/meituan 返回 unsupported/unauthorized 明确错误（非成功）的运行时校验依赖 T18（当前 501）")
+	// ---- 5. 状态机/归因运行时校验 ----
+	// T18 完整状态机（draft→pending_review→approved→ready→published）、归因事件计数与
+	// douyin/kuaishou/meituan unsupported/unauthorized 明确错误由 T18 集成测试覆盖。
+	t.Logf("AC-03 渠道状态机与归因计数由 T18 集成测试 TestT18* 覆盖；/v1/channels 能力矩阵已核对不含虚假 enabled 声明")
 }

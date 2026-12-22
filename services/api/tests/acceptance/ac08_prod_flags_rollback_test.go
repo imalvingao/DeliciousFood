@@ -157,10 +157,10 @@ func TestAC08_FirstPhaseFlagsAndProductionRollback(t *testing.T) {
 	expectFeatureDisabled(t, w, "channel.external", "AC-08 顾客端抖音登录 403 FEATURE_DISABLED(channel.external)")
 	w = f.do("POST", "/v1/channel-accounts", custTok, `{"channel_code":"douyin","owner_type":"user","display_name":"TEST_顾客抖音号"}`, nil)
 	expectFeatureDisabled(t, w, "channel.external", "AC-08 顾客端绑定外部渠道账号 403 FEATURE_DISABLED(channel.external)")
-	// 内置登录（password）不受 channel.external 影响 → 到达骨架 501（BLOCKED）。
+	// 内置登录（password）不受 channel.external 影响 → 到达 handler 并因错误凭证返回 401 UNAUTHENTICATED。
 	w = f.do("POST", "/v1/auth/login", "", `{"provider":"password","username":"TEST_AC08_user","password":"TEST_wrong"}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-08 内置 password 登录不受 channel.external 影响")
-	expectBlockedOr(t, w, http.StatusOK, "AC-08 password 登录（T06 未交付）")
+	requireErrCode(t, w, http.StatusUnauthorized, "UNAUTHENTICATED", "AC-08 password 登录（错误凭证）")
 
 	// ---- 4. 代理访问（city_agent.enabled=false）→ 403 FEATURE_DISABLED(city_agent.enabled) ----
 	w = f.do("GET", "/v1/agent/dashboard", agentTok, "", nil)
@@ -187,24 +187,24 @@ func TestAC08_FirstPhaseFlagsAndProductionRollback(t *testing.T) {
 	}
 	w = f.do("GET", "/v1/agent/dashboard", agentTok, "", nil)
 	expectNotFeatureDisabled(t, w, "AC-08 city_agent.enabled=true 时代理工作台放行")
-	expectBlockedOr(t, w, http.StatusOK, "AC-08 代理工作台（T17 未交付）")
+	expectHandlerReached(t, w, "AC-08 代理工作台", http.StatusOK)
 	w = f.do("GET", "/v1/agent/channel-accounts", agentTok, "", nil)
 	expectFeatureDisabled(t, w, "city_official_account.enabled", "AC-08 city_agent.enabled=true 但 city_official_account.enabled=false 时代理渠道账号仍 403")
 	w = f.do("GET", "/v1/agent/revenue", agentTok, "", nil)
 	expectFeatureDisabled(t, w, "agent_revenue.enabled", "AC-08 city_agent.enabled=true 但 agent_revenue.enabled=false 时代理收益仍 403")
 	w = f.do("POST", "/v1/agent/distribution-tasks", agentTok, `{"title":"TEST_任务"}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-08 city_agent.enabled=true 且 content.publish 默认开启时代理分发任务放行")
-	expectBlockedOr(t, w, http.StatusCreated, "AC-08 代理分发任务（T18 未交付）")
+	expectHandlerReached(t, w, "AC-08 代理分发任务（缺 content_id 参数校验）", http.StatusCreated, http.StatusBadRequest, http.StatusOK)
 
 	// 开启城市官方账号 → 代理渠道账号放行；开启代理收益 → 收益放行。
 	putEnabled("city_official_account.enabled", true, "TEST_开启城市官方账号")
 	w = f.do("GET", "/v1/agent/channel-accounts", agentTok, "", nil)
 	expectNotFeatureDisabled(t, w, "AC-08 city_official_account.enabled=true 时代理渠道账号放行")
-	expectBlockedOr(t, w, http.StatusOK, "AC-08 代理渠道账号（T18 未交付）")
+	expectHandlerReached(t, w, "AC-08 代理渠道账号", http.StatusOK)
 	putEnabled("agent_revenue.enabled", true, "TEST_开启代理收益")
 	w = f.do("GET", "/v1/agent/revenue", agentTok, "", nil)
 	expectNotFeatureDisabled(t, w, "AC-08 agent_revenue.enabled=true 时代理收益放行")
-	expectBlockedOr(t, w, http.StatusOK, "AC-08 代理收益（T16 未交付）")
+	expectHandlerReached(t, w, "AC-08 代理收益", http.StatusOK)
 
 	// ---- 6. 管理员 rollback 开关到上一版本并生效 ----
 	// 6a. city_agent.enabled：回滚到 version=2（该版本的 before 为生产种子 enabled=false）→ 关闭并立即生效。
@@ -245,7 +245,7 @@ func TestAC08_FirstPhaseFlagsAndProductionRollback(t *testing.T) {
 	expectFeatureDisabled(t, w, "billing.saas_fee", "AC-08 billing.saas_fee=false 时写计费费率应 403")
 	w = f.do("GET", "/v1/admin/bills", adminTok, "", nil)
 	expectNotFeatureDisabled(t, w, "AC-08 billing.saas_fee=false 时账单查询应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-08 账单列表（T16 未交付）")
+	expectHandlerReached(t, w, "AC-08 账单列表", http.StatusOK)
 
 	w = f.do("POST", "/v1/admin/feature-flags/"+billFlag.ID+"/rollback", adminTok, `{"version":2,"reason":"TEST_回滚恢复计费"}`, nil)
 	requireStatus(t, w, http.StatusOK, "AC-08 回滚 billing.saas_fee 到 v2")
@@ -255,7 +255,7 @@ func TestAC08_FirstPhaseFlagsAndProductionRollback(t *testing.T) {
 	}
 	w = f.do("POST", "/v1/admin/tariffs", adminTok, `{"fee_type":"saas_day_fee","amount_fen":660,"effective_from":"2026-01-01T00:00:00Z"}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-08 回滚恢复 billing.saas_fee=true 后写费率不再被开关拒绝")
-	expectBlockedOr(t, w, http.StatusCreated, "AC-08 写计费费率（T16 未交付）")
+	expectHandlerReached(t, w, "AC-08 写计费费率", http.StatusCreated, http.StatusOK, http.StatusBadRequest)
 	// 确认落库：billing.saas_fee enabled=1 config_version=3。
 	if n := acCountRows(t, gdb, "feature_flag", "id = ? AND enabled = 1 AND killed = 0 AND config_version = 3", billFlag.ID); n != 1 {
 		t.Errorf("AC-08 billing.saas_fee 回滚后 DB 状态不符: count=%d", n)

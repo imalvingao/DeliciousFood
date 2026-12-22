@@ -120,7 +120,7 @@ func TestAC15_CoCreationIdeaLifecycle(t *testing.T) {
 
 	// 商户员工（无 session.edit / 非 owner）调用提议动作 → 403 FORBIDDEN（ownerOnly）
 	for _, act := range []struct{ path, body string }{
-		{"reply", `{"note":"TEST_回复"}`},
+		{"reply", `{"content":"TEST_回复"}`},
 		{"accept", `{"note":"TEST_采纳"}`},
 		{"reject", `{"note":"TEST_拒绝"}`},
 		{"trial", `{"note":"TEST_试做"}`},
@@ -133,7 +133,7 @@ func TestAC15_CoCreationIdeaLifecycle(t *testing.T) {
 	}
 	// 商户员工可读 GET /v1/merchant/ideas（到达骨架）。
 	w := f.do("GET", "/v1/merchant/ideas?page=1&page_size=20", staff, "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-15 商户员工查看提议列表 GET /v1/merchant/ideas（T11 未交付）")
+	expectBlockedOr(t, w, http.StatusOK, "AC-15 商户员工查看提议列表 GET /v1/merchant/ideas")
 	w = f.do("GET", "/v1/merchant/ideas?page=1&page_size=20", cust, "", nil)
 	requireErrCode(t, w, http.StatusForbidden, "FORBIDDEN", "AC-15 顾客访问商户提议列表应 403")
 
@@ -155,18 +155,18 @@ func TestAC15_CoCreationIdeaLifecycle(t *testing.T) {
 	// 关闭开关时：公开列表/详情、取消投票、商户端动作全部 bypass（到达 501 骨架 → BLOCKED）
 	w = f.do("GET", "/v1/ideas?page=1&page_size=20", "", "", nil)
 	expectNotFeatureDisabled(t, w, "AC-15 关闭 co_creation.enabled 后 GET /v1/ideas 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-15 关闭开关后 GET /v1/ideas bypass（T11 未交付）")
+	expectBlockedOr(t, w, http.StatusOK, "AC-15 关闭开关后 GET /v1/ideas bypass")
 	w = f.do("GET", "/v1/ideas/"+probe, "", "", nil)
 	expectNotFeatureDisabled(t, w, "AC-15 关闭 co_creation.enabled 后 GET /v1/ideas/:id 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-15 关闭开关后 GET /v1/ideas/:id bypass（T11 未交付）")
+	expectHandlerReached(t, w, "AC-15 关闭开关后 GET /v1/ideas/:id bypass（不存在提议）", http.StatusOK, http.StatusNotFound)
 	w = f.do("DELETE", "/v1/ideas/"+probe+"/votes", cust, "", nil)
 	expectNotFeatureDisabled(t, w, "AC-15 关闭 co_creation.enabled 后 DELETE /v1/ideas/:id/votes 应 bypass")
-	expectBlockedOr(t, w, http.StatusNoContent, "AC-15 关闭开关后 DELETE /v1/ideas/:id/votes bypass（T11 未交付）")
+	expectHandlerReached(t, w, "AC-15 关闭开关后 DELETE /v1/ideas/:id/votes bypass（不存在提议）", http.StatusNoContent, http.StatusNotFound)
 	w = f.do("GET", "/v1/merchant/ideas?page=1&page_size=20", owner, "", nil)
 	expectNotFeatureDisabled(t, w, "AC-15 关闭 co_creation.enabled 后 GET /v1/merchant/ideas 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-15 关闭开关后 GET /v1/merchant/ideas bypass（T11 未交付）")
+	expectBlockedOr(t, w, http.StatusOK, "AC-15 关闭开关后 GET /v1/merchant/ideas bypass")
 	for _, act := range []struct{ path, body string }{
-		{"reply", `{"note":"TEST_回复"}`},
+		{"reply", `{"content":"TEST_回复"}`},
 		{"accept", `{"note":"TEST_采纳"}`},
 		{"reject", `{"note":"TEST_拒绝"}`},
 		{"trial", `{"note":"TEST_试做"}`},
@@ -174,35 +174,35 @@ func TestAC15_CoCreationIdeaLifecycle(t *testing.T) {
 	} {
 		w = f.do("POST", "/v1/merchant/ideas/"+probe+"/"+act.path, owner, act.body, nil)
 		expectNotFeatureDisabled(t, w, "AC-15 关闭 co_creation.enabled 后 POST /v1/merchant/ideas/:id/"+act.path+" 应 bypass")
-		expectBlockedOr(t, w, http.StatusOK, "AC-15 关闭开关后 POST /v1/merchant/ideas/:id/"+act.path+" bypass（T11 未交付）")
+		expectHandlerReached(t, w, "AC-15 关闭开关后 POST /v1/merchant/ideas/:id/"+act.path+" bypass（不存在提议）", http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
 	}
 
 	// 开启 co_creation.enabled：主流程到达 501 骨架（BLOCKED）
 	f.setGlobalFlag("co_creation.enabled", true)
 	w = f.do("POST", "/v1/ideas", cust, ideaBody, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-15 顾客提交提议 POST /v1/ideas（T11 未交付）")
+	expectBlockedOr(t, w, http.StatusCreated, "AC-15 顾客提交提议 POST /v1/ideas")
 	// 伪造 merchant_id（指向 cityB 商户 B1）：服务端应以校验结果为准（骨架阶段仅记录 BLOCKED）。
 	forged := `{"merchant_id":"` + f.merchantB1 + `","title":"TEST_伪造商户提议","description":"TEST_说明"}`
 	w = f.do("POST", "/v1/ideas", cust2, forged, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-15 提交提议含他城商户 merchant_id（T11 未交付，需校验归属/拒绝伪造）")
+	expectHandlerReached(t, w, "AC-15 提交提议含他城商户 merchant_id（归属/伪造校验）", http.StatusCreated, http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity, http.StatusForbidden)
 	w = f.do("POST", "/v1/ideas/"+probe+"/votes", cust, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-15 投票 POST /v1/ideas/:id/votes（T11 未交付）")
+	expectHandlerReached(t, w, "AC-15 投票 POST /v1/ideas/:id/votes（不存在提议）", http.StatusOK, http.StatusCreated, http.StatusNotFound)
 	w = f.do("POST", "/v1/ideas/"+probe+"/comments", cust, `{"content":"TEST_提议评论"}`, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-15 评论 POST /v1/ideas/:id/comments（T11 未交付）")
+	expectHandlerReached(t, w, "AC-15 评论 POST /v1/ideas/:id/comments（不存在提议）", http.StatusCreated, http.StatusNotFound, http.StatusBadRequest)
 	w = f.do("GET", "/v1/ideas?page=1&page_size=20", "", "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-15 公开提议列表 GET /v1/ideas（T11 未交付）")
+	expectBlockedOr(t, w, http.StatusOK, "AC-15 公开提议列表 GET /v1/ideas")
 	w = f.do("GET", "/v1/ideas/"+probe, "", "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-15 提议详情 GET /v1/ideas/:id（T11 未交付）")
-	w = f.do("POST", "/v1/merchant/ideas/"+probe+"/reply", owner, `{"note":"TEST_感谢提议"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-15 商户回复提议 POST /v1/merchant/ideas/:id/reply（T11 未交付）")
+	expectHandlerReached(t, w, "AC-15 提议详情 GET /v1/ideas/:id（不存在提议）", http.StatusOK, http.StatusNotFound)
+	w = f.do("POST", "/v1/merchant/ideas/"+probe+"/reply", owner, `{"content":"TEST_感谢提议"}`, nil)
+	expectHandlerReached(t, w, "AC-15 商户回复提议 POST /v1/merchant/ideas/:id/reply（不存在提议）", http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
 	w = f.do("POST", "/v1/merchant/ideas/"+probe+"/accept", owner, `{"note":"TEST_采纳"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-15 商户采纳提议 POST /v1/merchant/ideas/:id/accept（T11 未交付）")
+	expectHandlerReached(t, w, "AC-15 商户采纳提议 POST /v1/merchant/ideas/:id/accept（不存在提议）", http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
 	w = f.do("POST", "/v1/merchant/ideas/"+probe+"/trial", owner, `{"note":"TEST_试做"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-15 商户标记试做 POST /v1/merchant/ideas/:id/trial（T11 未交付）")
+	expectHandlerReached(t, w, "AC-15 商户标记试做 POST /v1/merchant/ideas/:id/trial（不存在提议）", http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
 	w = f.do("POST", "/v1/merchant/ideas/"+probe+"/launch", owner, `{"dish_id":"`+probe+`","consent_record":"TEST_同意记录"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-15 商户上架并关联菜品 POST /v1/merchant/ideas/:id/launch（T11 未交付）")
+	expectHandlerReached(t, w, "AC-15 商户上架并关联菜品 POST /v1/merchant/ideas/:id/launch（不存在提议）", http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
 	w = f.do("POST", "/v1/merchant/ideas/"+probe+"/reject", owner, `{"note":"TEST_拒绝"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-15 商户拒绝提议 POST /v1/merchant/ideas/:id/reject（T11 未交付）")
+	expectHandlerReached(t, w, "AC-15 商户拒绝提议 POST /v1/merchant/ideas/:id/reject（不存在提议）", http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
 
 	// ---- 3. 领域表与业务断言（T11 未交付 → GAP/BLOCKED） ----
 	for _, tbl := range []string{"co_creation_idea", "idea_vote", "dish"} {

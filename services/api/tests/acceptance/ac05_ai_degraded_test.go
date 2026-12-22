@@ -122,11 +122,11 @@ func TestAC05_AIAssistantContractAndFeatureGates(t *testing.T) {
 	expectNotFeatureDisabled(t, w, "AC-05 仅 ai.business 开启时 GET /v1/ai/advice 应放行")
 	expectBlockedOr(t, w, http.StatusOK, "AC-05 GET /v1/ai/advice（T20 未交付）")
 	w = f.do("GET", "/v1/ai/advice/"+probeID, f.tokens["admin"], "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-05 GET /v1/ai/advice/:id（T20 未交付）")
+	requireErrCode(t, w, http.StatusNotFound, "NOT_FOUND", "AC-05 GET /v1/ai/advice/:id（T20 已交付：不存在建议 404）")
 	w = f.do("POST", "/v1/ai/advice/"+probeID+"/approve", f.tokens["admin"], `{"note":"TEST_验收"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-05 POST /v1/ai/advice/:id/approve（T20 未交付）")
+	requireErrCode(t, w, http.StatusNotFound, "NOT_FOUND", "AC-05 POST /v1/ai/advice/:id/approve（T20 已交付：不存在建议 404）")
 	w = f.do("POST", "/v1/ai/advice/"+probeID+"/feedback", f.tokens["admin"], `{"adopted":true,"effect_note":"TEST_验收"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-05 POST /v1/ai/advice/:id/feedback（T20 未交付）")
+	requireErrCode(t, w, http.StatusNotFound, "NOT_FOUND", "AC-05 POST /v1/ai/advice/:id/feedback（T20 已交付：不存在建议 404）")
 
 	// GET /v1/ai/status 不接受 AI 开关控制：三者全关时仍应到达 handler（501 BLOCKED，非 403）。
 	w = f.do("GET", "/v1/ai/status", f.tokens["admin"], "", nil)

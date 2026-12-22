@@ -151,14 +151,13 @@ func TestAC11_SaaSBusinessDayBilling(t *testing.T) {
 	requireErrCode(t, w, http.StatusUnauthorized, "UNAUTHENTICATED", "AC-11 未登录访问管理端账单应 401")
 
 	// 关闭 billing.saas_fee：新建费率被拦截；账单/费率查询与存量确认/调整/豁免/标记已付 bypass。
+	beforeTariffs := acCountRows(t, gdb, "tariff_version", "")
 	f.setGlobalFlag("billing.saas_fee", false)
 	w = f.do("POST", "/v1/admin/tariffs", admin, `{"fee_type":"saas_day_fee","amount_fen":660,"status":"active"}`, nil)
 	expectFeatureDisabled(t, w, "billing.saas_fee", "AC-11 关闭 billing.saas_fee 后 POST /v1/admin/tariffs 应 403")
-	// 被拦截时不得写入 tariff 行（表尚未交付时记录 GAP）。
-	if acTableExists(t, gdb, "tariff_version") {
-		if n := acCountRows(t, gdb, "tariff_version", ""); n != 0 {
-			t.Errorf("AC-11 关闭开关时 POST /v1/admin/tariffs 不应写入 tariff_version，实际 %d 行", n)
-		}
+	// 被拦截时不得新增 tariff 行（基线为上方默认开启阶段已创建的费率）。
+	if n := acCountRows(t, gdb, "tariff_version", ""); n != beforeTariffs {
+		t.Errorf("AC-11 关闭开关时 POST /v1/admin/tariffs 不应写入 tariff_version：before=%d after=%d", beforeTariffs, n)
 	}
 
 	bypassProbes := []struct {
@@ -167,20 +166,20 @@ func TestAC11_SaaSBusinessDayBilling(t *testing.T) {
 		path   string
 		token  string
 		body   string
-		want   int
+		want   []int
 	}{
-		{"GET /v1/admin/tariffs", "GET", "/v1/admin/tariffs?page=1&page_size=20", admin, "", http.StatusOK},
-		{"GET /v1/admin/bills", "GET", "/v1/admin/bills?page=1&page_size=20", admin, "", http.StatusOK},
-		{"POST /v1/admin/bills/:id/adjust", "POST", "/v1/admin/bills/" + probe + "/adjust", admin, `{"adjustment_fen":-660,"reason":"TEST_验收退款调整"}`, http.StatusOK},
-		{"POST /v1/admin/bills/:id/confirm", "POST", "/v1/admin/bills/" + probe + "/confirm", admin, `{}`, http.StatusOK},
-		{"POST /v1/admin/bills/:id/mark-paid", "POST", "/v1/admin/bills/" + probe + "/mark-paid", admin, `{}`, http.StatusOK},
-		{"POST /v1/admin/bills/:id/waive", "POST", "/v1/admin/bills/" + probe + "/waive", admin, `{"reason":"TEST_验收豁免"}`, http.StatusOK},
-		{"GET /v1/merchant/bills", "GET", "/v1/merchant/bills?page=1&page_size=20", owner, "", http.StatusOK},
+		{"GET /v1/admin/tariffs", "GET", "/v1/admin/tariffs?page=1&page_size=20", admin, "", []int{http.StatusOK}},
+		{"GET /v1/admin/bills", "GET", "/v1/admin/bills?page=1&page_size=20", admin, "", []int{http.StatusOK}},
+		{"POST /v1/admin/bills/:id/adjust", "POST", "/v1/admin/bills/" + probe + "/adjust", admin, `{"adjustment_fen":-660,"reason":"TEST_验收退款调整"}`, []int{http.StatusOK, http.StatusNotFound, http.StatusBadRequest}},
+		{"POST /v1/admin/bills/:id/confirm", "POST", "/v1/admin/bills/" + probe + "/confirm", admin, `{}`, []int{http.StatusOK, http.StatusNotFound}},
+		{"POST /v1/admin/bills/:id/mark-paid", "POST", "/v1/admin/bills/" + probe + "/mark-paid", admin, `{}`, []int{http.StatusOK, http.StatusNotFound}},
+		{"POST /v1/admin/bills/:id/waive", "POST", "/v1/admin/bills/" + probe + "/waive", admin, `{"reason":"TEST_验收豁免"}`, []int{http.StatusOK, http.StatusNotFound, http.StatusBadRequest}},
+		{"GET /v1/merchant/bills", "GET", "/v1/merchant/bills?page=1&page_size=20", owner, "", []int{http.StatusOK}},
 	}
 	for _, p := range bypassProbes {
 		w := f.do(p.method, p.path, p.token, p.body, nil)
 		expectNotFeatureDisabled(t, w, "AC-11 关闭 billing.saas_fee 后 "+p.label+" 应 bypass")
-		expectBlockedOr(t, w, p.want, "AC-11 关闭开关后 "+p.label+" bypass（T15 未交付）")
+		expectHandlerReached(t, w, "AC-11 关闭开关后 "+p.label+" bypass", p.want...)
 	}
 	// 恢复默认开启。
 	f.setGlobalFlag("billing.saas_fee", true)

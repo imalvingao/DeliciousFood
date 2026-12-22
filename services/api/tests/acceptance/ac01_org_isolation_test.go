@@ -179,11 +179,18 @@ func TestAC01_MultiCityOrgIsolationAndCrossMerchantConsumption(t *testing.T) {
 		t.Fatalf("AC-01 取消关注后列表不符: got=%v", follows)
 	}
 
-	// ---- 7. 阻塞项：多商户下今日营业（不泄露同城另一商户）与跨商户下单 ----
+	// ---- 7. 多商户下今日营业（不泄露同城另一商户）与跨商户真实下单 ----
 	w = f.do("GET", "/v1/merchants/"+f.merchantA1+"/today", "", "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-01 GET /v1/merchants/{A1}/today 不泄露 A2（T07/T08 未交付）")
+	expectBlockedOr(t, w, http.StatusOK, "AC-01 GET /v1/merchants/{A1}/today 不泄露 A2")
 	w = f.do("GET", "/v1/merchants/"+f.merchantA2+"/today", "", "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-01 GET /v1/merchants/{A2}/today（T07/T08 未交付）")
-	w = f.do("POST", "/v1/bookings", f.tokens["customer"], fmt.Sprintf(`{"merchant_id":%q,"session_id":"01ACC0000000000000000000001"}`, f.merchantA1), nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-01 顾客跨商户下单（T08/T09 未交付）")
+	expectBlockedOr(t, w, http.StatusOK, "AC-01 GET /v1/merchants/{A2}/today")
+	// 真实创建菜品/场次/发布后由顾客下单，验证跨商户交易走通（T08/T09 已交付）。
+	sid, slotID, itemID := f.acCreateBookableSession("AC01")
+	w = f.do("POST", "/v1/bookings", f.tokens["customer"], acBookingBody(sid, slotID, itemID, 1, 2), nil)
+	requireStatus(t, w, http.StatusCreated, "AC-01 顾客真实下单（跨商户交易）")
+	resp := acParseJSON(t, w)
+	booking, _ := resp["booking"].(map[string]any)
+	if got, _ := booking["session_id"].(string); got != sid {
+		t.Fatalf("AC-01 下单响应 booking.session_id=%q, want %q (body=%s)", got, sid, w.Body.String())
+	}
 }

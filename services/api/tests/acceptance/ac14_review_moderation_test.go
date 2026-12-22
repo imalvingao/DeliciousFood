@@ -156,43 +156,43 @@ func TestAC14_ReviewModerationAndAppeal(t *testing.T) {
 	// 关闭 review.enabled：商户评价列表/回复/举报、评价 reaction 均 bypass（到达 501 骨架 → BLOCKED）
 	w = f.do("GET", "/v1/merchant/reviews?page=1&page_size=20", owner, "", nil)
 	expectNotFeatureDisabled(t, w, "AC-14 关闭 review.enabled 后 GET /v1/merchant/reviews 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-14 关闭开关后 GET /v1/merchant/reviews bypass（T11 未交付）")
+	expectBlockedOr(t, w, http.StatusOK, "AC-14 关闭开关后 GET /v1/merchant/reviews bypass")
 	w = f.do("POST", "/v1/merchant/reviews/"+probe+"/reply", owner, `{"content":"TEST_商户回复"}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-14 关闭 review.enabled 后 POST /v1/merchant/reviews/:id/reply 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-14 关闭开关后 POST /v1/merchant/reviews/:id/reply bypass（T11 未交付）")
+	expectHandlerReached(t, w, "AC-14 关闭开关后 POST /v1/merchant/reviews/:id/reply bypass", http.StatusNotFound, http.StatusBadRequest)
 	w = f.do("POST", "/v1/merchant/reviews/"+probe+"/report", owner, `{"target_type":"review","target_id":"`+probe+`","reason":"TEST_商户举报"}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-14 关闭 review.enabled 后 POST /v1/merchant/reviews/:id/report 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-14 关闭开关后 POST /v1/merchant/reviews/:id/report bypass（T11 未交付）")
+	expectHandlerReached(t, w, "AC-14 关闭开关后 POST /v1/merchant/reviews/:id/report bypass", http.StatusNotFound, http.StatusBadRequest)
 	w = f.do("POST", "/v1/reviews/"+probe+"/reactions", cust, `{"type":"like"}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-14 关闭 review.enabled 后 POST /v1/reviews/:id/reactions 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-14 关闭开关后 POST /v1/reviews/:id/reactions bypass（T11 未交付）")
+	expectHandlerReached(t, w, "AC-14 关闭开关后 POST /v1/reviews/:id/reactions bypass", http.StatusNotFound, http.StatusBadRequest)
 
 	// 关闭 review.enabled 时管理端审核接口不受影响（不因 review.enabled 被拒绝）
 	w = f.do("GET", "/v1/admin/moderation-cases?page=1&page_size=20", admin, "", nil)
 	expectNotFeatureDisabled(t, w, "AC-14 关闭 review.enabled 时 GET /v1/admin/moderation-cases 不应被开关拒绝")
-	expectBlockedOr(t, w, http.StatusOK, "AC-14 GET /v1/admin/moderation-cases（T11 未交付）")
+	expectBlockedOr(t, w, http.StatusOK, "AC-14 GET /v1/admin/moderation-cases")
 
 	// 重新开启 review.enabled：评价提交到达 501 骨架（BLOCKED）
 	f.setGlobalFlag("review.enabled", true)
 	w = f.do("POST", "/v1/bookings/"+probe+"/review", cust, `{"rating":5,"content":"TEST_验收评价"}`, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-14 开启 review.enabled 顾客提交评价 POST /v1/bookings/{id}/review（T11 未交付）")
+	expectHandlerReached(t, w, "AC-14 开启 review.enabled 顾客提交评价（不存在订单）", http.StatusCreated, http.StatusNotFound, http.StatusBadRequest, http.StatusUnprocessableEntity)
 	w = f.do("GET", "/v1/merchant/reviews?page=1&page_size=20", owner, "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-14 开启 review.enabled 商户评价列表（T11 未交付）")
+	expectBlockedOr(t, w, http.StatusOK, "AC-14 开启 review.enabled 商户评价列表")
 	w = f.do("POST", "/v1/merchant/reviews/"+probe+"/reply", owner, `{"content":"TEST_商户回复"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-14 开启 review.enabled 商户回复评价（T11 未交付）")
+	expectHandlerReached(t, w, "AC-14 开启 review.enabled 商户回复评价（不存在评价）", http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
 
 	// 审核链路骨架 → BLOCKED（T11 未交付）
 	reportBody := `{"target_type":"review","target_id":"` + probe + `","reason":"TEST_举报低分评价","detail":"TEST_验收举报"}`
 	w = f.do("POST", "/v1/moderation/reports", cust, reportBody, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-14 顾客提交举报 POST /v1/moderation/reports（T11 未交付）")
+	expectHandlerReached(t, w, "AC-14 顾客提交举报（不存在目标）", http.StatusCreated, http.StatusNotFound, http.StatusBadRequest)
 	w = f.do("POST", "/v1/moderation/cases/"+probe+"/appeal", cust2, `{"reason":"TEST_申诉理由"}`, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-14 提交申诉 POST /v1/moderation/cases/{id}/appeal（T11 未交付）")
+	expectHandlerReached(t, w, "AC-14 提交申诉（不存在工单）", http.StatusCreated, http.StatusNotFound, http.StatusBadRequest)
 	w = f.do("GET", "/v1/moderation/mine?page=1&page_size=20", cust, "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-14 我的举报/申诉记录 GET /v1/moderation/mine（T11 未交付）")
+	expectBlockedOr(t, w, http.StatusOK, "AC-14 我的举报/申诉记录 GET /v1/moderation/mine")
 	w = f.do("POST", "/v1/admin/moderation-cases/"+probe+"/resolve", admin, `{"resolution":"uphold","note":"TEST_处置说明"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-14 管理员处理审核工单 POST /v1/admin/moderation-cases/{id}/resolve（T11 未交付）")
+	expectHandlerReached(t, w, "AC-14 管理员处理审核工单（不存在工单）", http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
 	w = f.do("POST", "/v1/admin/moderation-cases/"+probe+"/appeals/decide", admin, `{"decision":"uphold","note":"TEST_复核裁决"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-14 管理员裁决申诉 POST /v1/admin/moderation-cases/{id}/appeals/decide（T11 未交付）")
+	expectHandlerReached(t, w, "AC-14 管理员裁决申诉（不存在工单）", http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
 
 	// ---- 3. 领域表与业务断言（T11 未交付 → GAP/BLOCKED） ----
 	for _, tbl := range []string{"review", "moderation_case", "booking"} {

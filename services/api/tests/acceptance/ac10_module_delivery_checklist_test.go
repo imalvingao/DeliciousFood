@@ -247,26 +247,32 @@ func TestAC10_ModuleDeliveryChecklist(t *testing.T) {
 		path   string
 		token  string
 		body   string
-		want   int
+		want   []int
 	}{
-		{"交易/场次（T09）", "GET", "/v1/merchant/sessions", f.tokens["owner"], "", http.StatusOK},
-		{"交易/下单（T10）", "POST", "/v1/bookings", f.tokens["customer"], `{"session_id":"` + acNewID(t) + `"}`, http.StatusCreated},
-		{"支付 mock 确认（T10）", "POST", "/v1/payments/" + acNewID(t) + "/mock-confirm", f.tokens["customer"], `{}`, http.StatusOK},
-		{"商户核销查询（T10）", "GET", "/v1/merchant/redemptions/lookup?code=TEST_CODE", f.tokens["owner"], "", http.StatusOK},
-		{"内容分享卡（T11）", "POST", "/v1/merchant/share-cards", f.tokens["owner"], `{"session_id":"` + acNewID(t) + `"}`, http.StatusCreated},
-		{"评价与审核（T11）", "GET", "/v1/merchant/reviews", f.tokens["owner"], "", http.StatusOK},
-		{"共创提议（T11）", "GET", "/v1/ideas", "", "", http.StatusOK},
-		{"渠道账号（T18）", "GET", "/v1/merchant/channel-accounts", f.tokens["owner"], "", http.StatusOK},
-		{"城市运营看板（T14）", "GET", "/v1/agent/dashboard", f.tokens["agent"], "", http.StatusOK},
-		{"计费账单（T15）", "GET", "/v1/merchant/bills", f.tokens["owner"], "", http.StatusOK},
-		{"管理端账单（T15）", "GET", "/v1/admin/bills", f.tokens["admin"], "", http.StatusOK},
-		{"管理端费率（T15）", "GET", "/v1/admin/tariffs", f.tokens["admin"], "", http.StatusOK},
-		{"AI 状态（T20）", "GET", "/v1/ai/status", f.tokens["admin"], "", http.StatusOK},
-		{"经营看板（T14）", "GET", "/v1/merchant/dashboard", f.tokens["owner"], "", http.StatusOK},
+		{"交易/场次（T09）", "GET", "/v1/merchant/sessions", f.tokens["owner"], "", []int{http.StatusOK}},
+		{"交易/下单（T10）", "POST", "/v1/bookings", f.tokens["customer"], `{"session_id":"` + acNewID(t) + `"}`, []int{http.StatusCreated, http.StatusBadRequest, http.StatusNotFound}},
+		{"支付 mock 确认（T10）", "POST", "/v1/payments/" + acNewID(t) + "/mock-confirm", f.tokens["customer"], `{}`, []int{http.StatusOK, http.StatusNotFound, http.StatusBadRequest}},
+		{"商户核销查询（T10）", "GET", "/v1/merchant/redemptions/lookup?code=TEST_CODE", f.tokens["owner"], "", []int{http.StatusOK, http.StatusNotFound}},
+		{"内容分享卡（T11）", "POST", "/v1/merchant/share-cards", f.tokens["owner"], `{"session_id":"` + acNewID(t) + `"}`, []int{http.StatusCreated, http.StatusBadRequest, http.StatusNotFound}},
+		{"评价与审核（T11）", "GET", "/v1/merchant/reviews", f.tokens["owner"], "", []int{http.StatusOK}},
+		{"共创提议（T11）", "GET", "/v1/ideas", "", "", []int{http.StatusOK}},
+		{"渠道账号（T18）", "GET", "/v1/merchant/channel-accounts", f.tokens["owner"], "", []int{http.StatusOK}},
+		{"城市运营看板（T14）", "GET", "/v1/agent/dashboard", f.tokens["agent"], "", []int{http.StatusOK}},
+		{"计费账单（T15）", "GET", "/v1/merchant/bills", f.tokens["owner"], "", []int{http.StatusOK}},
+		{"管理端账单（T15）", "GET", "/v1/admin/bills", f.tokens["admin"], "", []int{http.StatusOK}},
+		{"管理端费率（T15）", "GET", "/v1/admin/tariffs", f.tokens["admin"], "", []int{http.StatusOK}},
+		{"AI 状态（T20）", "GET", "/v1/ai/status", f.tokens["admin"], "", []int{http.StatusOK}},
+		{"经营看板（T14）", "GET", "/v1/merchant/dashboard", f.tokens["owner"], "", []int{http.StatusOK}},
 	}
 	for _, p := range probes {
 		w := f.do(p.method, p.path, p.token, p.body, nil)
-		expectBlockedOr(t, w, p.want, "AC-10 模块交付探测 "+p.label+" "+p.method+" "+p.path)
+		label := "AC-10 模块交付探测 " + p.label + " " + p.method + " " + p.path
+		if w.Code == http.StatusNotImplemented {
+			acBlockedCount++
+			t.Logf("BLOCKED %s: 端点返回 501 NOT_IMPLEMENTED（界面降级待补齐）body=%s", label, w.Body.String())
+			continue
+		}
+		expectHandlerReached(t, w, label, p.want...)
 	}
 
 	t.Logf("BLOCKED AC-10: 模块级界面（T12/T13/T16/T17/T19/T21）、领域迁移 0003/0004、领域表与业务端点（T09/T10/T11/T14/T15/T18/T20）待后续任务交付后补齐自动化断言")

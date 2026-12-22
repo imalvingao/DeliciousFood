@@ -63,7 +63,7 @@ func TestAC07_ProdSeedExactShapeAndTestSeedIsolation(t *testing.T) {
 	wantCreated := map[string]int{
 		seed.EntityPlatform: 1, seed.EntityCity: 1, seed.EntityMerchant: 1,
 		seed.EntityUser: 2, seed.EntityUserIdentity: 2, seed.EntityRoleGrant: 2,
-		seed.EntityFeatureFlag: 6, seed.EntityAgent: 0,
+		seed.EntityFeatureFlag: 6, seed.EntityTariffVersion: 1, seed.EntityPilotWhitelist: 2, seed.EntityAgent: 0,
 	}
 	for entity, want := range wantCreated {
 		if got := first.Entities[entity].Created; got != want {
@@ -73,8 +73,8 @@ func TestAC07_ProdSeedExactShapeAndTestSeedIsolation(t *testing.T) {
 			t.Errorf("首次生产种子实体 %s 已存在=%d，期望 0", entity, got)
 		}
 	}
-	if first.CreatedTotal() != 15 {
-		t.Fatalf("首次生产种子新建总数=%d，期望 15", first.CreatedTotal())
+	if first.CreatedTotal() != 18 {
+		t.Fatalf("首次生产种子新建总数=%d，期望 18", first.CreatedTotal())
 	}
 	if !first.AuditWritten {
 		t.Fatalf("首次生产种子应写审计日志")
@@ -89,6 +89,7 @@ func TestAC07_ProdSeedExactShapeAndTestSeedIsolation(t *testing.T) {
 	}{
 		{"platform", 1}, {"city", 1}, {"merchant", 1}, {"agent", 0},
 		{"user", 2}, {"user_identity", 2}, {"role_grant", 2}, {"feature_flag", 6},
+		{"tariff_version", 1}, {"pilot_whitelist", 2},
 	} {
 		if got := acCountRows(t, gdb, tc.table, ""); got != tc.want {
 			t.Errorf("生产种子后 %s 行数=%d，期望 %d", tc.table, got, tc.want)
@@ -210,8 +211,8 @@ func TestAC07_ProdSeedExactShapeAndTestSeedIsolation(t *testing.T) {
 	if second.CreatedTotal() != 0 {
 		t.Errorf("第二次生产种子 CreatedTotal=%d，期望 0", second.CreatedTotal())
 	}
-	if second.ExistingTotal() != 15 {
-		t.Errorf("第二次生产种子 ExistingTotal=%d，期望 15", second.ExistingTotal())
+	if second.ExistingTotal() != 18 {
+		t.Errorf("第二次生产种子 ExistingTotal=%d，期望 18", second.ExistingTotal())
 	}
 	if second.AuditWritten {
 		t.Errorf("第二次生产种子不应重复写审计")
@@ -229,6 +230,7 @@ func TestAC07_ProdSeedExactShapeAndTestSeedIsolation(t *testing.T) {
 	}{
 		{"platform", 1}, {"city", 1}, {"merchant", 1}, {"agent", 0},
 		{"user", 2}, {"user_identity", 2}, {"role_grant", 2}, {"feature_flag", 6},
+		{"tariff_version", 1}, {"pilot_whitelist", 2},
 	} {
 		if got := acCountRows(t, gdb, tc.table, ""); got != tc.want {
 			t.Errorf("幂等重跑后 %s 行数=%d，期望 %d", tc.table, got, tc.want)

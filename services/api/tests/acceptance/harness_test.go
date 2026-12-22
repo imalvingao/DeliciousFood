@@ -407,6 +407,7 @@ type acFlagResp struct {
 	ScopeID    string `json:"scope_id"`
 	FeatureKey string `json:"feature_key"`
 	Enabled    bool   `json:"enabled"`
+	Killed     bool   `json:"killed"`
 	Version    int    `json:"version"`
 }
 
@@ -595,6 +596,82 @@ func acIDSet(list []map[string]any) map[string]bool {
 		}
 	}
 	return out
+}
+
+// acBookingBody 构造合法下单请求体（与 OpenAPI CreateBookingRequest 对齐）。
+func acBookingBody(sessionID, slotID, itemID string, qty, partySize int) string {
+	return fmt.Sprintf(`{"session_id":%q,"slot_id":%q,"party_size":%d,"contact_name":"TEST_验收顾客","contact_phone":"13800138000","remark":"TEST_验收备注","items":[{"session_menu_item_id":%q,"qty":%d}]}`,
+		sessionID, slotID, partySize, itemID, qty)
+}
+
+// acCreateBookableSession 通过真实商户 API 创建菜品、草稿场次并发布，返回 sessionID/slotID/itemID。
+// 用于验收用例构造可真实下单的场次（替代旧骨架阶段的不存在 ID 探针）。
+func (f *acFixture) acCreateBookableSession(label string) (sessionID, slotID, itemID string) {
+	f.t.Helper()
+	owner := f.tokens["owner"]
+	day := time.Now().UTC().AddDate(0, 0, 2).Format("2006-01-02")
+	w := f.do("POST", "/v1/merchant/dishes", owner,
+		fmt.Sprintf(`{"name":"TEST_%s_菜品","description":"TEST_验收菜品","price_fen":3800,"status":"active"}`, label), nil)
+	requireStatus(f.t, w, http.StatusCreated, "AC 创建菜品 "+label)
+	dishID := acExtractID(f.t, w)
+	startAt := day + "T11:00:00Z"
+	endAt := day + "T15:00:00Z"
+	slotStart := day + "T11:00:00Z"
+	slotEnd := day + "T12:30:00Z"
+	body := fmt.Sprintf(`{"day":%q,"title":"TEST_%s_场次","start_at":%q,"end_at":%q,"address":"TEST_验收地址","lat":31.23,"lng":121.47,`+
+		`"items":[{"dish_id":%q,"price_fen":3800,"total_qty":20}],`+
+		`"slots":[{"start_at":%q,"end_at":%q,"capacity":10}]}`,
+		day, label, startAt, endAt, dishID, slotStart, slotEnd)
+	w = f.do("POST", "/v1/merchant/sessions", owner, body, nil)
+	requireStatus(f.t, w, http.StatusCreated, "AC 创建草稿场次 "+label)
+	draftID := acExtractID(f.t, w)
+	w = f.do("POST", "/v1/merchant/sessions/"+draftID+"/publish", owner, "", nil)
+	requireStatus(f.t, w, http.StatusOK, "AC 发布场次 "+label)
+	pub := acParseJSON(f.t, w)
+	items, _ := pub["items"].([]any)
+	slots, _ := pub["slots"].([]any)
+	if len(items) == 0 || len(slots) == 0 {
+		f.t.Fatalf("AC 发布场次 %s 响应缺少 items/slots: %s", label, w.Body.String())
+	}
+	item0, _ := items[0].(map[string]any)
+	slot0, _ := slots[0].(map[string]any)
+	itemID, _ = item0["id"].(string)
+	slotID, _ = slot0["id"].(string)
+	if itemID == "" || slotID == "" {
+		f.t.Fatalf("AC 发布场次 %s 缺少 item/slot id: %s", label, w.Body.String())
+	}
+	return draftID, slotID, itemID
+}
+
+// expectHandlerReached 用于“开关 bypass / 权限放行后到达 handler”的探针：
+// 接受任何非 FEATURE_DISABLED、非 5xx 的业务响应（如真实实现的 404/400/422），
+// 拒绝 403 FORBIDDEN（探针身份/授权不符）与 401，确保测试仍验证真实穿越而非放水到 5xx。
+func expectHandlerReached(t *testing.T, w *httptest.ResponseRecorder, label string, wantStatus ...int) {
+	t.Helper()
+	expectNotFeatureDisabled(t, w, label)
+	if w.Code >= 500 && w.Code != http.StatusNotImplemented {
+		t.Errorf("FAIL %s 出现意外 5xx: status=%d body=%s", label, w.Code, w.Body.String())
+		return
+	}
+	if w.Code == http.StatusUnauthorized {
+		t.Errorf("FAIL %s 不应 401: %s", label, w.Body.String())
+		return
+	}
+	if w.Code == http.StatusForbidden {
+		if code, _ := acDecodeErr(t, w); code == "FORBIDDEN" {
+			t.Errorf("FAIL %s 不应被授权拒绝: %s", label, w.Body.String())
+			return
+		}
+	}
+	for _, want := range wantStatus {
+		if w.Code == want {
+			return
+		}
+	}
+	if w.Code == http.StatusNotImplemented {
+		return
+	}
+	t.Errorf("FAIL %s: status=%d body=%s, want one of %v（或 501 骨架）", label, w.Code, w.Body.String(), wantStatus)
 }
 
 // acJSONDump 便于在断言失败信息中打印请求/响应证据（截断过长内容）。

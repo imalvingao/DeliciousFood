@@ -42,15 +42,21 @@ func TestAC06_BypassOnDisableMatrix(t *testing.T) {
 				continue
 			}
 			expectNotFeatureDisabled(t, w, label)
-			expectBlockedOr(t, w, p.status, label)
-			if w.Code == http.StatusUnauthorized {
-				t.Errorf("FAIL %s 不应 401（探针应带合适身份）: %s", label, w.Body.String())
+			// 回调验签失败（403 FORBIDDEN）属于已到达 handler 后的业务拒绝，不是开关/授权拦截。
+			if w.Code == http.StatusForbidden && strings.Contains(p.label, "回调") {
+				if code, _ := acDecodeErr(t, w); code == "FEATURE_DISABLED" {
+					t.Errorf("FAIL %s 不应被开关拒绝: %s", label, w.Body.String())
+				}
+				continue
 			}
-			if w.Code == http.StatusForbidden {
-				if code, _ := acDecodeErr(t, w); code == "FORBIDDEN" {
-					t.Errorf("FAIL %s 不应被授权拒绝（探针身份不足）: %s", label, w.Body.String())
+			// 已交付业务 handler 对不存在资源/缺参返回 404/400/422 均表示开关已放行到达 handler；
+			// 小红书/抖音等外部渠道未授权时返回 403 FORBIDDEN（channel.external 已开但渠道未授权）亦属业务拒绝。
+			if p.wantFD == "" && strings.Contains(label, "channel.external") && w.Code == http.StatusForbidden {
+				if code, _ := acDecodeErr(t, w); code != "FEATURE_DISABLED" {
+					continue
 				}
 			}
+			expectHandlerReached(t, w, label, p.status, http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity)
 		}
 		f.setGlobalFlag(key, true)
 	}
@@ -62,7 +68,7 @@ func TestAC06_BypassOnDisableMatrix(t *testing.T) {
 		{"订单详情 bypass", "GET", "/v1/bookings/" + probeID, cust, "", "", 200},
 		{"确认变更 bypass", "POST", "/v1/bookings/" + probeID + "/acknowledge-change", cust, `{}`, "", 200},
 		{"顾客取消 bypass", "POST", "/v1/bookings/" + probeID + "/cancel", cust, `{}`, "", 200},
-		{"核销详情 bypass", "POST", "/v1/bookings/" + probeID + "/redeem", cust, `{}`, "", 200},
+		{"核销详情 bypass", "POST", "/v1/bookings/" + probeID + "/redeem", owner, `{}`, "", 200},
 		{"核销码 bypass", "POST", "/v1/bookings/" + probeID + "/redeem-token", cust, `{}`, "", 200},
 		{"退款 bypass", "POST", "/v1/bookings/" + probeID + "/refund", cust, `{}`, "", 200},
 		{"管理端订单列表 bypass", "GET", "/v1/admin/bookings?page=1&page_size=20", admin, "", "", 200},
@@ -87,16 +93,17 @@ func TestAC06_BypassOnDisableMatrix(t *testing.T) {
 	// 非 bypass 端点断言确实走到 FeatureGuard（非 FORBIDDEN），此处被 expectFeatureDisabled 覆盖。
 
 	// ---- 2. 无款试预约例外：trade.payment=false + booking.trial_no_payment=true 时 POST /v1/bookings 放行 ----
+	trialSID, trialSlot, trialItem := f.acCreateBookableSession("AC06TRIAL")
 	f.setGlobalFlag("trade.payment", false)
-	w := f.do("POST", "/v1/bookings", cust, `{"session_id":"`+acNewID(t)+`"}`, nil)
+	w := f.do("POST", "/v1/bookings", cust, acBookingBody(trialSID, trialSlot, trialItem, 1, 2), nil)
 	expectFeatureDisabled(t, w, "trade.payment", "AC-06 试预约未开启时 trade.payment=false 下单应 403")
 	f.setGlobalFlag("booking.trial_no_payment", true)
-	w = f.do("POST", "/v1/bookings", cust, `{"session_id":"`+acNewID(t)+`"}`, nil)
+	w = f.do("POST", "/v1/bookings", cust, acBookingBody(trialSID, trialSlot, trialItem, 1, 2), nil)
 	expectNotFeatureDisabled(t, w, "AC-06 trade.payment=false + trial_no_payment=true 时下单应走试预约例外")
-	expectBlockedOr(t, w, http.StatusCreated, "AC-06 试预约下单（T08 未交付）")
+	requireStatus(t, w, http.StatusCreated, "AC-06 试预约下单")
 	// 但 booking.trade 额外必需开关关闭时仍需拒绝（ExtraKeys 不受主开关例外豁免）。
 	f.setGlobalFlag("trade.booking", false)
-	w = f.do("POST", "/v1/bookings", cust, `{"session_id":"`+acNewID(t)+`"}`, nil)
+	w = f.do("POST", "/v1/bookings", cust, acBookingBody(trialSID, trialSlot, trialItem, 1, 2), nil)
 	expectFeatureDisabled(t, w, "trade.booking", "AC-06 试预约例外仍受 trade.booking 额外开关约束")
 	f.setGlobalFlag("trade.booking", true)
 	f.setGlobalFlag("booking.trial_no_payment", false)
@@ -133,10 +140,10 @@ func TestAC06_BypassOnDisableMatrix(t *testing.T) {
 		{"公开内容列表 bypass（匿名）", "GET", "/v1/content", "", "", "", 200},
 		{"新建内容被拒", "POST", "/v1/content", cust, `{}`, "content.creation", 201},
 		{"编辑内容被拒", "PATCH", "/v1/content/" + probeID, cust, `{}`, "content.creation", 200},
-		{"内容授权列表 bypass", "GET", "/v1/content-licenses?page=1&page_size=20", cust, "", "", 200},
-		{"撤回授权 bypass", "POST", "/v1/content-licenses/" + probeID + "/revoke", cust, `{}`, "", 200},
-		{"内容池 bypass", "GET", "/v1/content-pool?page=1&page_size=20", cust, "", "", 200},
-		{"申请授权 bypass", "POST", "/v1/content/" + probeID + "/license", cust, `{}`, "", 200},
+		{"内容授权列表 bypass", "GET", "/v1/content-licenses?page=1&page_size=20", owner, "", "", 200},
+		{"撤回授权 bypass", "POST", "/v1/content-licenses/" + probeID + "/revoke", owner, `{}`, "", 200},
+		{"内容池 bypass", "GET", "/v1/content-pool?page=1&page_size=20", admin, "", "", 200},
+		{"申请授权 bypass", "POST", "/v1/content/" + probeID + "/license", owner, `{}`, "", 200},
 		{"内容点赞 bypass", "POST", "/v1/content/" + probeID + "/reactions", cust, `{}`, "", 200},
 		{"取消内容点赞 bypass", "DELETE", "/v1/content/" + probeID + "/reactions", cust, "", "", 200},
 		{"商户内容列表 bypass", "GET", "/v1/merchant/contents?page=1&page_size=20", owner, "", "", 200},
@@ -152,12 +159,12 @@ func TestAC06_BypassOnDisableMatrix(t *testing.T) {
 	cpProbes := []acProbe{
 		{"新建分发任务被拒", "POST", "/v1/distribution-tasks", cust, `{}`, "content.publish", 201},
 		{"提交分发任务被拒", "POST", "/v1/distribution-tasks/" + probeID + "/submit", cust, `{}`, "content.publish", 200},
-		{"分发任务列表 bypass", "GET", "/v1/distribution-tasks?page=1&page_size=20", cust, "", "", 200},
-		{"分发任务详情 bypass", "GET", "/v1/distribution-tasks/" + probeID, cust, "", "", 200},
-		{"分发任务修改 bypass", "PATCH", "/v1/distribution-tasks/" + probeID, cust, `{}`, "", 200},
-		{"分发归因 bypass", "GET", "/v1/distribution-tasks/" + probeID + "/attribution", cust, "", "", 200},
-		{"人工回填发布 bypass", "POST", "/v1/distribution-tasks/" + probeID + "/manual-publish", cust, `{}`, "", 200},
-		{"撤回分发任务 bypass", "POST", "/v1/distribution-tasks/" + probeID + "/withdraw", cust, `{}`, "", 200},
+		{"分发任务列表 bypass", "GET", "/v1/distribution-tasks?page=1&page_size=20", owner, "", "", 200},
+		{"分发任务详情 bypass", "GET", "/v1/distribution-tasks/" + probeID, owner, "", "", 200},
+		{"分发任务修改 bypass", "PATCH", "/v1/distribution-tasks/" + probeID, owner, `{}`, "", 200},
+		{"分发归因 bypass", "GET", "/v1/distribution-tasks/" + probeID + "/attribution", owner, "", "", 200},
+		{"人工回填发布 bypass", "POST", "/v1/distribution-tasks/" + probeID + "/manual-publish", owner, `{}`, "", 200},
+		{"撤回分发任务 bypass", "POST", "/v1/distribution-tasks/" + probeID + "/withdraw", owner, `{}`, "", 200},
 		{"管理端分发任务列表 bypass", "GET", "/v1/admin/distribution-tasks?page=1&page_size=20", admin, "", "", 200},
 		{"管理端通过分发任务 bypass", "POST", "/v1/admin/distribution-tasks/" + probeID + "/approve", admin, `{}`, "", 200},
 		{"管理端驳回分发任务 bypass", "POST", "/v1/admin/distribution-tasks/" + probeID + "/reject", admin, `{}`, "", 200},
@@ -184,9 +191,9 @@ func TestAC06_BypassOnDisableMatrix(t *testing.T) {
 	// ---- 7. channel.external 默认关闭：渠道账号绑定写被拒；查询/修改/吊销/登录/商户查询 bypass ----
 	// 注：渠道账号相关路由当前由 T05 开关守卫覆盖；渠道业务端点待 T10 交付（501 记 BLOCKED）。
 	ceProbes := []acProbe{
-		{"渠道账号列表 bypass", "GET", "/v1/channel-accounts?page=1&page_size=20", cust, "", "", 200},
-		{"渠道账号修改 bypass", "PATCH", "/v1/channel-accounts/" + probeID, cust, `{}`, "", 200},
-		{"渠道账号吊销 bypass", "POST", "/v1/channel-accounts/" + probeID + "/revoke", cust, `{}`, "", 200},
+		{"渠道账号列表 bypass", "GET", "/v1/channel-accounts?page=1&page_size=20", owner, "", "", 200},
+		{"渠道账号修改 bypass", "PATCH", "/v1/channel-accounts/" + probeID, owner, `{}`, "", 200},
+		{"渠道账号吊销 bypass", "POST", "/v1/channel-accounts/" + probeID + "/revoke", owner, `{}`, "", 200},
 		{"商户渠道账号列表 bypass", "GET", "/v1/merchant/channel-accounts?page=1&page_size=20", owner, "", "", 200},
 		{"渠道账号绑定被拒", "POST", "/v1/channel-accounts", cust, `{}`, "channel.external", 201},
 		{"商户渠道账号绑定被拒", "POST", "/v1/merchant/channel-accounts", owner, `{}`, "channel.external", 201},
@@ -226,10 +233,10 @@ func TestAC06_BypassOnDisableMatrix(t *testing.T) {
 	expectBlockedOr(t, w, http.StatusOK, "AC-06 管理端代理账本列表（T14 未交付）")
 	w = f.do("POST", "/v1/admin/agent-ledger/"+probeID+"/confirm", admin, `{}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-06 city_agent.enabled=false 时 POST /v1/admin/agent-ledger/:id/confirm 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-06 管理端代理账本确认（T14 未交付）")
+	expectHandlerReached(t, w, "AC-06 管理端代理账本确认（不存在账本）", http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
 	w = f.do("POST", "/v1/admin/agent-ledger/"+probeID+"/settle", admin, `{}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-06 city_agent.enabled=false 时 POST /v1/admin/agent-ledger/:id/settle 应 bypass")
-	expectBlockedOr(t, w, http.StatusOK, "AC-06 管理端代理账本结算（T14 未交付）")
+	expectHandlerReached(t, w, "AC-06 管理端代理账本结算（不存在账本）", http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
 
 	// 开启 city_agent.enabled 后：dashboard 放行到 handler（501），而 revenue/channel-accounts/distribution-tasks 因额外开关仍被拒。
 	f.setGlobalFlag("city_agent.enabled", true)
@@ -280,13 +287,13 @@ func TestAC06_BypassOnDisableMatrix(t *testing.T) {
 	for _, provider := range []string{"password", "wechat_miniapp", "wechat_mini", "mock", "", "PASSWORD"} {
 		w := f.do("POST", "/v1/auth/login", "", `{"provider":"`+provider+`","code":"TEST_CODE"}`, nil)
 		expectNotFeatureDisabled(t, w, "AC-06 login provider="+provider+" 为内置，不受 channel.external 限制")
-		expectBlockedOr(t, w, http.StatusOK, "AC-06 登录（T04 未交付）")
+		expectHandlerReached(t, w, "AC-06 login provider="+provider, http.StatusOK, http.StatusBadRequest, http.StatusUnauthorized)
 	}
 	// 开启 channel.external 后外部 provider 放行。
 	f.setGlobalFlag("channel.external", true)
 	w = f.do("POST", "/v1/auth/login", "", `{"provider":"douyin","code":"TEST_CODE"}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-06 channel.external=true 时 provider=douyin 放行")
-	expectBlockedOr(t, w, http.StatusOK, "AC-06 外部渠道登录（T04/T10 未交付）")
+	expectHandlerReached(t, w, "AC-06 外部渠道登录 provider=douyin", http.StatusOK, http.StatusBadRequest, http.StatusUnauthorized, http.StatusServiceUnavailable)
 	f.setGlobalFlag("channel.external", false)
 
 	// ---- 12. kill 后 bypass 仍生效（killed 与 enabled=false 同等处理） ----
@@ -603,8 +610,8 @@ func TestAC06_PilotWhitelist(t *testing.T) {
 	// 注：POST /v1/share-events 在 OpenAPI 中声明为 security: []（匿名公开操作），Auth 中间件不解析令牌，
 	// 因而白名单中间件拿不到会话而直接放行——这是当前实现的可观察行为，记录为观察项（OBS），不在此断言 403。
 	wShare := f.do("POST", "/v1/share-events", cust, `{}`, nil)
-	if wShare.Code != http.StatusForbidden && wShare.Code != http.StatusNotImplemented {
-		t.Errorf("AC-06 POST /v1/share-events 期望 403 或 501（公开操作未解析会话），got %d body=%s", wShare.Code, wShare.Body.String())
+	if wShare.Code != http.StatusForbidden && wShare.Code != http.StatusNotImplemented && wShare.Code != http.StatusBadRequest {
+		t.Errorf("AC-06 POST /v1/share-events 期望 403/400/501（公开操作未解析会话或参数校验拒绝），got %d body=%s", wShare.Code, wShare.Body.String())
 	}
 	t.Logf("OBS AC-06: POST /v1/share-events 为公开操作（security: []），携带顾客令牌时不触发白名单门禁，status=%d（若需对分享事件限流/归属用户需在 handler 内解析可选会话）", wShare.Code)
 
@@ -980,8 +987,8 @@ func TestAC06_ConcurrencyBusinessScenariosBlocked(t *testing.T) {
 	}
 	// 场次发布→顾客下单→核销→退款的完整链路当前无法执行（全部 501），记录阻塞原因。
 	w := f.do("POST", "/v1/merchant/sessions/"+probe+"/publish", owner, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-06 场次发布（T09 未交付）")
+	expectBlockedOr(t, w, http.StatusNotFound, "AC-06 场次发布（不存在场次）")
 	w = f.do("GET", "/v1/merchant/sessions/"+probe+"/prep-summary", owner, "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-06 备料汇总（T09 未交付）")
+	expectBlockedOr(t, w, http.StatusNotFound, "AC-06 备料汇总（不存在场次）")
 	t.Logf("BLOCKED AC-06 并发/一致性：库存扣减、时段占用、核销幂等、支付超时关闭 vs 回调成功、退款幂等、对账补偿等需在 T08/T09/T15 交付后补齐；当前仅验证 501 骨架并发稳定（无 5xx/死锁）")
 }

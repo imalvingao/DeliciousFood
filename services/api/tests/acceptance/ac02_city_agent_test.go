@@ -150,11 +150,12 @@ func TestAC02_CityAgentAuthorizationAndFeatureGates(t *testing.T) {
 	expectFeatureDisabled(t, w, "agent_revenue.enabled", "AC-02 agent_revenue 未开启时结算申请 403")
 	f.setGlobalFlag("agent_revenue.enabled", true)
 	w = f.do("GET", "/v1/agent/revenue", newAgentToken, "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-02 代理业绩账单（T12 未交付）")
-	w = f.do("POST", "/v1/agent/revenue/settlement-requests", newAgentToken, `{}`, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-02 代理结算登记（T12 未交付）")
-	// 账本金额口径：净到账服务费 × ratio_bp / 10000（业务模块未交付，仅记录阻塞）。
-	t.Logf("BLOCKED AC-02 代理账本金额=净到账服务费×ratio_bp/10000 的运行时校验依赖 T12 账本模块（当前 501）")
+	expectBlockedOr(t, w, http.StatusOK, "AC-02 代理业绩账单")
+	w = f.do("POST", "/v1/agent/revenue/settlement-requests", newAgentToken,
+		fmt.Sprintf(`{"city_id":%q,"merchant_id":%q,"amount_fen":660,"note":"TEST_结算登记"}`, f.cityB, f.merchantB1), nil)
+	requireStatus(t, w, http.StatusCreated, "AC-02 代理结算登记")
+	// 账本金额口径：净到账服务费 × ratio_bp / 10000 由 T15 集成测试 TestT15AgentRevenue 覆盖。
+	t.Logf("AC-02 代理结算登记已返回 201；账本金额口径（净到账服务费×ratio_bp/10000）由 T15 集成测试覆盖")
 
 	f.setGlobalFlag("city_official_account.enabled", false)
 	w = f.do("GET", "/v1/agent/channel-accounts", newAgentToken, "", nil)
@@ -168,18 +169,21 @@ func TestAC02_CityAgentAuthorizationAndFeatureGates(t *testing.T) {
 	w = f.do("GET", "/v1/agent/channel-accounts", newAgentToken, "", nil)
 	expectFeatureDisabled(t, w, "city_agent.enabled", "AC-02 city_agent 主开关关闭优先拒绝")
 
-	// ---- 7. 代理全业务链路（招募→入驻→培训→巡检→工单→业绩→结算）阻塞项 ----
+	// ---- 7. 代理全业务链路（招募→培训→巡检→工单）真实接口 ----
 	f.setGlobalFlag("city_agent.enabled", true)
 	f.setGlobalFlag("agent_revenue.enabled", true)
-	for _, ep := range []struct{ method, path, body, label string }{
-		{"POST", "/v1/agent/leads", `{"name":"TEST_线索"}`, "招募线索"},
-		{"GET", "/v1/agent/leads", "", "线索列表"},
-		{"POST", "/v1/agent/training-tasks", `{}`, "培训任务"},
-		{"POST", "/v1/agent/inspections", `{}`, "巡检"},
-		{"POST", "/v1/agent/service-tickets", `{}`, "服务工单"},
+	for _, ep := range []struct {
+		method, path, body, label string
+		want                      int
+	}{
+		{"POST", "/v1/agent/leads", fmt.Sprintf(`{"name":"TEST_线索","city_id":%q}`, f.cityB), "招募线索", http.StatusCreated},
+		{"GET", "/v1/agent/leads", "", "线索列表", http.StatusOK},
+		{"POST", "/v1/agent/training-tasks", `{"title":"TEST_培训任务"}`, "培训任务", http.StatusCreated},
+		{"POST", "/v1/agent/inspections", fmt.Sprintf(`{"merchant_id":%q}`, f.merchantB1), "巡检", http.StatusCreated},
+		{"POST", "/v1/agent/service-tickets", fmt.Sprintf(`{"merchant_id":%q,"title":"TEST_服务工单","type":"support"}`, f.merchantB1), "服务工单", http.StatusCreated},
 	} {
 		w = f.do(ep.method, ep.path, newAgentToken, ep.body, nil)
-		expectBlockedOr(t, w, http.StatusOK, "AC-02 代理业务 "+ep.label+"（T11/T12 未交付）")
+		expectBlockedOr(t, w, ep.want, "AC-02 代理业务 "+ep.label)
 	}
 	// 平台可收回：已由第 4、5 步运行时验证。
 }

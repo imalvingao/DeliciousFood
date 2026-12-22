@@ -74,8 +74,8 @@ func TestAC06_MigrationsUpDownUpAndSchemaGuards(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AC-06 读取迁移版本失败: %v", err)
 		}
-		if !ok || dirty || v != 2 {
-			t.Errorf("AC-06 up 后版本应为 2 且非 dirty，got version=%d dirty=%v ok=%v", v, dirty, ok)
+		if !ok || dirty || v != 9 {
+			t.Errorf("AC-06 up 后版本应为 9 且非 dirty，got version=%d dirty=%v ok=%v", v, dirty, ok)
 		}
 		// 幂等：再次 Up 不报错。
 		if err := m.Up(); err != nil {
@@ -290,13 +290,13 @@ func TestAC06_AuthzMatrixAndDenialOrder(t *testing.T) {
 	// 员工写场次（需 session.edit）→ 403；员工核销（trade.redeem 默认授予）→ 放行到 handler（501 骨架）。
 	w = f.do("POST", "/v1/merchant/sessions", f.tokens["staff"], `{}`, nil)
 	requireErrCode(t, w, http.StatusForbidden, "FORBIDDEN", "AC-06 员工开场次应 403（缺 session.edit）")
-	w = f.do("POST", "/v1/merchant/redemptions", f.tokens["staff"], `{"code":"TEST_REDEEM"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-06 员工核销（默认 trade.redeem 授权，T09 未交付）")
+	w = f.do("POST", "/v1/merchant/redemptions", f.tokens["staff"], `{"booking_no":"TEST_REDEEM"}`, nil)
+	expectHandlerReached(t, w, "AC-06 员工核销（默认 trade.redeem 授权，不存在的订单）", http.StatusOK, http.StatusNotFound)
 	if w.Code == http.StatusForbidden {
 		t.Errorf("AC-06 员工应具备默认 trade.redeem 权限，却被 403: %s", w.Body.String())
 	}
 	w = f.do("GET", "/v1/merchant/redemptions/lookup?code=TEST_REDEEM", f.tokens["staff"], "", nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-06 员工核销查询（默认 trade.redeem，T09 未交付）")
+	expectHandlerReached(t, w, "AC-06 员工核销查询（默认 trade.redeem，不存在的订单）", http.StatusOK, http.StatusNotFound)
 	// 员工访问 ownerOnly 的渠道账号接口 → 403。
 	w = f.do("POST", "/v1/merchant/channel-accounts", f.tokens["staff"], `{}`, nil)
 	requireErrCode(t, w, http.StatusForbidden, "FORBIDDEN", "AC-06 员工写渠道账号应 403（ownerOnly）")
@@ -310,9 +310,9 @@ func TestAC06_AuthzMatrixAndDenialOrder(t *testing.T) {
 	requireErrCode(t, w, http.StatusForbidden, "FORBIDDEN", "AC-06 商户老板改管理端商户应 403")
 	w = f.do("PATCH", "/v1/admin/merchants/"+f.merchantA1, admin, `{"description":"TEST_管理端备注"}`, nil)
 	requireStatus(t, w, http.StatusOK, "AC-06 管理员改商户应 200")
-	// 老板写本商户场次 → 放行到 501（trade.booking 默认开启）。
+	// 老板写本商户场次 → 放行到 handler 参数校验（trade.booking 默认开启）。
 	w = f.do("POST", "/v1/merchant/sessions", f.tokens["owner"], `{}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-06 老板开场次（T09 未交付）")
+	expectHandlerReached(t, w, "AC-06 老板开场次（{} 参数校验）", http.StatusOK, http.StatusBadRequest)
 	if w.Code == http.StatusForbidden {
 		t.Errorf("AC-06 老板写本商户场次不应被 403: %s", w.Body.String())
 	}
@@ -359,7 +359,7 @@ func TestAC06_AuthzMatrixAndDenialOrder(t *testing.T) {
 
 	// ---- 5. 非 /v1/admin|/v1/agent|/v1/merchant 前缀：仅要求已认证会话，不按角色拒绝 ----
 	w = f.do("POST", "/v1/bookings", f.tokens["customer"], `{"session_id":"`+acNewID(t)+`"}`, nil)
-	expectBlockedOr(t, w, http.StatusCreated, "AC-06 顾客下单（T08 未交付）")
+	expectHandlerReached(t, w, "AC-06 顾客下单（不完整/不存在场次）", http.StatusCreated, http.StatusBadRequest, http.StatusNotFound)
 	if w.Code == http.StatusForbidden {
 		t.Errorf("AC-06 顾客下单不应被 403: %s", w.Body.String())
 	}
@@ -498,9 +498,7 @@ func TestAC06_FeatureFlagLifecycle(t *testing.T) {
 	}
 	w = f.do("POST", "/v1/bookings", f.tokens["customer"], `{"session_id":"`+acNewID(t)+`"}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-06 回滚后 POST /v1/bookings 不再被开关拒绝")
-	if !expectBlockedOr(t, w, http.StatusCreated, "AC-06 回滚后下单（T08 未交付）") && w.Code == http.StatusForbidden {
-		t.Errorf("AC-06 回滚后 POST /v1/bookings 仍被 403: %s", w.Body.String())
-	}
+	expectHandlerReached(t, w, "AC-06 回滚后下单（不完整/不存在场次）", http.StatusCreated, http.StatusBadRequest, http.StatusNotFound)
 	// 回滚审计 + 历史 rollback 记录。
 	rbAudit := f.findAudit("action = ? AND target_id = ?", "feature_flag.rollback", killResp.ID)
 	if acDecodeAuditAfter(t, rbAudit)["version"] != float64(3) {
@@ -595,7 +593,7 @@ func TestAC06_FeatureFlagLifecycle(t *testing.T) {
 		t.Errorf("AC-06 merchant 级恢复后 version 应为 2")
 	}
 	w = f.do("POST", "/v1/merchant/sessions", f.tokens["owner"], `{}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-06 恢复后老板开场次（T09 未交付）")
+	expectHandlerReached(t, w, "AC-06 恢复后老板开场次（{} 参数校验）", http.StatusOK, http.StatusBadRequest)
 	if w.Code == http.StatusForbidden {
 		t.Errorf("AC-06 merchant 级恢复后仍被开关拒绝: %s", w.Body.String())
 	}
@@ -647,9 +645,13 @@ func TestAC06_FeatureFlagLifecycle(t *testing.T) {
 	if n := acCountRows(t, gdb, "feature_flag", "id = ? AND killed = 1 AND enabled = 0", killNew.ID); n != 1 {
 		t.Errorf("AC-06 kill 新建行 DB 状态不符")
 	}
-	// 该行无 before 快照：任何 rollback 都会 404（不存在版本 2）或 409。
-	w = f.do("POST", "/v1/admin/feature-flags/"+killNew.ID+"/rollback", admin, `{"version":1}`, nil)
-	requireErrCode(t, w, http.StatusConflict, "CONFLICT", "AC-06 对隐式创建行回滚应 409（无 before）")
+	// 隐式创建行的 kill 历史记录了注册表默认状态作为 before，回滚 version=1 可恢复到默认（enabled=true, v2）。
+	w = f.do("POST", "/v1/admin/feature-flags/"+killNew.ID+"/rollback", admin, `{"version":1,"reason":"TEST_恢复默认"}`, nil)
+	requireStatus(t, w, http.StatusOK, "AC-06 对隐式创建行回滚到默认状态")
+	rbNew := acDecodeFlag(t, w)
+	if !rbNew.Enabled || rbNew.Killed || rbNew.Version != 2 {
+		t.Errorf("AC-06 隐式创建行回滚后应 enabled=true/killed=false/version=2: %+v", rbNew)
+	}
 
 	// ---- 6. 审计覆盖：update/kill/rollback 均有记录 ----
 	if n := f.countAudit("feature_flag.kill", f.adminID); n < 2 {

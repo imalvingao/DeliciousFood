@@ -120,6 +120,10 @@ func TestAC12_ShareAttributionAndIdentity(t *testing.T) {
 		if w.Code == http.StatusNotImplemented {
 			acBlockedCount++
 			t.Logf("BLOCKED AC-12 微信类身份绑定 %s（T06 未交付）: body=%s", p, w.Body.String())
+		} else if w.Code == http.StatusServiceUnavailable {
+			if code, _ := acDecodeErr(t, w); code != "CHANNEL_UNAUTHORIZED" {
+				t.Errorf("AC-12 微信类身份绑定 %s 503 code=%q，期望 CHANNEL_UNAUTHORIZED", p, code)
+			}
 		} else if w.Code != http.StatusBadRequest && w.Code != http.StatusUnauthorized {
 			t.Errorf("AC-12 微信类身份绑定 %s 意外状态=%d body=%s", p, w.Code, w.Body.String())
 		}

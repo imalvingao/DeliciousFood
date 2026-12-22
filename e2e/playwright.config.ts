@@ -24,11 +24,15 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
+  // 串行执行：E2E 会临时切换平台开关（测试结束恢复）并受登录限流 10 次/分钟/IP 约束。
+  workers: 1,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: [['list'], ['html', { outputFolder: './playwright-report', open: 'never' }]],
   outputDir: './test-results',
   use: {
+    // 使用完整 Chromium（新 headless 模式），不依赖单独的 chromium-headless-shell 包。
+    channel: 'chromium',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',

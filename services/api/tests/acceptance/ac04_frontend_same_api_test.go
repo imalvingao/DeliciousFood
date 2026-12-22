@@ -145,7 +145,7 @@ func TestAC04_MultiClientSameAPIAndCapabilityDrivenUI(t *testing.T) {
 			t.Fatalf("AC-04 %s 产品名称占位应为“夜宵共创”", strings.Join(p, "/"))
 		}
 	}
-	adminHome := mustReadRepoFile(t, "apps", "admin-web", "src", "pages", "Home.tsx")
+	adminHome := mustReadRepoFile(t, "apps", "admin-web", "src", "pages", "Dashboard.tsx")
 	if !strings.Contains(adminHome, "SAAS_DAY_FEE_FEN") {
 		t.Fatalf("AC-04 admin-web 首页应展示 6.60 元/有效营业日（来自 SAAS_DAY_FEE_FEN）")
 	}
@@ -156,8 +156,18 @@ func TestAC04_MultiClientSameAPIAndCapabilityDrivenUI(t *testing.T) {
 		{"services", "api", "openapi", "openapi.yaml"},
 	} {
 		src := mustReadRepoFile(t, p...)
+		// 忽略纯注释行（如“不含已作废的 9.9 元口径”的说明），只检查可执行内容/配置值。
+		var effective []string
+		for _, line := range strings.Split(src, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*") || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			effective = append(effective, line)
+		}
+		effectiveSrc := strings.Join(effective, "\n")
 		for _, old := range []string{"9.9 元", "9.9元", "990 分", "990分", "首期免费"} {
-			if strings.Contains(src, old) {
+			if strings.Contains(effectiveSrc, old) {
 				t.Fatalf("AC-04 %s 含旧口径 %q，不得作为断言", strings.Join(p, "/"), old)
 			}
 		}
@@ -215,14 +225,15 @@ func TestAC04_MultiClientSameAPIAndCapabilityDrivenUI(t *testing.T) {
 	expectFeatureDisabled(t, w, "channel.external", "AC-04 channel.external=false 时抖音登录 403（不虚假展示）")
 	w = f.do("POST", "/v1/auth/login", "", `{"provider":"password","username":"TEST_platform_admin","password":"TEST_Wrong#Passw0rd"}`, nil)
 	expectNotFeatureDisabled(t, w, "AC-04 内置 password 登录不受 channel.external 影响")
-	expectBlockedOr(t, w, http.StatusOK, "AC-04 密码登录（T06 未交付）")
-	w = f.do("POST", "/v1/auth/login", "", `{"provider":"wechat_mini","code":"TEST_dummy_code"}`, nil)
-	expectNotFeatureDisabled(t, w, "AC-04 内置 wechat_mini 登录不受 channel.external 影响")
-	expectBlockedOr(t, w, http.StatusOK, "AC-04 微信小程序登录（T06 未交付）")
-	// 打开 channel.external → 抖音登录放行到骨架（501），仍需 provider 实现与配置。
+	requireErrCode(t, w, http.StatusUnauthorized, "UNAUTHENTICATED", "AC-04 密码登录（错误凭证应 401）")
+	w = f.do("POST", "/v1/auth/login", "", `{"provider":"wechat_miniapp","code":"TEST_dummy_code"}`, nil)
+	expectNotFeatureDisabled(t, w, "AC-04 内置 wechat_miniapp 登录不受 channel.external 影响")
+	expectHandlerReached(t, w, "AC-04 微信小程序登录（参数校验/渠道响应）", http.StatusOK, http.StatusBadRequest, http.StatusUnauthorized, http.StatusServiceUnavailable)
+	// 打开 channel.external → 抖音登录放行到 handler（当前 provider 未实现/参数校验拒绝，记录观察项）。
 	f.setGlobalFlag("channel.external", true)
 	w = f.do("POST", "/v1/auth/login", "", `{"provider":"douyin","code":"TEST_dummy_code","app_id":"TEST_app"}`, nil)
-	expectBlockedOr(t, w, http.StatusOK, "AC-04 channel.external=true 时抖音登录（T18/T06 未交付）")
+	expectNotFeatureDisabled(t, w, "AC-04 channel.external=true 时抖音登录放行")
+	expectHandlerReached(t, w, "AC-04 channel.external=true 时抖音登录（provider 未支持/参数校验）", http.StatusOK, http.StatusBadRequest, http.StatusUnauthorized, http.StatusServiceUnavailable)
 
 	// ---- 6. 运行时：未登录访问受保护接口统一 401 UNAUTHENTICATED（多端统一错误处理依据） ----
 	w = f.do("GET", "/v1/auth/me", "", "", nil)
