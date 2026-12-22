@@ -43,7 +43,9 @@ func run() error {
 
 	var gdb *gorm.DB
 	if cfg.DatabaseURL != "" {
-		gdb, err = db.Open(cfg.DatabaseURL, db.DefaultOptions())
+		dbOpts := db.DefaultOptions()
+		dbOpts.Logger = logger
+		gdb, err = db.Open(cfg.DatabaseURL, dbOpts)
 		if err != nil {
 			// 启动时不因 DB 暂时不可用而退出：/healthz 仍可用，/readyz 返回 503。
 			logger.Warn("db_open_failed", slog.String("error", err.Error()))

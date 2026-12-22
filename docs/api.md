@@ -81,7 +81,8 @@
   - 令牌为不透明令牌，服务端仅保存 `SHA-256 hex(token)`；
   - 查询 `auth_session`：`token_hash` 匹配、`revoked_at IS NULL` 且 `expires_at > now`，否则 401 `UNAUTHENTICATED`（`令牌无效或已过期`）；
   - 再查 `user`：不存在或 `status != active`（含已冻结）返回 401 `UNAUTHENTICATED`（`登录状态已失效`）；冻结用户时（`POST /v1/admin/users/{id}/freeze`）撤销该用户全部活跃 session，会话立即失效；
-  - 角色取自 `role_grant` 活跃授权（去重），末尾追加 `customer`，写入 `Session{UserID, Roles, TokenID}`。
+  - 角色取自 `role_grant` 活跃授权（去重），末尾追加 `customer`，写入 `Session{UserID, Roles, TokenID}`；
+  - **滑动续期（T06）**：每次成功解析将 `last_seen_at = now`、`expires_at = now + 30 天`（`TouchSession`），无独立 `/v1/auth/refresh` 接口。
 - 会话上下文：`Session{UserID, Roles, TokenID}`，通过 `SessionFrom(c)` 获取；角色守卫 `RequireRoles(...)` / `RequireRole(...)`：无会话 401 `UNAUTHENTICATED`，角色不匹配 403 `FORBIDDEN`。
 - 日志中 `user_id` 仅输出 `HashUserID`（SHA-256 前 12 位十六进制），不记录令牌原文。
 
@@ -183,8 +184,8 @@
   - `GET /v1/admin/feature-flags?scope_type=&scope_id=`：列表；`scope_type` 支持 `global`（映射 DB `platform`）/`city`/`merchant`；
   - `PUT /v1/admin/feature-flags`：写入开关，`FeatureFlagUpdateRequest` 必填 `feature_key`（17 个规范键之一）、`scope_type`（`global|city|merchant`；`global` 时 `scope_id` 必须为空，`city`/`merchant` 必须提供且 ≤26 字符并与目标存在性校验）、`enabled`；可选 `value_json`（对象）、`reason`（≤255 字符）。首次写入 `version=1`，更新 `version+1`（作用域内单调递增）；`value_json` 未传时清空配置。输出 `FeatureFlag`（`scope_type` 以 API 值 `global` 返回；`value_json` 省略空值）；历史动作 `update`，审计动作 `feature_flag.update`（`before_json`/`after_json` 为开关状态对象 `{enabled, killed, config_json, version}`）；
   - `GET /v1/admin/feature-flags/history?page=&page_size=&scope_type=&scope_id=&feature_key=`：变更历史分页（`FeatureFlagHistory`，含 `action ∈ {update, kill, rollback}`、`before_json`、`after_json`、`config_version`、`actor_id`、`reason`）；
-  - `POST /v1/admin/feature-flags/kill`：紧急关闭，必填 `feature_key`，可选 `reason`；在 `platform` 作用域写入 `killed=true`（新建 `enabled=false, killed=true` 或保留原 `enabled` 置 `killed=true`，版本 +1）；历史动作 `kill`，审计动作 `feature_flag.kill`（`scope=platform`）；`killed=true` 在所有作用域最高优先；
-  - `POST /v1/admin/feature-flags/{id}/rollback`：回滚到指定版本，必填 `version`（≥1），可选 `reason`；**回滚 = 以目标 `config_version` 的 `before_json` 恢复旧值并写入新版本**（`version+1`），不修改历史记录；目标版本无 `before_json` 返回 409 `CONFLICT`，开关/版本不存在返回 404 `NOT_FOUND`；历史动作 `rollback`，审计动作 `feature_flag.rollback`。
+  - `POST /v1/admin/feature-flags/kill`：紧急关闭，必填 `feature_key`，可选 `reason`；在 `platform` 作用域写入 `killed=true`（新建 `enabled=false, killed=true` 或保留原 `enabled` 置 `killed=true`，版本 +1）；新建时 `before_json` 记录该键的注册表默认状态（`enabled=FeatureFlag.DefaultValue(key), killed=false`），使 rollback 可恢复默认行为；历史动作 `kill`，审计动作 `feature_flag.kill`（`scope=platform`）；`killed=true` 在所有作用域最高优先；
+  - `POST /v1/admin/feature-flags/{id}/rollback`：回滚到指定版本，必填 `version`（≥1），可选 `reason`；**回滚 = 以目标 `config_version` 的 `before_json` 恢复旧值并写入新版本**（`version+1`），不修改历史记录；紧急关闭后可传 kill 返回的 `version` 恢复关闭前状态/默认值（响应 `enabled=true, version+1`，DB `killed=0`）；目标版本无 `before_json` 返回 409 `CONFLICT`，开关/版本不存在返回 404 `NOT_FOUND`；历史动作 `rollback`，审计动作 `feature_flag.rollback`。
 - 所有开关写操作在写事务内对 `(scope_type, scope_id, feature_key)` 加行锁（`SELECT ... FOR UPDATE`）并对 MySQL 死锁/锁等待超时（1213/1205）做有限重试，并发切换不产生中间态错误（唯一行、版本连续）。
 
 ### 3.3 试点白名单（Pilot Whitelist）

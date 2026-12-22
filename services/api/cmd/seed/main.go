@@ -3,7 +3,7 @@
 // 用法：
 //
 //	go run ./cmd/seed                 # 生产种子（默认）
-//	go run ./cmd/seed --prod          # 生产种子：1 平台 1 城市 1 商户 + 平台运营 + 商户管理员 + 首期开关；不创建 agent
+//	go run ./cmd/seed --prod          # 生产种子：1 平台 1 城市 1 商户 + 平台运营 + 商户管理员 + 首期开关 + 660 分费率 v1 + 城市/商户白名单；不创建 agent
 //	go run ./cmd/seed --test          # 测试种子：仅创建 TEST_ 前缀隔离数据（TEST_ 平台/TEST_CITY/TEST_MERCHANT）
 //	go run ./cmd/seed --env=test      # 等价于 --test（--env=prod 等价于 --prod）
 //
@@ -13,7 +13,8 @@
 //     以 bcrypt(cost=12) 哈希写入 user_identity.credential_json，明文不打印、不记日志；
 //     对应身份已存在时不再需要密码（幂等，不回写密码）；
 //   - 重复执行幂等：已存在记录保持不变，仅输出新建/已存在计数；
-//   - 首期计费口径以已确认裁决为准（660 分/有效营业日，fee_type=saas_day_fee，billing.saas_fee=true）。
+//   - 首期计费口径以已确认裁决为准（660 分/有效营业日，fee_type=saas_day_fee，billing.saas_fee=true）；
+//     生产种子同时创建 active v1 tariff_version 与城市/商户 pilot_whitelist（测试种子不创建）。
 package main
 
 import (
@@ -36,7 +37,7 @@ func main() {
 func run(args []string, getenv func(string) string) int {
 	fs := flag.NewFlagSet("seed", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	prod := fs.Bool("prod", false, "生产种子（1 平台 1 城市 1 商户 + 平台运营 + 商户管理员 + 首期开关）")
+	prod := fs.Bool("prod", false, "生产种子（1 平台 1 城市 1 商户 + 平台运营 + 商户管理员 + 首期开关 + 费率 v1 + 白名单）")
 	testSeed := fs.Bool("test", false, "测试种子（仅创建 TEST_ 前缀隔离数据，不写生产种子）")
 	envFlag := fs.String("env", "", "运行模式：prod|test（等价于 --prod/--test）")
 	if err := fs.Parse(args); err != nil {

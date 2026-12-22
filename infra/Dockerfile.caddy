@@ -1,0 +1,13 @@
+# syntax=docker/dockerfile:1
+# 边缘反向代理镜像：官方 Caddy 2.8（自动 HTTPS / 内部 CA）+ curl（用于容器健康检查与冒烟脚本）。
+# Caddyfile 通过 compose 只读挂载到 /etc/caddy/Caddyfile，修改路由无需重建镜像。
+# 构建上下文为仓库根目录：docker build -f infra/Dockerfile.caddy -t deliciousfood-caddy:local .
+
+FROM caddy:2.8-alpine
+
+RUN apk add --no-cache curl
+
+# Caddyfile 由 infra/docker-compose.prod.yml 挂载；此处 COPY 一份作为独立运行镜像时的默认配置。
+COPY infra/Caddyfile /etc/caddy/Caddyfile
+
+EXPOSE 80 443

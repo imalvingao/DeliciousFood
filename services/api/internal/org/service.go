@@ -1554,6 +1554,10 @@ func (s *service) KillFlag(ctx context.Context, actor Actor, key, reason string)
 		var beforeState *flagState
 		var flag *FeatureFlag
 		if cur == nil {
+			// 首次 kill（此前无平台开关行）时记录该键的注册表默认状态为 before，
+			// 使 RollbackFlag 可恢复到默认行为（否则新建的 kill 记录无 before 快照无法回滚）。
+			def := featureflag.DefaultValue(key)
+			beforeState = &flagState{Enabled: def, Killed: false, ConfigJSON: map[string]any{}, Version: 0}
 			flag = &FeatureFlag{
 				ID:            idgen.NewAt(now, nil),
 				ScopeType:     ScopePlatform,

@@ -21,6 +21,7 @@ apps/miniapp/.swc/
 infra/.env
 infra/.env.*
 !infra/.env.example
+!infra/.env.prod.example
 *.pem
 *.key
 

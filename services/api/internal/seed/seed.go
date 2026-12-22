@@ -4,7 +4,9 @@
 //   - 按自然键幂等 upsert：已存在的记录保持不变（不回写密码/状态/开关值，避免覆盖运营配置）；
 //   - 生产种子（ModeProd）恰为：1 平台、1 城市（code 默认 CITY001，可用 SEED_CITY_CODE 覆盖）、
 //     1 商户（owner 为商户管理员）、平台运营（platform_admin）、商户管理员（merchant_owner）、
-//     各 1 条 provider=password 的 user_identity、6 个首期平台级 feature_flag；不创建任何 agent；
+//     各 1 条 provider=password 的 user_identity、6 个首期平台级 feature_flag；
+//     1 条首期费率 tariff_version（saas_day_fee / 660 分 / v1 / active）；
+//     首期试点白名单 pilot_whitelist（city 与 merchant 各 1 条 active）；不创建任何 agent；
 //     禁止任何 TEST_ 前缀数据；
 //   - 测试种子（ModeTest）仅创建 TEST_ 前缀的隔离数据（TEST_ 平台 / TEST_CITY / TEST_MERCHANT /
 //     TEST_ 前缀用户与授权），不写生产数据；平台级 feature_flag 的 scope_id 固定为空串、无法按平台隔离，
@@ -62,6 +64,15 @@ const (
 	// DefaultBusinessDayCutoffHours 是营业日切换小时默认值（06:00 切日）。
 	DefaultBusinessDayCutoffHours = 6
 
+	// FeeTypeSaaSDayFee 是首期 SaaS 日费计费类型（与 billing 模块 CHECK 约束一致）。
+	FeeTypeSaaSDayFee = "saas_day_fee"
+	// DefaultSaaSDayFeeFen 是首期 SaaS 日费（6.6 元/有效营业日 = 660 分，已确认口径）。
+	DefaultSaaSDayFeeFen = 660
+	// DefaultTariffVersion 是生产种子写入的费率版本号。
+	DefaultTariffVersion = 1
+	// DefaultPilotWhitelistNote 是首期试点白名单备注。
+	DefaultPilotWhitelistNote = "首期试点（生产种子）"
+
 	// TestPrefix 是测试数据统一前缀（TEST_ 隔离）。
 	TestPrefix = "TEST_"
 	// TestCityCode 是测试种子城市编码。
@@ -101,13 +112,18 @@ const (
 	EntityUserIdentity = "user_identity"
 	EntityRoleGrant    = "role_grant"
 	EntityFeatureFlag  = "feature_flag"
-	EntityAgent        = "agent"
+	// EntityTariffVersion 是首期费率版本（T15 / T22）。
+	EntityTariffVersion = "tariff_version"
+	// EntityPilotWhitelist 是首期试点白名单（T05 / T22）。
+	EntityPilotWhitelist = "pilot_whitelist"
+	EntityAgent          = "agent"
 )
 
 // EntityOrder 是 Result 输出的实体顺序。
 var EntityOrder = []string{
 	EntityPlatform, EntityCity, EntityMerchant, EntityUser,
-	EntityUserIdentity, EntityRoleGrant, EntityFeatureFlag, EntityAgent,
+	EntityUserIdentity, EntityRoleGrant, EntityFeatureFlag,
+	EntityTariffVersion, EntityPilotWhitelist, EntityAgent,
 }
 
 // defaultMerchantOwnerPermissions 与 user 模块商户所有者默认权限一致（session.edit/trade.redeem/content.publish）。
@@ -336,6 +352,17 @@ func (s *seeder) run() error {
 				return err
 			}
 		}
+		// 首期费率：660 分/有效营业日（fee_type=saas_day_fee，version=1，active）。
+		if err := s.ensureTariff(platformID); err != nil {
+			return err
+		}
+		// 首期试点白名单：放行首期城市与首期商户入口（pilot.whitelist_only=true 时生效）。
+		if err := s.ensurePilotWhitelist("city", cityID, DefaultPilotWhitelistNote); err != nil {
+			return err
+		}
+		if err := s.ensurePilotWhitelist("merchant", merchantID, DefaultPilotWhitelistNote); err != nil {
+			return err
+		}
 	}
 
 	s.res.PlatformID = platformID
@@ -540,6 +567,60 @@ func (s *seeder) ensureFlag(scopeType, scopeID, key string, enabled bool) error 
 		return fmt.Errorf("seed: 创建功能开关 %s 失败: %w", key, err)
 	}
 	s.count(EntityFeatureFlag, true)
+	return nil
+}
+
+// ensureTariff 以 (platform_id, fee_type, version) 为自然键幂等创建首期费率版本。
+// 已存在记录保持不变（不回写运营调整后的费率/状态）。
+func (s *seeder) ensureTariff(platformID string) error {
+	var row idRow
+	res := s.tx.Raw(
+		"SELECT `id` FROM `tariff_version` WHERE `platform_id` = ? AND `fee_type` = ? AND `version` = ? FOR UPDATE",
+		platformID, FeeTypeSaaSDayFee, DefaultTariffVersion,
+	).Scan(&row)
+	if res.Error != nil {
+		return fmt.Errorf("seed: 查询费率版本失败: %w", res.Error)
+	}
+	if res.RowsAffected > 0 && row.ID != "" {
+		s.count(EntityTariffVersion, false)
+		return nil
+	}
+	id := idgen.NewAt(s.now, nil)
+	if err := s.tx.Exec(
+		"INSERT INTO `tariff_version` (`id`, `platform_id`, `fee_type`, `version`, `amount_fen`, `ratio_bp`, `effective_from`, `effective_to`, `status`, `created_at`, `updated_at`) "+
+			"VALUES (?, ?, ?, ?, ?, 0, ?, NULL, 'active', ?, ?)",
+		id, platformID, FeeTypeSaaSDayFee, DefaultTariffVersion, DefaultSaaSDayFeeFen, s.now, s.now, s.now,
+	).Error; err != nil {
+		return fmt.Errorf("seed: 创建费率版本失败: %w", err)
+	}
+	s.count(EntityTariffVersion, true)
+	return nil
+}
+
+// ensurePilotWhitelist 以 (scope_type, scope_id) 为自然键幂等创建试点白名单条目。
+// 已存在记录保持不变（不回写运营停用后的状态）。
+func (s *seeder) ensurePilotWhitelist(scopeType, scopeID, note string) error {
+	var row idRow
+	res := s.tx.Raw(
+		"SELECT `id` FROM `pilot_whitelist` WHERE `scope_type` = ? AND `scope_id` = ? FOR UPDATE",
+		scopeType, scopeID,
+	).Scan(&row)
+	if res.Error != nil {
+		return fmt.Errorf("seed: 查询试点白名单失败: %w", res.Error)
+	}
+	if res.RowsAffected > 0 && row.ID != "" {
+		s.count(EntityPilotWhitelist, false)
+		return nil
+	}
+	id := idgen.NewAt(s.now, nil)
+	if err := s.tx.Exec(
+		"INSERT INTO `pilot_whitelist` (`id`, `scope_type`, `scope_id`, `status`, `enabled`, `expires_at`, `note`, `added_by`, `created_at`, `updated_at`) "+
+			"VALUES (?, ?, ?, 'active', 1, NULL, ?, NULL, ?, ?)",
+		id, scopeType, scopeID, note, s.now, s.now,
+	).Error; err != nil {
+		return fmt.Errorf("seed: 创建试点白名单 %s/%s 失败: %w", scopeType, scopeID, err)
+	}
+	s.count(EntityPilotWhitelist, true)
 	return nil
 }
 

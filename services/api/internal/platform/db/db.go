@@ -4,6 +4,8 @@ package db
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"os"
 	"time"
 
 	"gorm.io/driver/mysql"
@@ -16,6 +18,9 @@ type Options struct {
 	MaxOpenConns    int
 	MaxIdleConns    int
 	ConnMaxLifetime time.Duration
+	// Logger 是应用统一的结构化日志器（slog JSON）；为空时回退到 os.Stdout 的 slog JSON（Warn 级别），
+	// 保证 GORM/数据库日志不会以默认纯文本/ANSI 形式污染容器 stdout。
+	Logger *slog.Logger
 }
 
 // DefaultOptions 返回默认连接池配置。
@@ -34,7 +39,7 @@ func Open(dsn string, opts Options) (*gorm.DB, error) {
 		return nil, fmt.Errorf("db: DATABASE_URL 为空")
 	}
 	gdb, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
-		Logger:                 logger.Default.LogMode(logger.Warn),
+		Logger:                 newGORMLogger(opts.Logger),
 		SkipDefaultTransaction: true,
 		NowFunc:                func() time.Time { return time.Now().UTC() },
 	})
@@ -52,6 +57,24 @@ func Open(dsn string, opts Options) (*gorm.DB, error) {
 	sqlDB.SetMaxIdleConns(opts.MaxIdleConns)
 	sqlDB.SetConnMaxLifetime(opts.ConnMaxLifetime)
 	return gdb, nil
+}
+
+// newGORMLogger 将 GORM 数据库日志接入 slog JSON（架构 §6.1/§8.1）：
+//   - 禁用 ANSI/纯文本默认 logger，所有输出均为结构化 JSON；
+//   - 使用参数化 SQL（不把查询参数值写入日志，降低 PII/令牌泄漏风险）；
+//   - 预期未命中（record not found）保留为 JSON 错误日志，便于与业务侧日志统一采集；
+//   - 慢查询阈值 200ms 及以上以 JSON WARN 输出。
+func newGORMLogger(lg *slog.Logger) logger.Interface {
+	if lg == nil {
+		lg = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	}
+	return logger.NewSlogLogger(lg, logger.Config{
+		SlowThreshold:             200 * time.Millisecond,
+		LogLevel:                  logger.Warn,
+		Colorful:                  false,
+		IgnoreRecordNotFoundError: false,
+		ParameterizedQueries:      true,
+	})
 }
 
 // Ping 在超时内 ping 数据库，用于 /readyz 与启动检查。
