@@ -9,7 +9,10 @@ import (
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 )
 
-const ctxSession = "multica.session"
+const (
+	ctxSession      = "multica.session"
+	ctxAuthResolver = "multica.auth_resolver"
+)
 
 // Session 是认证中间件解析出的会话上下文（token → user + 角色；完整校验由 T06 接入）。
 type Session struct {
@@ -65,6 +68,31 @@ func SessionFrom(c *gin.Context) (*Session, bool) {
 	return nil, false
 }
 
+// OptionalSession 返回当前请求的可选会话：公开端点若携带了合法 Bearer 令牌，则解析出会话；
+// 未携带、令牌非法或路由未经过认证中间件时返回 (nil, false)，不产生 401/403。
+func OptionalSession(c *gin.Context) (*Session, bool) {
+	if sess, ok := SessionFrom(c); ok {
+		return sess, true
+	}
+	v, ok := c.Get(ctxAuthResolver)
+	if !ok {
+		return nil, false
+	}
+	resolver, _ := v.(TokenResolver)
+	if resolver == nil {
+		return nil, false
+	}
+	token, ok := bearerToken(c.GetHeader("Authorization"))
+	if !ok {
+		return nil, false
+	}
+	sess, err := resolver.Resolve(c.Request.Context(), token)
+	if err != nil || sess == nil || sess.UserID == "" {
+		return nil, false
+	}
+	return sess, true
+}
+
 // bearerToken 解析 Authorization: Bearer <token>（scheme 大小写不敏感）。
 func bearerToken(header string) (string, bool) {
 	header = strings.TrimSpace(header)
@@ -90,6 +118,8 @@ func Auth(resolver TokenResolver) gin.HandlerFunc {
 		resolver = placeholderTokenResolver{}
 	}
 	return func(c *gin.Context) {
+		// 记录解析器以便公开路由通过 OptionalSession 读取可选会话。
+		c.Set(ctxAuthResolver, resolver)
 		route := c.FullPath()
 		key := c.Request.Method + " " + route
 		if route == "" {

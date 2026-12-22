@@ -31,6 +31,7 @@ import (
 
 const (
 	ctxAuthzDecision = "multica.authz.decision"
+	ctxFeatureEval   = "multica.feature.eval"
 	// 审计 target_id 列宽 64。
 	auditTargetMaxLen = 64
 )
@@ -318,6 +319,8 @@ func FeatureGuard(resolver *featureflag.Resolver, gdb *gorm.DB) gin.HandlerFunc 
 		dynKey := dynamicFeatureKey(c, policy.Dynamic)
 		ev := policy.Evaluate(c.Request.Context(), resolver, scope, dynKey)
 		if ev.Allowed {
+			evCopy := ev
+			c.Set(ctxFeatureEval, &evCopy)
 			c.Next()
 			return
 		}
@@ -348,6 +351,29 @@ func FeatureGuard(resolver *featureflag.Resolver, gdb *gorm.DB) gin.HandlerFunc 
 		})
 		respondError(c, apperr.FeatureDisabled(ev.DeniedKey, ""))
 	}
+}
+
+// FeatureEvaluationFrom 返回 FeatureGuard 写入的功能开关判定结果。
+func FeatureEvaluationFrom(c *gin.Context) (*featureflag.Evaluation, bool) {
+	if c == nil {
+		return nil, false
+	}
+	if v, ok := c.Get(ctxFeatureEval); ok {
+		if ev, ok := v.(*featureflag.Evaluation); ok && ev != nil {
+			return ev, true
+		}
+	}
+	return nil, false
+}
+
+// TrialNoPaymentFrom 判断本次请求是否按“无款试预约”例外放行
+// （trade.payment=false 且 booking.trial_no_payment=true）。
+func TrialNoPaymentFrom(c *gin.Context) bool {
+	ev, ok := FeatureEvaluationFrom(c)
+	if !ok || ev == nil {
+		return false
+	}
+	return ev.TrialNoPayment
 }
 
 func auditScope(sc featureflag.Scope) (scopeType, scopeID string) {

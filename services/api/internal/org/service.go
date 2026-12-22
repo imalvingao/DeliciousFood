@@ -834,7 +834,9 @@ func (s *service) TransferMerchantCity(ctx context.Context, actor Actor, merchan
 			return dberr.Map(err, "", "")
 		}
 		covered := false
+		var prevBindingSnapshot map[string]any
 		if active != nil {
+			prevBindingSnapshot = bindingSnapshot(active)
 			covered, err = s.repo.HasActiveAgentCity(ctx, active.AgentID, city.ID, now)
 			if err != nil {
 				return dberr.Map(err, "", "")
@@ -847,11 +849,14 @@ func (s *service) TransferMerchantCity(ctx context.Context, actor Actor, merchan
 		}
 		if active != nil && !covered {
 			next.AgentID = nil
+		} else if active != nil && covered {
+			next.AgentID = strPtr(active.AgentID)
 		}
 		// 再更新 merchant.city_id（满足有效绑定表的复合外键 (merchant_id, active_city_id)）。
 		if err := s.repo.UpdateMerchant(ctx, &next); err != nil {
 			return dberr.Map(err, "", "关联资源不存在或归属不一致")
 		}
+		var newBindingSnapshot map[string]any
 		if active != nil && covered {
 			// 代理覆盖新城市：按架构 §4.5 以 valid_from=now 建立新绑定。
 			nb := &MerchantAgentBinding{
@@ -870,11 +875,25 @@ func (s *service) TransferMerchantCity(ctx context.Context, actor Actor, merchan
 			if err := s.repo.CreateBinding(ctx, nb); err != nil {
 				return dberr.Map(err, "商户已存在有效代理绑定", "关联资源不存在或归属不一致")
 			}
+			newBindingSnapshot = bindingSnapshot(nb)
 		}
 		after := merchantSnapshot(&next)
 		if reason != "" {
 			after["reason"] = reason
 		}
+		// 审批记录（无独立实体表）：以审计快照固化审批人、审批时间、原因与请求 ID，
+		// 同时记录迁移前后绑定快照，供追溯历史归属。
+		after["approval"] = map[string]any{
+			"approved_by":   actor.ID,
+			"approved_role": actor.Role,
+			"approved_at":   now,
+			"reason":        reason,
+			"request_id":    actor.RequestID,
+		}
+		after["previous_binding"] = prevBindingSnapshot
+		after["new_binding"] = newBindingSnapshot
+		after["agent_covered_new_city"] = covered
+		after["historical_city_preserved"] = true
 		ev := actor.event(EntityMerchant, next.ID, "merchant.transfer_city", EntityMerchant, next.ID, before, after)
 		if err := audit.Record(ctx, tx, ev); err != nil {
 			return err
@@ -886,6 +905,22 @@ func (s *service) TransferMerchantCity(ctx context.Context, actor Actor, merchan
 		return nil, err
 	}
 	return out, nil
+}
+
+func bindingSnapshot(b *MerchantAgentBinding) map[string]any {
+	if b == nil {
+		return nil
+	}
+	return map[string]any{
+		"id":          b.ID,
+		"merchant_id": b.MerchantID,
+		"agent_id":    b.AgentID,
+		"city_id":     b.CityID,
+		"valid_from":  b.ValidFrom,
+		"valid_to":    b.ValidTo,
+		"status":      b.Status,
+		"reason":      b.Reason,
+	}
 }
 
 func merchantSnapshot(m *Merchant) map[string]any {

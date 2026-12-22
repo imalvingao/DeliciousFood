@@ -36,6 +36,15 @@ func (b *ObjectBody) Has(key string) bool {
 	return ok
 }
 
+// Raw 读取原始 JSON 字段值（用于嵌套对象/数组字段）；不存在时返回 false。
+func (b *ObjectBody) Raw(key string) (json.RawMessage, bool) {
+	if b == nil {
+		return nil, false
+	}
+	raw, ok := b.raw[key]
+	return raw, ok
+}
+
 func (b *ObjectBody) isNull(key string) bool {
 	raw, ok := b.raw[key]
 	if !ok {

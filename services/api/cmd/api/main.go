@@ -20,6 +20,7 @@ import (
 
 	"github.com/imalvingao/DeliciousFood/services/api/internal/app"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/payment"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/config"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/db"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/obs"
@@ -57,17 +58,36 @@ func run() error {
 		ReadyTimeout: 2 * time.Second,
 	}
 	if gdb != nil {
-		// DB 已打开时挂载 org/user 模块；DB 不可用时保留占位处理器（/healthz 可用，/readyz 503）。
-		deps.Server = app.NewServer(app.ServerDeps{
-			DB:              gdb,
-			ReadyTimeout:    2 * time.Second,
-			WeChatAppID:     cfg.WeChatAppID,
-			WeChatAppSecret: cfg.WeChatAppSecret,
-		})
 		// T05：认证会话解析、路由授权、功能开关（含 FEATURE_* 环境覆盖）、试点白名单与审计。
 		deps.Auth = app.NewSessionResolver(gdb)
 		deps.Authorizer, deps.FeatureFlags, deps.Pilot = app.RuntimeDeps(gdb, cfg.FeatureOverrides)
 		deps.Audit = gdb
+		// DB 已打开时挂载 org/user/trade/payment/social 模块；DB 不可用时保留占位处理器（/healthz 可用，/readyz 503）。
+		srvDeps := app.NewServer(app.ServerDeps{
+			DB:                gdb,
+			ReadyTimeout:      2 * time.Second,
+			AppEnv:            cfg.AppEnv,
+			PaymentProvider:   cfg.PaymentProvider,
+			PaymentTimeout:    time.Duration(cfg.BookingPaymentTimeoutMinutes) * time.Minute,
+			MockPaymentSecret: cfg.MockPaymentSecret,
+			TokenSecret:       cfg.SessionSecret,
+			WeChatPaymentConfig: payment.WechatConfig{
+				AppID: cfg.WeChatAppID, AppSecret: cfg.WeChatAppSecret, MchID: cfg.WeChatMchID,
+				APIV3Key: cfg.WeChatAPIV3Key, CertSerial: cfg.WeChatCertSerial,
+			},
+			FeatureFlags:    deps.FeatureFlags,
+			BlobStore:       cfg.BlobStore,
+			BlobDir:         cfg.BlobDir,
+			S3Endpoint:      cfg.S3Endpoint,
+			S3Bucket:        cfg.S3Bucket,
+			S3AccessKey:     cfg.S3AccessKey,
+			S3SecretKey:     cfg.S3SecretKey,
+			PublicBaseURL:   cfg.PublicBaseURL,
+			WeChatAppID:     cfg.WeChatAppID,
+			WeChatAppSecret: cfg.WeChatAppSecret,
+		})
+		deps.Server = srvDeps
+		deps.BlobStore = srvDeps.BlobStore()
 	}
 	router := httpapi.NewRouter(deps)
 

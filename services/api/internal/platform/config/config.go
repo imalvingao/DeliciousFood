@@ -29,13 +29,15 @@ const devSecretPlaceholder = "change-me"
 
 // Config 是服务端全部运行时配置。
 type Config struct {
-	AppEnv            string
-	HTTPAddr          string
-	DatabaseURL       string
-	RedisURL          string
-	JWTSecret         string
-	SessionSecret     string
-	BlobStore         string
+	AppEnv        string
+	HTTPAddr      string
+	DatabaseURL   string
+	RedisURL      string
+	JWTSecret     string
+	SessionSecret string
+	BlobStore     string
+	// BlobDir 是 BLOB_STORE=local 时的本地对象存储根目录（默认 ./blobs）。
+	BlobDir           string
 	S3Endpoint        string
 	S3Bucket          string
 	S3AccessKey       string
@@ -53,6 +55,8 @@ type Config struct {
 	WeChatCertSerial  string
 	MockPaymentSecret string
 	PaymentProvider   string
+	// BookingPaymentTimeoutMinutes 是待支付订单的超时释放时长（分钟，默认 15）。
+	BookingPaymentTimeoutMinutes int
 	// FeatureOverrides 来自 FEATURE_<KEY> 环境变量（如 FEATURE_TRADE_PAYMENT=false → trade.payment=false）。
 	FeatureOverrides map[string]bool
 	BackupDir        string
@@ -70,33 +74,42 @@ func Load() (Config, error) {
 // LoadFrom 从给定的 getenv 函数加载配置（便于测试注入）。
 func LoadFrom(getenv func(string) string) (Config, error) {
 	c := Config{
-		AppEnv:            getenvDefault(getenv, "APP_ENV", EnvDevelopment),
-		HTTPAddr:          getenvDefault(getenv, "HTTP_ADDR", ":8080"),
-		DatabaseURL:       strings.TrimSpace(getenv("DATABASE_URL")),
-		RedisURL:          strings.TrimSpace(getenv("REDIS_URL")),
-		JWTSecret:         getenv("JWT_SECRET"),
-		SessionSecret:     getenv("SESSION_SECRET"),
-		BlobStore:         getenvDefault(getenv, "BLOB_STORE", "local"),
-		S3Endpoint:        strings.TrimSpace(getenv("S3_ENDPOINT")),
-		S3Bucket:          strings.TrimSpace(getenv("S3_BUCKET")),
-		S3AccessKey:       getenv("S3_ACCESS_KEY"),
-		S3SecretKey:       getenv("S3_SECRET_KEY"),
-		PublicBaseURL:     strings.TrimRight(strings.TrimSpace(getenv("PUBLIC_BASE_URL")), "/"),
-		AdminWebOrigin:    strings.TrimRight(strings.TrimSpace(getenv("ADMIN_WEB_ORIGIN")), "/"),
-		AIProvider:        strings.TrimSpace(getenv("AI_PROVIDER")),
-		AIAPIBase:         strings.TrimSpace(getenv("AI_API_BASE")),
-		AIAPIKey:          getenv("AI_API_KEY"),
-		AIModel:           strings.TrimSpace(getenv("AI_MODEL")),
-		WeChatAppID:       strings.TrimSpace(getenv("WECHAT_APP_ID")),
-		WeChatAppSecret:   getenv("WECHAT_APP_SECRET"),
-		WeChatMchID:       strings.TrimSpace(getenv("WECHAT_MCH_ID")),
-		WeChatAPIV3Key:    getenv("WECHAT_API_V3_KEY"),
-		WeChatCertSerial:  strings.TrimSpace(getenv("WECHAT_CERT_SERIAL")),
-		MockPaymentSecret: getenv("MOCK_PAYMENT_SECRET"),
-		PaymentProvider:   getenvDefault(getenv, "PAYMENT_PROVIDER", "mock"),
-		BackupDir:         getenvDefault(getenv, "BACKUP_DIR", "./backups"),
-		ProductName:       getenvDefault(getenv, "PRODUCT_NAME", "夜宵共创"),
-		SeedCityCode:      getenvDefault(getenv, "SEED_CITY_CODE", "CITY001"),
+		AppEnv:                       getenvDefault(getenv, "APP_ENV", EnvDevelopment),
+		HTTPAddr:                     getenvDefault(getenv, "HTTP_ADDR", ":8080"),
+		DatabaseURL:                  strings.TrimSpace(getenv("DATABASE_URL")),
+		RedisURL:                     strings.TrimSpace(getenv("REDIS_URL")),
+		JWTSecret:                    getenv("JWT_SECRET"),
+		SessionSecret:                getenv("SESSION_SECRET"),
+		BlobStore:                    getenvDefault(getenv, "BLOB_STORE", "local"),
+		BlobDir:                      getenvDefault(getenv, "BLOB_DIR", "./blobs"),
+		S3Endpoint:                   strings.TrimSpace(getenv("S3_ENDPOINT")),
+		S3Bucket:                     strings.TrimSpace(getenv("S3_BUCKET")),
+		S3AccessKey:                  getenv("S3_ACCESS_KEY"),
+		S3SecretKey:                  getenv("S3_SECRET_KEY"),
+		PublicBaseURL:                strings.TrimRight(strings.TrimSpace(getenv("PUBLIC_BASE_URL")), "/"),
+		AdminWebOrigin:               strings.TrimRight(strings.TrimSpace(getenv("ADMIN_WEB_ORIGIN")), "/"),
+		AIProvider:                   strings.TrimSpace(getenv("AI_PROVIDER")),
+		AIAPIBase:                    strings.TrimSpace(getenv("AI_API_BASE")),
+		AIAPIKey:                     getenv("AI_API_KEY"),
+		AIModel:                      strings.TrimSpace(getenv("AI_MODEL")),
+		WeChatAppID:                  strings.TrimSpace(getenv("WECHAT_APP_ID")),
+		WeChatAppSecret:              getenv("WECHAT_APP_SECRET"),
+		WeChatMchID:                  strings.TrimSpace(getenv("WECHAT_MCH_ID")),
+		WeChatAPIV3Key:               getenv("WECHAT_API_V3_KEY"),
+		WeChatCertSerial:             strings.TrimSpace(getenv("WECHAT_CERT_SERIAL")),
+		MockPaymentSecret:            getenv("MOCK_PAYMENT_SECRET"),
+		PaymentProvider:              getenvDefault(getenv, "PAYMENT_PROVIDER", "mock"),
+		BookingPaymentTimeoutMinutes: 15,
+		BackupDir:                    getenvDefault(getenv, "BACKUP_DIR", "./backups"),
+		ProductName:                  getenvDefault(getenv, "PRODUCT_NAME", "夜宵共创"),
+		SeedCityCode:                 getenvDefault(getenv, "SEED_CITY_CODE", "CITY001"),
+	}
+	if raw := strings.TrimSpace(getenv("BOOKING_PAYMENT_TIMEOUT_MINUTES")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 || n > 1440 {
+			return Config{}, fmt.Errorf("config: BOOKING_PAYMENT_TIMEOUT_MINUTES 非法: %q（允许 1-1440）", raw)
+		}
+		c.BookingPaymentTimeoutMinutes = n
 	}
 	if c.DatabaseURL != "" {
 		c.DatabaseURL = NormalizeDSN(c.DatabaseURL)
@@ -161,6 +174,9 @@ func (c Config) Validate() error {
 	case "mock", "wechat":
 	default:
 		return fmt.Errorf("config: PAYMENT_PROVIDER 非法: %q（允许 mock|wechat）", c.PaymentProvider)
+	}
+	if c.BookingPaymentTimeoutMinutes <= 0 || c.BookingPaymentTimeoutMinutes > 1440 {
+		return errors.New("config: BOOKING_PAYMENT_TIMEOUT_MINUTES 必须在 1-1440 之间")
 	}
 	if c.AppEnv == EnvProduction {
 		if c.JWTSecret == "" || strings.HasPrefix(c.JWTSecret, devSecretPlaceholder) {
