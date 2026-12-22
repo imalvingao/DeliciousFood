@@ -8652,12 +8652,70 @@ paths:
           $ref: "#/components/responses/InternalError"
         "501":
           $ref: "#/components/responses/NotImplemented"
+  /v1/knowledge/entries:
+    get:
+      operationId: getKnowledgeEntries
+      tags:
+        - ai
+      summary: 已发布知识条目列表（跨商户聚合脱敏）
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          description: 页码（默认 1）
+        - name: page_size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+          description: 每页条数（默认 20，最大 100）
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 分类筛选
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageOfKnowledgeEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "501":
+          $ref: "#/components/responses/NotImplemented"
   /v1/ai/advice:
     post:
       operationId: postAiAdvice
       tags:
         - ai
       summary: 创建 AI 建议生成任务（202 {job_id,status}）
+      description: >-
+        受理后写入 generation_job（queued）与 outbox 任务，异步生成并落库 ai_advice；降级时
+        output.degraded=true 且 output.notice 说明，输出必须包含 evidence_window 与 uncertainty_note。
       requestBody:
         required: true
         content:
@@ -12952,9 +13010,10 @@ components:
             - material
             - business
             - city
+            - knowledge
         task_type:
           type: string
-          description: 任务类型（如 dish_recommendation、pricing、content_draft）
+          description: 任务类型（material.copywriting|poster_copy|short_video_script|live_outline；business.prep_forecast|publish_timing|trial_suggestion；city.recommendation|content_plan|training_task；knowledge.summarize）
         scope_type:
           type: string
           enum:
@@ -13000,6 +13059,7 @@ components:
             - material
             - business
             - city
+            - knowledge
         task_type:
           type: string
           description: 任务类型
@@ -13034,6 +13094,12 @@ components:
         sample_size:
           type: integer
           description: 样本量
+        uncertainty_note:
+          type: string
+          description: 不确定性说明（输出必含；降级时为模板化提示）
+        degraded:
+          type: boolean
+          description: 是否处于降级模式（AI 未配置/调用失败/输出校验失败时 output.degraded=true）
         confidence:
           type: string
           enum:
@@ -13091,6 +13157,15 @@ components:
         provider:
           type: string
           description: 当前提供方
+        configured:
+          type: boolean
+          description: 是否已配置 AI 模型
+        degraded:
+          type: boolean
+          description: 是否处于降级模式（未配置时恒为 true）
+        reason:
+          type: string
+          description: 降级/禁用原因
         assistants:
           type: object
           properties:

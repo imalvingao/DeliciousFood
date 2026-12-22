@@ -467,3 +467,52 @@ make lint-openapi
 - 分享归因与事件：`POST /v1/merchant/share-cards`（`content.publish` 权限）生成本商户分享卡，签名 `share_token` 载荷 `{merchant_id, session_id?, content_id?, sharer_ref(哈希), channel_id, source, exp}`（默认 7 天），返回 `token`、`landing_url`、`image_url`、`expires_at`；`POST /v1/share-cards/{token}/resolve`（公开）校验签名/过期，返回 `valid`、归属与 `attribution`（`sharer_ref`/`channel`/`channel_id`/`source`/`merchant_id`/`session_id?`/`content_id?`），无效/过期返回 200 `valid=false`。`POST /v1/share-events`（公开/可选登录）`event_type ∈ share/view/click/booking` 映射 `share_event.event_type ∈ share_created/share_card_view/landing/click/convert` 与 `event_log`（`share_created`/`share_card_viewed`/`share_link_landing`/`share_link_click`/`share_converted`）：携带 token 时归属 `share_card`，否则 `source=channel`；`user_ref` 恒为 64 位 SHA-256 哈希（访客/用户/匿名，不落原始 openid、手机号、visitor_id），`metadata` 过滤敏感键（`openid`/`unionid`/`phone`/`mobile`/`visitor_id`/`session_key`/`access_token`/`token` 等）；`dedup_key` 优先取 `metadata.dedup_key`（`share_event:dk:`）或 `metadata.client_event_id`（`share_event:cid:`），否则按商户/场次/user_ref/事件/token 哈希/渠道/发生时间计算确定性哈希，`share_event` 与 `event_log` 均以 `UNIQUE(dedup_key)` + `INSERT IGNORE` 幂等，重放返回同一 `job_id`（已存在事件）。响应 202 `AcceptedResponse{job_id,status=accepted}`。
 - 功能开关（服务层 + 路由层协同，按开关定义）：`content.creation` 关闭阻止新建/编辑内容与媒体上传，只读列表仍可访问；`content.publish` 关闭阻止新建发布、草稿转发布（保存草稿允许），已有已发布内容保留可见；`co_creation.enabled` 关闭阻止顾客提交/投票/评论/取消投票与商户回复/采纳/驳回/试做/上架，只读列表与详情仍可访问；`review.enabled` 关闭阻止评价提交、评价反应与商户回复，已有评价可读保留；`moderation.auto_approve=false` 时新发布内容进入 `pending`。
 - 审计动作：`media.upload_url`、`media.complete`、`content.create`、`content.update`、`content.delete`、`content.review`、`review.create`、`review.reply`、`reaction.create`、`reaction.delete`、`idea.create`、`idea.vote`、`idea.unvote`、`idea.comment`、`idea.reply`、`idea.accepted`、`idea.rejected`、`idea.trial`、`idea.launch`、`share_card.create`、`moderation.case.create`、`moderation.case.resolve`、`moderation.case.appeal`、`moderation.case.appeal_decide`。
+
+
+---
+
+## 14. AI 统一接口、素材/经营/城市助手、知识系统与降级（T20）
+
+- 模块：`services/api/internal/ai`（`model.go`/`tasks.go`/`provider*.go`/`safety.go`/`template.go`/`repo.go`/`service*.go`/`handlers.go`/`dto.go`）；经 `internal/app/server.go` 接入路由，Worker `internal/worker/runner.go` 新增 `ai.generate` 任务并调用 `ProcessGenerationJob`。
+- 迁移：`services/api/migrations/0008_ai.up.sql`（`generation_job`、`ai_advice`、`knowledge_entry`），独立编号，不修改 0001–0007；`0008_ai.down.sql` 可逆。
+- 统一 Provider 抽象：`Provider.Generate(ctx, GenerateRequest) (GenerateResponse, error)` 与 `Name()`；工厂 `NewProvider` 支持：
+  - `AI_PROVIDER=""`（未配置）→ `DegradedProvider`（`degraded=true`、`notice="AI 模型未配置，以下为模板化结果"`、`degraded_reason=provider_not_configured`）。
+  - `AI_PROVIDER=mock` → 确定性模板输出（`degraded=false`，`model_ref=mock:<task>`），用于开发与自动化测试。
+  - `AI_PROVIDER=openai_compatible` → HTTP 调用 `POST {AI_API_BASE}/chat/completions`（可选 `Authorization: Bearer AI_API_KEY`，默认模型 `gpt-4o-mini`），解析 `choices[0].message.content` JSON 与 usage tokens；缺少 `AI_API_BASE`、不支持的 provider、网络/HTTP/解析失败或输出未通过安全校验时，重试 1 次后降级为模板化结果（`generation_job.status=degraded`，`model_ref=template`，`error_message` 记录脱敏原因 `provider_*`/`invalid_output`）。
+- 相关环境变量（`infra/.env.example`）：`AI_PROVIDER`（空|`mock`|`openai_compatible`）、`AI_API_BASE`（`openai_compatible` 必填）、`AI_API_KEY`、`AI_MODEL`、`AI_DAILY_QUOTA`（默认 100，范围 1–100000，按作用域 UTC 自然日计数；超限返回 429 `RATE_LIMITED`）。
+- 任务全集（`assistant_type` + 规范 `task_type`，均输出 `evidence` 与 `uncertainty_note`）：
+  - 素材助手 `material`（作用域 `merchant`）：`material.copywriting`、`material.poster_copy`、`material.short_video_script`、`material.live_outline`。
+  - 经营助手 `business`（作用域 `merchant`）：`business.prep_forecast`、`business.publish_timing`、`business.trial_suggestion`。
+  - 城市助手 `city`（作用域 `city`）：`city.recommendation`、`city.content_plan`、`city.training_task`（首期城市助手默认关闭但能力完整实现）。
+  - 知识助手 `knowledge`（作用域 `city`/`platform`）：`knowledge.summarize`，仅平台管理员可发起；跨商户聚合脱敏，样本商户数 `N<5` 时不返回明细/热门品类。
+  - 兼容说明：为兼容验收脚本，服务层接受未带前缀的短任务名（如 `prep_forecast`），并落库规范全名；`task_type` 前缀与 `assistant_type` 不一致或未知值返回 400 `VALIDATION_FAILED`。
+- 异步流程与幂等：
+  - `POST /v1/ai/advice` 校验参数/作用域/权限/开关后，在同一事务写入 `generation_job(queued)`、`outbox_task(ai.generate)` 与 `ai_advice.create` 审计；即时返回 **202** `AcceptedResponse{job_id, status}`（`queued`/`accepted`/`running`）。Worker 消费 outbox：`running → succeeded|degraded`（或参数/作用域异常时 `failed`），写入 `ai_advice`、`ai_advice.generated` 系统审计并回填 `generation_job.advice_id`，重复执行幂等。
+  - `Idempotency-Key` 由幂等中间件与 `generation_job.idempotency_key` 双重保证：同用户同键同请求返回同一 `job_id`（重复请求不重复计数、不重复建任务），同键不同请求体返回 409 `IDEMPOTENCY_CONFLICT`；不同用户使用相同原始键互不影响。
+  - 输出证据：`output_json.evidence{window_start,window_end,sample_size}` 为必填（窗口按任务 14/30 天与固定时钟推导，样本量来自只读统计），`uncertainty_note` 必填；模板与 Provider 输出均经过违禁表述（医疗功效、原产地/有机认证、好评承诺等）与知识脱敏校验。
+  - 审计动作：`ai_advice.create`、`ai_advice.generated`（system/`ai-worker`）、`ai_advice.approve`、`ai_advice.reject`、`ai_advice.feedback`、`ai_knowledge.create`、`ai_knowledge.review`、`ai_knowledge.publish`、`ai_knowledge.archive`；审批/拒绝/反馈记录变更前后快照；AI 流程不写入交易、内容、价格、库存、开关等业务表。
+- 接口清单：
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /v1/ai/status` | 需登录；返回 `configured`、`provider`、`degraded`、`reason`、`message`、`assistants{material,business,city}` 开关状态与整体状态；`AI_PROVIDER` 为空时 `configured=false`、`degraded=true`、`reason=provider_not_configured`、`message="AI 模型未配置，以下为模板化结果"`；三类开关均关闭时 `status=disabled`、`reason=assistants_disabled`。 |
+| `POST /v1/ai/advice` | 需登录且具备作用域权限；请求 `{assistant_type, task_type, scope_type, scope_id, input_refs? ≤20, constraints? ≤16KB}`；返回 202 `{job_id,status}`；非法任务/作用域/输入 400，作用域不存在 404，越权 403，开关关闭 403 `FEATURE_DISABLED`（`details.feature_key` 为 `ai.material`/`ai.business`/`ai.city`；知识摘要不受开关限制但仅管理员），配额超限 429 `RATE_LIMITED`，幂等冲突 409。 |
+| `GET /v1/ai/advice` | 建议分页列表；过滤 `scope_type/scope_id/assistant_type/status/page/page_size`；非管理员仅见自身可访问作用域且不返回 `knowledge` 建议；`status` 支持 `generated/approved/rejected/expired/succeeded/failed/pending`，`queued/running` 返回空列表，非法值 400。 |
+| `GET /v1/ai/advice/{id}` | 建议详情；`id` 也可为尚未完成的 `job_id`（返回 `queued/running/failed` 合成的任务状态视图）；不存在 404。 |
+| `POST /v1/ai/advice/{id}/approve` | 人工审批通过（可选 `{note}`）；需商户 owner（或平台管理员），仅 `generated` 可审批，重复/非法流转 409；写 `approved_by/approved_at` 与审计。 |
+| `POST /v1/ai/advice/{id}/reject` | 人工拒绝（必填 `{reason}`，1–500 字符）；需商户 owner（或平台管理员），仅 `generated` 可拒绝；写 `reject_reason` 与审计。 |
+| `POST /v1/ai/advice/{id}/feedback` | 提交人工反馈（`{adopted: bool, effect_note? ≤1000, rating? 1–5}`）；记录 `feedback_json` 与审计，不改变建议状态；非法参数 400。 |
+| `GET /v1/knowledge/entries` | 需登录；公开已发布知识条目分页列表（过滤 `category/page/page_size`），仅返回 `published`；未发布内容不可见。 |
+| `GET /v1/admin/knowledge/entries` | 仅平台管理员；知识条目分页管理列表，支持状态过滤（`draft/pending_review/published/archived` 及 `in_review`）、`category`。 |
+| `POST /v1/admin/knowledge/entries` | 仅平台管理员；新建知识条目（`category ≤64`、`title ≤200`、`content_md ≤20000`、`tags ≤20 项且单项 ≤32`），初始 `draft`、`version=1`，返回 201 与管理审计。 |
+| `POST /v1/admin/knowledge/entries/{id}/review` | 仅平台管理员；审核处置：`approve/restore`→`pending_review`，`reject/reject_content/uphold`→`draft`，`hide`→`archived`；`archived` 不可再流转（409）；记录审核人/时间与审计。 |
+| `POST /v1/admin/knowledge/entries/{id}/publish` | 仅平台管理员；仅 `pending_review → published`，记录 `published_at`、`version+1` 与审计；其他状态 409。 |
+| `POST /v1/admin/knowledge/entries/{id}/archive` | 仅平台管理员；非 `archived → archived`，重复归档 409；写审计。 |
+
+- 权限与作用域：平台管理员可访问全部作用域与管理知识条目；商户 owner 可读/写本商户建议并审批/拒绝，商户 staff 可发起/查看/反馈但不可审批/拒绝；城市运营者可访问本城市建议，代理仅在本城市存在有效 `agent_city` 授权时可访问；顾客无权访问 AI 接口。`GET /v1/ai/advice` 与详情按角色作用域隔离；`POST /v1/ai/advice`、列表与详情受 `ai.material`/`ai.business`/`ai.city` 开关约束（路由层 `anyOf` 与 `DynamicAIAdvice` + 服务层作用域级开关校验；开关支持平台/城市/商户级覆盖，关闭时返回 403 `FEATURE_DISABLED` 并写 `feature_flag.denied` 审计）。
+- 状态与契约映射：`ai_advice` DB 状态保持 `generated/approved/rejected/expired/failed`，DTO 将 `generated/approved/rejected` 映射为 `succeeded`、`failed/expired` 映射为 `failed`，审批状态映射 `generated→pending`；未完成任务详情按 `generation_job.status` 返回 `queued/running/failed`。
+- 测试：单元测试 `services/api/internal/ai/provider_test.go`（Provider 工厂/契约/mock/降级/OpenAI 兼容调用与异常）、`safety_test.go`（证据窗口与不确定性校验、违禁表述、知识 N<5 脱敏、11 类模板）、`tasks_test.go`（任务全集/作用域/开关键）、`service_unit_test.go`（状态/校验/过滤/映射/知识校验）；集成测试 `services/api/tests/integration/t20_ai_test.go`（真实 MySQL：未配置降级与核心交易不受影响、mock 全任务与证据窗口、审批/拒绝/反馈审计与业务表无副作用、权限与作用域隔离、功能开关、参数/配额/幂等、Provider 失败降级与知识条目生命周期）；`tests/integration/migrations_test.go` 验证 0008 up→down→up。
+- 已知限制与说明：
+  - 任务描述“交付物”条目提到 `POST /v1/ai/advice` 返回 200 且直接带 `output_json.degraded/notice`，与流程条目及 OpenAPI `AcceptedResponse` 的 202 异步模式冲突；本实现按 OpenAPI 与流程采用 **202 `{job_id,status}`**，降级结果通过 `GET /v1/ai/advice/{job_id}`（或执行 outbox 后生成的 advice 详情）读取 `degraded=true` 与 `notice`，并在 `generation_job.status=degraded` 留痕，需上游确认口径。
+  - 外部 T23 验收脚本若以不存在的建议/任务 ID 调用审批/拒绝/反馈/详情并期望 200，本实现按 REST 语义返回 404；若携带未加前缀的短任务名（如 `prep_forecast`）则已兼容放行。
+  - 真实 `openai_compatible` 调用仅在单测中以 fake HTTP Server 验证协议，集成测试使用 mock/降级/自定义非法 Provider，未连接真实外部模型服务。
