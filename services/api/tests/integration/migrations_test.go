@@ -121,7 +121,10 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		}
 	})
 
-	// 第 1 次 up：应应用 0001_bootstrap + 0002_platform_org_auth + 0003_trade_sessions + 0004_ops_city_agent（version=4）。
+	t09Tables := []string{"dish", "business_session", "session_menu_item", "time_slot"}
+	t10Tables := []string{"booking", "booking_item", "redemption", "payment", "refund", "reconcile_case", "idempotency_record", "outbox_task"}
+
+	// 第 1 次 up：应应用 0001_bootstrap + 0002_platform_org_auth + 0003_trade_sessions + 0004_ops_city_agent + 0005_bookings_payments_worker（version=5）。
 	withMigrator(t, func(m *db.Migrator) {
 		if err := m.Up(); err != nil {
 			t.Fatalf("第 1 次 up 失败: %v", err)
@@ -130,8 +133,8 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("读取版本失败: %v", err)
 		}
-		if !ok || v != 4 || dirty {
-			t.Fatalf("version = (%d, dirty=%v, ok=%v), want (4, false, true)", v, dirty, ok)
+		if !ok || v != 5 || dirty {
+			t.Fatalf("version = (%d, dirty=%v, ok=%v), want (5, false, true)", v, dirty, ok)
 		}
 	})
 	gdb := openDB(t)
@@ -151,6 +154,11 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 			t.Fatalf("up 后 D 组表 %s 不存在", name)
 		}
 	}
+	for _, name := range append(append([]string{}, t09Tables...), t10Tables...) {
+		if !tableExists(t, gdb, name) {
+			t.Fatalf("up 后交易表 %s 不存在", name)
+		}
+	}
 	for _, trg := range []string{"trg_audit_log_no_update", "trg_audit_log_no_delete"} {
 		if !triggerExists(t, gdb, trg) {
 			t.Fatalf("up 后审计追加写触发器 %s 不存在", trg)
@@ -159,7 +167,11 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 	for _, idx := range []string{"uk_city_platform_code", "uk_merchant_id_city", "uk_merchant_id_platform",
 		"uk_user_identity_provider_app_subject", "uk_merchant_customer_merchant_user", "uk_auth_session_token_hash",
 		"uk_role_grant_active_key", "uk_merchant_agent_binding_active", "uk_feature_flag_scope_key", "uk_pilot_whitelist_scope",
-		"uk_session_menu_item_session_dish", "uk_time_slot_session_start", "uk_service_ticket_ticket_no"} {
+		"uk_session_menu_item_session_dish", "uk_time_slot_session_start", "uk_service_ticket_ticket_no",
+		"uk_booking_no", "uk_booking_merchant_idempotency", "uk_redemption_booking",
+		"uk_payment_provider_external_ref", "uk_payment_pending_key",
+		"uk_refund_refund_no", "uk_refund_merchant_idempotency", "uk_refund_provider_external_ref",
+		"uk_reconcile_type_provider_external_ref", "uk_idempotency_scope_key", "uk_outbox_idempotency_key"} {
 		var n int64
 		if err := gdb.Raw(
 			"SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name = ? AND non_unique = 0",
@@ -179,7 +191,7 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		}
 	})
 
-	// down 1 步：仅回滚 0004_ops_city_agent，version 回到 3，D 组表删除，交易表/A 组表保留。
+	// down 1 步：仅回滚 0005_bookings_payments_worker，version 回到 4，T10 表删除，D 组/T09/A 组表保留。
 	withMigrator(t, func(m *db.Migrator) {
 		if err := m.Steps(-1); err != nil {
 			t.Fatalf("down 1 失败: %v", err)
@@ -188,22 +200,46 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("读取版本失败: %v", err)
 		}
+		if !ok || v != 4 || dirty {
+			t.Fatalf("down 1 后 version = (%d, dirty=%v, ok=%v), want (4, false, true)", v, dirty, ok)
+		}
+	})
+	gdb = openDB(t)
+	for _, name := range t10Tables {
+		if tableExists(t, gdb, name) {
+			t.Fatalf("down 1 后 T10 表 %s 仍存在", name)
+		}
+	}
+	for _, name := range append(append(append([]string{}, aGroupTables...), dGroupTables...), t09Tables...) {
+		if !tableExists(t, gdb, name) {
+			t.Fatalf("down 1 后表 %s 应保留", name)
+		}
+	}
+
+	// 再 down 1 步：回滚 0004_ops_city_agent，version 回到 3，D 组表删除，T09/A 组表保留，商户复合外键恢复。
+	withMigrator(t, func(m *db.Migrator) {
+		if err := m.Steps(-1); err != nil {
+			t.Fatalf("down 1 步（至 v3）失败: %v", err)
+		}
+		v, dirty, ok, err := m.Version()
+		if err != nil {
+			t.Fatalf("读取版本失败: %v", err)
+		}
 		if !ok || v != 3 || dirty {
-			t.Fatalf("down 1 后 version = (%d, dirty=%v, ok=%v), want (3, false, true)", v, dirty, ok)
+			t.Fatalf("down 至 v3 后 version = (%d, dirty=%v, ok=%v), want (3, false, true)", v, dirty, ok)
 		}
 	})
 	gdb = openDB(t)
 	for _, name := range dGroupTables {
 		if tableExists(t, gdb, name) {
-			t.Fatalf("down 1 后 D 组表 %s 仍存在", name)
+			t.Fatalf("down 至 v3 后 D 组表 %s 仍存在", name)
 		}
 	}
-	for _, name := range append(append([]string{}, aGroupTables...), "dish", "business_session", "session_menu_item", "time_slot") {
+	for _, name := range append(append([]string{}, aGroupTables...), t09Tables...) {
 		if !tableExists(t, gdb, name) {
-			t.Fatalf("down 1 后表 %s 应保留", name)
+			t.Fatalf("down 至 v3 后表 %s 应保留", name)
 		}
 	}
-	// 0004 回滚后 business_session 恢复商户复合外键 fk_business_session_merchant_city。
 	var compositeFK int64
 	if err := gdb.Raw(
 		"SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND table_name = 'business_session' AND constraint_name = 'fk_business_session_merchant_city' AND constraint_type = 'FOREIGN KEY'",
@@ -211,7 +247,7 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		t.Fatalf("查询 business_session 复合外键失败: %v", err)
 	}
 	if compositeFK == 0 {
-		t.Fatalf("down 1 后 business_session 复合外键 fk_business_session_merchant_city 未恢复")
+		t.Fatalf("down 至 v3 后 business_session 复合外键 fk_business_session_merchant_city 未恢复")
 	}
 
 	// 再 down 1 步：回滚 0003_trade_sessions，version 回到 2，交易表删除，A 组表保留。
@@ -228,7 +264,7 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		}
 	})
 	gdb = openDB(t)
-	for _, name := range []string{"dish", "business_session", "session_menu_item", "time_slot"} {
+	for _, name := range t09Tables {
 		if tableExists(t, gdb, name) {
 			t.Fatalf("down 至 v2 后交易表 %s 仍存在", name)
 		}
@@ -289,15 +325,15 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 			t.Fatalf("第 2 次 up 失败: %v", err)
 		}
 		v, dirty, ok, err := m.Version()
-		if err != nil || !ok || dirty || v != 4 {
-			t.Fatalf("第 2 次 up 后 version = (%d, dirty=%v, ok=%v, err=%v), want (4,false,true,nil)", v, dirty, ok, err)
+		if err != nil || !ok || dirty || v != 5 {
+			t.Fatalf("第 2 次 up 后 version = (%d, dirty=%v, ok=%v, err=%v), want (5,false,true,nil)", v, dirty, ok, err)
 		}
 	})
 	gdb = openDB(t)
 	if !tableExists(t, gdb, "bootstrap_marker") {
 		t.Fatalf("第 2 次 up 后 bootstrap_marker 不存在")
 	}
-	for _, name := range append(append([]string{}, aGroupTables...), dGroupTables...) {
+	for _, name := range append(append(append([]string{}, aGroupTables...), dGroupTables...), append(t09Tables, t10Tables...)...) {
 		if !tableExists(t, gdb, name) {
 			t.Fatalf("第 2 次 up 后表 %s 不存在", name)
 		}
@@ -307,7 +343,11 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 	}
 
 	// 校验表字符集与排序规则（utf8mb4_0900_ai_ci）符合架构约定。
-	for _, tbl := range []string{"bootstrap_marker", "merchant", "audit_log", "dish", "business_session", "session_menu_item", "time_slot", "agent_onboarding_lead", "operating_template", "training_task", "inspection_record", "service_ticket"} {
+	charsetTables := []string{"bootstrap_marker", "merchant", "audit_log"}
+	charsetTables = append(charsetTables, t09Tables...)
+	charsetTables = append(charsetTables, dGroupTables...)
+	charsetTables = append(charsetTables, t10Tables...)
+	for _, tbl := range charsetTables {
 		var collation string
 		if err := gdb.Raw(
 			"SELECT table_collation FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
@@ -348,8 +388,8 @@ func TestMigratorForceAndVersion(t *testing.T) {
 			t.Fatalf("up 失败: %v", err)
 		}
 		v, dirty, ok, err := m.Version()
-		if err != nil || !ok || dirty || v != 4 {
-			t.Fatalf("version = (%d, %v, %v, %v), want (4,false,true,nil)", v, dirty, ok, err)
+		if err != nil || !ok || dirty || v != 5 {
+			t.Fatalf("version = (%d, %v, %v, %v), want (5,false,true,nil)", v, dirty, ok, err)
 		}
 		if err := m.Force(int(v)); err != nil {
 			t.Fatalf("force 失败: %v", err)

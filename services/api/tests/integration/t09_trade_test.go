@@ -525,9 +525,14 @@ func t09BuildRouter(t *testing.T, gdb *gorm.DB) http.Handler {
 }
 
 func t09DropStubs(gdb *gorm.DB) {
-	for _, tbl := range []string{"refund", "outbox_task", "event_log", "payment", "booking_item", "booking"} {
+	_ = gdb.Exec("SET FOREIGN_KEY_CHECKS = 0").Error
+	for _, tbl := range []string{
+		"redemption", "refund", "reconcile_case", "idempotency_record", "outbox_task",
+		"event_log", "payment", "booking_item", "booking",
+	} {
 		_ = gdb.Exec("DROP TABLE IF EXISTS " + tbl).Error
 	}
+	_ = gdb.Exec("SET FOREIGN_KEY_CHECKS = 1").Error
 }
 
 // t09CreateStubs 建立 T10/T11 归属表的最小 stub（无外键，列与 internal/trade/repo.go 的 SQL 投影一致）。
@@ -544,6 +549,7 @@ func t09CreateStubs(t *testing.T, gdb *gorm.DB) {
 			"`party_size` INT NOT NULL DEFAULT 1, `contact_name` VARCHAR(64) NULL, `contact_phone_masked` VARCHAR(32) NULL, " +
 			"`remark` VARCHAR(255) NULL, `expires_at` DATETIME(3) NULL, `paid_at` DATETIME(3) NULL, " +
 			"`confirmed_at` DATETIME(3) NULL, `cancelled_at` DATETIME(3) NULL, `refunded_at` DATETIME(3) NULL, " +
+			"`refund_from_status` VARCHAR(32) NULL, `inventory_released_at` DATETIME(3) NULL, " +
 			"`redeemed_at` DATETIME(3) NULL, `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), " +
 			"`updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), PRIMARY KEY (`id`)" +
 			") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci",

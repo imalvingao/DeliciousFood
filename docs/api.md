@@ -1,6 +1,6 @@
 # 接口说明（API 契约与统一约定）
 
-> 版本：T02 契约骨架（I74-80，2026-12-21）；T05 增补权限链、功能开关、白名单与审计（I74-83，2026-12-22）
+> 版本：T02 契约骨架（I74-80，2026-12-21）；T05 增补权限链、功能开关、白名单与审计（I74-83，2026-12-22）；T09 交易场次（I74-87，2026-12-22）；T10 预订支付退款核销与 Worker（I74-88，2026-12-22）
 > 契约唯一源：`services/api/openapi/openapi.yaml`（OpenAPI 3.0.3）
 > 依据：系统架构设计 v0.1 §3（权限链与功能开关）、§5（API 设计规范）与 §8（工程规范）
 
@@ -215,7 +215,7 @@
 - 未匹配路由（`NoRoute`）：404 `NOT_FOUND`（`接口不存在`）。
 - 参数绑定错误（路径/查询/请求头）：oapi-codegen `ErrorHandler` 转为 400 `VALIDATION_FAILED` 并填充 `details.fields`；非 400 状态归一化为 500 `INTERNAL_ERROR`，不泄露底层细节。
 - `/healthz` 返回 200 `{"status":"ok"}`；`/readyz` 数据库可用返回 200 `{"status":"ok","checks":{"db":"ok"}}`，不可用返回 503 `DEPENDENCY_UNAVAILABLE`。
-- T02 契约骨架阶段其余业务操作由 `Unimplemented` 占位实现返回 501 `NOT_IMPLEMENTED`（`接口尚未实现`）；T04 已实现 org/user 模块处理器，T05 已实现功能开关/白名单/审计管理接口，T09 已实现交易场次/菜单/库存/时段及公开查询/顾客确认与退款触发接口（见 §9）；T14 已实现城市运营与代理业务模块（线索、入驻转化、运营模板、培训任务、巡检记录、服务工单、代理看板，见 §10）；其余数据面处理器随后续任务实现。
+- T02 契约骨架阶段其余业务操作由 `Unimplemented` 占位实现返回 501 `NOT_IMPLEMENTED`（`接口尚未实现`）；T04 已实现 org/user 模块处理器，T05 已实现功能开关/白名单/审计管理接口，T09 已实现交易场次/菜单/库存/时段及公开查询/顾客确认与退款触发接口（见 §9）；T14 已实现城市运营与代理业务模块（线索、入驻转化、运营模板、培训任务、巡检记录、服务工单、代理看板，见 §10）；T10 已实现预订、支付（mock + 微信骨架）、超时释放、迟到回调对账、取消、退款、核销与 Worker（见 §11）；其余数据面处理器随后续任务实现。
 - 请求体解析：`BindJSON(c, dst)` 失败返回 400 `VALIDATION_FAILED`；时间区间：`ParseTimeRange(c)` 解析 `from`/`to`（RFC3339，UTC），非法或 `from > to` 返回 400。
 - 分页辅助：`NormalizePage` / `NewPage`（来自生成参数 `*int`）/ `ParsePage`（查询串）/ `NewPageResponse`，默认 `page=1, page_size=20`，上限 100，越界返回 400 `VALIDATION_FAILED`；`items` 为 nil 时输出 `[]`。
 
@@ -283,6 +283,7 @@ make lint-openapi
 - 功能开关解析每次请求实时读 DB（`LoadFlags` 单条 SQL，不做进程内缓存）；高并发场景下如需降低 DB 压力可后续增加短 TTL 缓存，但需保证 `killed=true` 及时生效。
 - 授权与功能开关拒绝审计在请求事务之外独立写入；若数据库不可用则审计写入静默失败（不阻断主流程），需由数据库高可用与日志告警兜底。
 - T14 已实现 `/v1/agent/*` 中城市运营与代理业务模块相关接口（看板、城市/商户只读、线索、模板、培训、巡检、工单）及 `/v1/admin/operating-templates*`；`/v1/agent/revenue*`、`/v1/agent/channel-accounts*`、`/v1/agent/content-pool`、`/v1/agent/distribution-tasks` 等仍为占位实现（501），受 `agent_revenue.enabled`/`city_official_account.enabled` 等开关控制。
+- T10 已落地 `internal/payment` 与 `internal/worker`，迁移 `0005_bookings_payments_worker` 建表；支付渠道首期仅实现 mock 与微信骨架（未配置时 `CHANNEL_UNAUTHORIZED`，不接真实微信支付）；完整行为与接口见 §11。
 
 ---
 
@@ -356,5 +357,58 @@ make lint-openapi
 - 审计动作（均在同一事务写入 `audit_log`，含 before/after 快照）：`lead.create|update|stage|convert`、`operating_template.create|publish|archive`、`training_task.create|update`、`inspection_record.create`、`service_ticket.create|update`；转化闭环同时记录 `merchant.create`、`merchant.bind_agent`、`role_grant.grant`、`user.create`。撤销 `role_grant` 即时失效，`lead.convert` 的 `after_json` 固化商户/绑定/负责人快照。
 - 商户城市归属迁移（`POST /v1/admin/merchants/{id}/transfer-city`，T04 实现并由 T14 增强）：以“审批记录 + 审计 + 快照”（无独立实体表）实现，`after_json.approval` 固化 `approved_by`/`approved_role`/`approved_at`/`reason`/`request_id`，同时记录 `previous_binding`/`new_binding` 快照与 `agent_covered_new_city`/`historical_city_preserved` 标记；旧绑定结束并保留发生时 `city_id`，代理覆盖新城市时新建绑定，否则清空商户 `agent_id`；已发生营业场次 `city_id` 保持不变（`0004` 将 `business_session` 的商户复合外键拆分为 `merchant_id` 与 `city_id` 两个外键）。历史订单/账单/结算归属不变（相关表由后续任务迁移落地后沿用同一原则）。
 - 请求/响应兼容说明：OpenAPI 生成 DTO 字段有限，响应在保持 OpenAPI 字段名兼容的基础上补充架构字段：`agent_onboarding_lead` 的 `source`/`notes`/`next_action_at`/`owner_user_id`/`platform_id`，`operating_template` 的 `scope_type`/`scope_id`/`city_id`/`merchant_id`/`body_md`/`reviewed_by`/`reviewed_at`/`created_by`，`training_task` 的 `owner_type`/`owner_id`/`template_id`/`assignee_user_id`/`feedback`/`created_by`，`inspection_record` 的 `result`/`rectification_note`/`status`/`checklist`/`attachments`/`city_id`，`service_ticket` 的 `ticket_no`/`type`/`resolved_at`/`closed_at`/`resolution`/`city_id`/`created_by`。创建类接口按 OpenAPI 返回 201，更新/动作/查询返回 200。
-- 测试：单元测试 `services/api/internal/ops/service_test.go`、`handlers_test.go`（状态机矩阵、校验器、可见性/范围、DTO/快照、请求解析别名与 401）；集成测试 `services/api/tests/integration/t14_ops_test.go`（开关关闭 403 `FEATURE_DISABLED`、跨城市/同城跨代理隔离、撤销授权即时 403、线索→阶段→转化开通商户闭环、模板审核发布归档、培训分配反馈、巡检推导、工单状态机与 `ticket_no` 唯一约束、看板聚合、transfer-city 历史归属与审批审计快照）；迁移往返测试 `tests/integration/migrations_test.go`（version=4 up→down→up）。
+- 测试：单元测试 `services/api/internal/ops/service_test.go`、`handlers_test.go`（状态机矩阵、校验器、可见性/范围、DTO/快照、请求解析别名与 401）；集成测试 `services/api/tests/integration/t14_ops_test.go`（开关关闭 403 `FEATURE_DISABLED`、跨城市/同城跨代理隔离、撤销授权即时 403、线索→阶段→转化开通商户闭环、模板审核发布归档、培训分配反馈、巡检推导、工单状态机与 `ticket_no` 唯一约束、看板聚合、transfer-city 历史归属与审批审计快照）；迁移往返测试 `tests/integration/migrations_test.go`（合并后迁移版本升至 version=5：up→down→up，含 T14 0004 与 T10 0005 逐级回滚断言）。
 - 已知限制：T14 不包含代理收益账单/结算（`/v1/agent/revenue*` 仍 501，归属 T15）；看板 `revenue_summary` 固定为 0；`0004` 回滚在库中已存在“迁移后商户城市与历史场次城市不一致”的数据时需先对账处理（历史不可改写的设计结果），干净数据与 CI 往返迁移正常。
+
+---
+
+## 11. 预订、支付、退款、核销与 Worker（T10）
+
+- 模块：`services/api/internal/payment`（模型/仓储/服务/处理器/网关/DTO）与 `services/api/internal/worker`（outbox 重试与定时扫描）；经 `internal/app/server.go` 转发接入 OpenAPI 路由。Worker 二进制：`cmd/worker`。
+- 迁移：`services/api/migrations/0005_bookings_payments_worker.up.sql`（`booking`、`booking_item`、`redemption`、`payment`、`refund`、`reconcile_case`、`idempotency_record`、`outbox_task`），独立编号，不修改 0001–0003。
+- 订单状态机：`pending_payment → paid → confirmed → redeemed`，另有 `cancelled`、`expired`、`refund_pending`、`refunded`、`closed_no_show`；非法流转返回 409 `INVALID_STATE_TRANSITION`。
+- 订金：`deposit_fen = ceil(Σ(qty × 成交单价) × deposit_ratio_bp / 10000)`（默认 `deposit_ratio_bp=2000`，即 20%；向上取整）；场次规则快照含 `deposit_ratio_bp`、`cancel_cutoff_hours`、`refund_policy_text`、`missed_policy_text`、`rule_version`。`payable_amount_fen = total_amount_fen - deposit_fen`。
+- 试预约/无款：`booking.trial_no_payment=true` 且 `trade.payment=false` 时，下单直接置为 `confirmed`（跳过订金与支付单，`expires_at=null`）；`trade.payment=false` 且未开启试预约返回 403 `FEATURE_DISABLED`（`details.feature_key="trade.payment"`）。
+- 并发与幂等：下单按 `session_menu_item_id` 主键升序 → `time_slot` 顺序 `SELECT ... FOR UPDATE`；库存不足 409 `STOCK_INSUFFICIENT`，时段满 409 `SLOT_FULL`；下单单事务写入订单、明细、规则/地点/开席时间快照、支付单（如有）、幂等记录与 outbox 任务；`(merchant_id, idempotency_key)` 唯一，重放校验规范化请求哈希，不一致返回 409 `IDEMPOTENCY_CONFLICT`。
+- 库存/时段释放幂等：`booking.inventory_released_at` 标记确保同一订单只释放一次（取消、支付超时、未核销退款/场次地点变更自动退款等入口统一调用 `trade.Service.ReleaseBookingInventory`）。
+- 支付网关：`PaymentGateway` 接口含 mock 与微信骨架。mock 真实走状态机：下单生成可预测外部单号 `MOCK-PAY-<payment_id>`，通过 `outbox_task(task_type=mock_payment_callback)` 异步投递签名回调；回调 HMAC-SHA256 签名头 `X-Mock-Signature`（密钥 `PAYMENT_MOCK_SECRET`），退款外部单号 `MOCK-REF-<refund_no>`。微信骨架配置 `WECHAT_APP_ID`/`WECHAT_MCH_ID`/`WECHAT_APIV3_KEY`；未配置时下单/退款/回调返回 503 `DEPENDENCY_UNAVAILABLE`（`details.channel_code="CHANNEL_UNAUTHORIZED"`），已配置时下单/退款返回 `CHANNEL_NOT_IMPLEMENTED`（首期不接真实渠道），回调使用 `X-Wechat-Signature` HMAC 验签骨架。`APP_ENV=production` 拒绝 mock 渠道启动。
+- 支付回调 `POST /v1/payments/callback/{provider}`（公开，`security: []`）：验签失败 403；非法 JSON/缺外部单号/未知状态 400 `VALIDATION_FAILED`；`(provider, external_ref)` 去重，重复成功回调幂等；金额不一致写 `reconcile_case(type=amount_mismatch)` 且不推进支付；未知外部单号写 `orphan_callback` 工单；失败回调将支付单置 `failed` 并释放 `pending_key`；成功回调在 booking 行锁内处理：若订单已过期/已关闭（含回调到达时已超过 `expires_at`，先按超时释放）则记 `late_callback` 工单、自动按原路全额退款（系统发起/审批、`refund.execute` outbox）并将订单置 `refund_pending`。退款回调 `POST /v1/refunds/callback/{provider}` 同样验签/去重/金额校验，成功联动更新退款单、支付单、订单与 `refund.succeeded` 审计，失败写 `refund_failed` 工单并恢复订单状态。
+- 支付超时与爽约：Worker 定时周期（默认每 10 秒，见 `cmd/worker/main.go`）扫描两类任务：① `pending_payment` 且 `expires_at <= now` 的订单，释放库存/时段并置 `expired`（与回调以 booking 行锁先到先得）；② 场次 `end_at <= now` 且场次状态为 `published`/`ended` 时，将未核销的 `paid/confirmed` 订单置 `closed_no_show`（`payment.Repo.MarkNoShows`）。
+- 取消与退款规则（以订单 `rule_snapshot_json` 为准）：
+  - 顾客提前通知取消：默认无截止时间（`cancel_cutoff_hours=0` 表示无截止），开席前取消全额退订金；若场次规则设置截止小时且取消时距开席不足截止线，则不退订金；开席后取消不退订金；取消均释放库存/时段。
+  - 商户取消 / 平台管理员取消 / 场次地点变更：全额退订金；成交后已核销订单不可由顾客/商户直接退款，仅平台管理员可通过 `/v1/admin/bookings/{id}/refund` 发起并留审计。
+  - 未核销订单商户 owner 可经 `POST /v1/bookings/{id}/refund` 退款；已核销订单该接口返回 403；累计退款金额不得超过支付金额（超限 422 `RULE_VIOLATION`）。
+  - 场次取消/地点变更：对 `paid/confirmed` 有效订单批量自动创建 `pending` 退款单（`requested_by=system`、`approved_by=system`）、`refund.execute` outbox、通知任务与事件；退款经 Worker 调用渠道原路执行。
+- 核销：仅 `confirmed` 订单可核销；`POST /v1/merchant/redemptions` 支持 `redeem_token`（`merchant_scan`，HMAC 签名凭证，10 分钟有效）或 `booking_no`（`staff_confirm`）；`POST /v1/bookings/{id}/redeem` 为按订单 ID 的 `staff_confirm`（可带 `code` 作为记录短码，≤32 字符，服务端仅存 SHA-256 `code_hash`）；`redemption.booking_id` 唯一 + `booking` 行锁保证单次成功，重复核销返回 409 `ALREADY_REDEEMED`。
+- Worker：`internal/worker.Runner` 以 `FOR UPDATE SKIP LOCKED` 领取到期 `outbox_task`，先重排超时 `running` 任务（默认 5 分钟），在事务外执行任务（`mock_payment_callback`、`refund.execute`、`notify_session_cancelled`、`notify_session_changed`），成功置 `succeeded`；失败 `attempts+1`，指数退避（2s 起，每次翻倍，上限 5 分钟），达到 `max_attempts`（默认 5）置 `dead` 并写 `last_error`；`refund.execute` 死信会联动退款单 `failed`、`refund_failed` 工单并恢复订单状态。定时周期：outbox 默认每 5 秒处理一轮（每轮最多 20 条，`cmd/worker` 可通过 `WORKER_POLL_INTERVAL` 覆盖），支付超时释放与爽约关闭在同一定时周期内默认每 10 秒执行一轮；具体间隔见 `cmd/worker/main.go` 与 `internal/worker/runner.go`。
+
+### 11.1 接口清单
+
+| 方法与路径 | 说明 |
+|---|---|
+| `POST /v1/bookings` | 创建预订（`Idempotency-Key` 可选；请求体 `session_id`/`slot_id?`/`party_size`/`contact_name?`/`contact_phone?`/`remark?`/`items[{session_menu_item_id,qty}]`，`idempotency_key?`）；201 返回订单、明细、规则快照、支付单（试预约无支付单） |
+| `GET /v1/bookings` | 顾客本人订单列表（分页，`status?`）；商户 owner/staff 可用 `GET /v1/merchant/orders`，平台管理员可用 `GET /v1/admin/bookings` |
+| `GET /v1/bookings/{id}` | 订单详情（订单、明细、支付单、退款列表、核销记录、评价占位）；本人/所属商户/管理员可见 |
+| `POST /v1/bookings/{id}/cancel` | 取消订单（`reason?`）；按规则快照判定退款，释放库存/时段；待支付订单置支付单 `expired`，可退款时进入 `refund_pending` 并写 `refund.execute` outbox |
+| `POST /v1/bookings/{id}/refund` | 退款触发（T09 路由接入 T10 执行）：未核销由顾客本人/商户 owner/管理员发起，已核销仅平台管理员走下方专用接口；写 `refund(pending)` 与 `refund.execute` outbox |
+| `POST /v1/bookings/{id}/redeem-token` | 生成核销凭证（顾客本人/商户 owner/管理员；仅 `confirmed`；已核销返回 410 `GONE`；返回 `redeem_token`、`expires_at`、`qr_payload`） |
+| `POST /v1/bookings/{id}/redeem` | 商户按订单 ID 核销（`trade.redeem` 权限；`staff_confirm`，可带 `code`） |
+| `POST /v1/payments/callback/{provider}` | 支付渠道回调（公开；验签、幂等、对账、迟到退款） |
+| `POST /v1/refunds/callback/{provider}` | 退款渠道回调（公开；验签、幂等、对账、失败回退） |
+| `POST /v1/payments/{id}/mock-confirm` | mock 渠道模拟确认支付（仅 mock 且非生产；订单相关方或管理员；幂等；404/403 校验） |
+| `GET /v1/payments/{id}` | 查询支付单（订单可见性校验） |
+| `GET /v1/merchant/orders` | 商户订单列表（owner/staff，分页，`status?`） |
+| `POST /v1/merchant/orders/{id}/confirm` | 商户确认订单（owner/staff；`paid → confirmed`，审计 `booking.confirm`） |
+| `GET /v1/merchant/redemptions/lookup` | 按 `booking_no` 或 `redeem_token` 查询可核销性（`trade.redeem`；返回 `can_redeem` 与不可核销原因） |
+| `POST /v1/merchant/redemptions` | 商户核销（`trade.redeem`；`booking_no` 或 `redeem_token`） |
+| `GET /v1/admin/reconcile-cases` | 对账工单列表（仅平台管理员；`status?`，分页） |
+| `POST /v1/admin/reconcile-cases/{id}/resolve` | 对账工单处理（仅平台管理员；`status ∈ resolved,ignored` 默认 `resolved`，`resolution` 或 `conclusion` ≤512；已处理再处理 409） |
+| `GET /v1/admin/bookings` | 平台管理员订单列表（分页，`status?`） |
+| `POST /v1/admin/bookings/{id}/refund` | 平台管理员退款（支持已核销/爽约；`amount_fen?` 默认全部剩余可退，累计不得超支付金额；写 `booking.refund_request` 审计） |
+| `GET /v1/admin/outbox-tasks` | outbox 任务列表（仅平台管理员；`status?`，分页；API 状态映射 `running→processing`、`succeeded→done`） |
+
+### 11.2 审计与事件
+
+- 审计动作：`booking.cancel`、`booking.confirm`、`booking.redeem`、`booking.refund_request`、`booking.expire`、`booking.no_show`、`payment.succeeded`、`payment.failed`、`payment.late_callback`、`refund.succeeded`、`refund.failed`、`reconcile_case.resolve`。
+- 关键 outbox 任务：`mock_payment_callback`、`refund.execute`、`notify_session_cancelled`、`notify_session_changed`；任务唯一键 `idempotency_key` 防重复入队。
+

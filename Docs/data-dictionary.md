@@ -1,9 +1,9 @@
 # 数据字典（A 组：组织与身份数据模型）
 
-> 版本：v0.1（T04 / I74-82，2026-12-21）
+> 版本：v0.2（T04 / I74-82，2026-12-21；T09 / I74-87，2026-12-22；T14 / I74-92，2026-12-22；T10 / I74-88，2026-12-22）
 > 依据：系统架构设计 v0.1 §2（数据模型与约束约定）、§2.2 A 组逻辑表、§4.5（商户转移）、§8.1（工程规范）
 > 迁移文件：`services/api/migrations/0002_platform_org_auth.up.sql` / `.down.sql`
-> 说明：本文件仅描述已落地的 A 组逻辑表；后续域（交易、内容、账单等）在各自迁移落地后补充。
+> 说明：本文件描述已落地的 A 组、B 组（交易场次与订单支付）逻辑表；内容、账单等其他域在各自迁移落地后补充。
 
 ## 1. 全局约定（架构 §2）
 
@@ -76,8 +76,7 @@ T14 起 transfer-city 以“审批记录 + 审计 + 快照”实现（无独立�
 
 - 场次 `rule_snapshot_json` 默认值（首期）：`deposit_ratio_bp=2000`（20%）、`cancel_cutoff_hours=0`、`refund_policy_text`（开席前顾客通过小程序取消并通知到商户全额退订金；商户取消或变更地点全额退订金）、`missed_policy_text`（开席后未到店/爽约不退订金）、`rule_version=v1`。
 - 历史快照不可变：地点变更不修改既有 `booking.location_snapshot_json`，仅写 `booking.pending_change_notice_json`（含 `requires_acknowledgement`、`before`/`after`、`session_version`、`reason`、`changed_at`）。
-- T09 对 T10/T11 表（`booking`、`booking_item`、`payment`、`refund`、`outbox_task`、`event_log`）采用运行时表存在性守卫 + 原始 SQL，迁移未建表时安全降级（返回空/0/安全跳过）；T10 迁移落地后按同一列投影启用联动。
-
+- T09 对 T10/T11 表（`booking`、`booking_item`、`payment`、`refund`、`outbox_task`、`event_log`）采用运行时表存在性守卫 + 原始 SQL，迁移未建表时安全降级（返回空/0/安全跳过）；T10 迁移（0005）落地后按同一列投影启用联动；T09 集成测试使用最小 stub 表模拟 T10/T11 表。
 
 ## 7. 城市运营与代理业务（D 组，T14）
 
@@ -99,3 +98,26 @@ T14 起 transfer-city 以“审批记录 + 审计 + 快照”实现（无独立�
 - 线索转化：同一事务创建 `merchant`（`status=active`、`onboarded_at=now`）、写入 `merchant_agent_binding`（如线索归属有效代理且代理覆盖线索城市）、按需创建 `user` + `user_identity(provider=phone)` + `role_grant(role=merchant_owner, scope_type=merchant)`，并更新线索 `stage=active` 与 `converted_merchant_id`。
 - 审计动作：`lead.create|update|stage|convert`、`operating_template.create|publish|archive`、`training_task.create|update`、`inspection_record.create`、`service_ticket.create|update`、`merchant.transfer_city`（含 `approval`/`previous_binding`/`new_binding` 快照）；转化闭环同时写 `merchant.create`、`merchant.bind_agent`、`role_grant.grant`、`user.create`。
 - 迁移回滚说明：`0004` down 会先恢复 `business_session` 的商户复合外键 `(merchant_id, city_id) → merchant(id, city_id)` 再删除 D 组 5 张表；若库中已存在跨城市迁移后 `business_session.city_id ≠ merchant.city_id` 的历史数据（按设计保留历史归属），回滚会因复合外键校验失败，需先完成数据对账/归档后再回滚；CI 与干净库 up→down→up 可重复执行（由 `tests/integration/migrations_test.go` 验证）。
+
+## 8. 预订、支付、退款、核销与 Worker（T10）
+
+> 迁移文件：`services/api/migrations/0005_bookings_payments_worker.up.sql` / `.down.sql`（独立编号，不修改 0001–0004；`0004` 归 T14 城市运营与代理业务；`event_log` 仍归 T11）。
+> 模块：`services/api/internal/payment`、`services/api/internal/worker`。
+
+| 表 | 说明 | 关键唯一约束 / 约束 |
+|---|---|---|
+| `booking` | 预订订单 | `UNIQUE(booking_no)`、`UNIQUE(merchant_id, idempotency_key)`；FK `merchant_id/user_id/session_id/slot_id`；`status IN (pending_payment,paid,confirmed,redeemed,cancelled,expired,refund_pending,refunded,closed_no_show)`；`party_size ≥ 1`；`deposit_fen/total_amount_fen/refunded_amount_fen ≥ 0`；快照字段 `rule_snapshot_json`、`location_snapshot_json`、`session_start_at_snapshot`、`pending_change_notice_json`；`expires_at` 支付截止；`refund_from_status` 记录进入 `refund_pending` 前状态；`inventory_released_at` 保证库存/时段释放幂等；索引 `(user_id,status)`、`(merchant_id,session_id)`、`(session_id,status)`、`(status,expires_at)` |
+| `booking_item` | 订单明细 | FK `booking_id → booking`、`session_menu_item_id → session_menu_item`；`qty ≥ 1`；`unit_price_fen`/`price_fen`/`amount_fen ≥ 0`；`dish_name_snapshot` 固化下单菜名；`price_fen` 与 `unit_price_fen` 同值（兼容 T10 口径） |
+| `redemption` | 订单核销（单次） | `UNIQUE(booking_id)`；FK `booking_id`、`merchant_id`；`method IN (merchant_scan,staff_confirm)`；`code_hash` 存 SHA-256 十六进制，`code` 可选短码（≤32）；`redeemed_by`、`redeemed_at` |
+| `payment` | 支付单 | `UNIQUE(provider, external_ref)`；`UNIQUE(pending_key)`（同一 booking 仅一个 pending 支付单，pending 时为 `booking_id`，终态置 NULL）；`provider IN (mock,wechat)`；`status IN (pending,paid,failed,expired,refunded,partially_refunded)`；`amount_fen ≥ 0`；`params_json` 保存渠道下单参数 |
+| `refund` | 退款单 | `UNIQUE(refund_no)`、`UNIQUE(merchant_id, idempotency_key)`、`UNIQUE(provider, external_ref)`；FK `payment_id`、`booking_id`；`status IN (pending,processing,success,failed,cancelled)`（API 将 `success` 映射为 `succeeded`）；`amount_fen > 0`；`requested_by`/`approved_by` 记录发起/审批（系统为 `system`）；`completed_at` |
+| `reconcile_case` | 对账异常工单 | `UNIQUE(type, provider, external_ref)`；`type` 覆盖 `late_callback`/`amount_mismatch`/`orphan_callback`/`refund_failed`；`status IN (open,resolved,ignored)`；`expected_amount_fen`/`actual_amount_fen`、`resolution`（≤512）、`resolved_by`/`resolved_at`、`payload_json` |
+| `idempotency_record` | 幂等记录（持久化，供下单业务幂等） | `UNIQUE(scope, idempotency_key)`；`request_hash`、`response_status`、`response_body_json`、`expires_at` |
+| `outbox_task` | Outbox 异步任务 | `UNIQUE(idempotency_key)`；`status IN (pending,running,succeeded,dead)`；`attempts ≥ 0`、`max_attempts ≥ 1`；`next_run_at`、`locked_by`、`locked_at`、`last_error`；索引 `(status,next_run_at)` |
+
+补充约定：
+
+- 业务幂等：下单以 `(merchant_id, idempotency_key)` + `request_hash` 判重；退款以 `(merchant_id, idempotency_key)` 判重；渠道回调以 `(provider, external_ref)` 判重；核销以 `redemption.booking_id` 唯一约束 + booking 行锁保证单次成功。
+- 支付/退款金额约束：累计成功/进行中退款金额不得超过支付单 `amount_fen`；部分退款期间订单保持/恢复 `refund_pending` 或原状态（`refund_from_status`）。
+- outbox 重试：`next_run_at` 指数退避（2s 起翻倍，上限 5 分钟），达到 `max_attempts` 置 `dead`；`locked_by`/`locked_at` 用于 `FOR UPDATE SKIP LOCKED` 多 Worker 领取与超时重排。
+- 迁移可逆：`0005*.down.sql` 在关闭外键检查后按依赖逆序删除上述 8 张表。

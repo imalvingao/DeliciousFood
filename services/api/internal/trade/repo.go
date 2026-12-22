@@ -653,6 +653,59 @@ func (r *Repo) ListBookingItems(ctx context.Context, bookingID string) ([]Bookin
 	return rows, nil
 }
 
+// ListBookingItemsForRelease 按 session_menu_item_id 主键升序返回订单明细（保证与下单一致的加锁顺序）。
+func (r *Repo) ListBookingItemsForRelease(ctx context.Context, bookingID string) ([]BookingItemRow, error) {
+	ok, err := r.tableExists(ctx, "booking_item")
+	if err != nil || !ok {
+		return []BookingItemRow{}, err
+	}
+	var rows []BookingItemRow
+	err = r.conn(ctx).Raw(
+		"SELECT id, booking_id, session_menu_item_id, dish_id, dish_name_snapshot, qty, unit_price_fen, amount_fen "+
+			"FROM booking_item WHERE booking_id = ? ORDER BY session_menu_item_id ASC, id ASC",
+		bookingID,
+	).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// MarkBookingInventoryReleased 原子标记订单库存已释放；返回本次是否由调用方首次标记。
+func (r *Repo) MarkBookingInventoryReleased(ctx context.Context, bookingID string, now time.Time) (bool, error) {
+	ok, err := r.tableExists(ctx, "booking")
+	if err != nil || !ok {
+		return false, err
+	}
+	res := r.conn(ctx).Exec(
+		"UPDATE booking SET inventory_released_at = ?, updated_at = ? WHERE id = ? AND inventory_released_at IS NULL",
+		now, now, bookingID,
+	)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// GetBookingSlotID 查询订单绑定的时段 ID（未绑定或订单不存在返回 nil）。
+func (r *Repo) GetBookingSlotID(ctx context.Context, bookingID string) (*string, error) {
+	ok, err := r.tableExists(ctx, "booking")
+	if err != nil || !ok {
+		return nil, err
+	}
+	var row struct {
+		SlotID *string `gorm:"column:slot_id"`
+	}
+	res := r.conn(ctx).Raw("SELECT slot_id FROM booking WHERE id = ?", bookingID).Scan(&row)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, nil
+	}
+	return row.SlotID, nil
+}
+
 // PaymentRow 是 payment 投影。
 type PaymentRow struct {
 	ID         string

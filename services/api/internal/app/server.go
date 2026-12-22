@@ -11,6 +11,7 @@ import (
 	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/ops"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/org"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/payment"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/db"
@@ -27,17 +28,25 @@ type ServerDeps struct {
 	Clock        clock.Clock
 	ReadyTimeout time.Duration
 	ReadyCheck   ReadyCheckFunc
+	// 预订/支付配置（T10）。
+	AppEnv              string
+	PaymentProvider     string
+	PaymentTimeout      time.Duration
+	MockPaymentSecret   string
+	TokenSecret         string
+	WeChatPaymentConfig payment.WechatConfig
 }
 
 // Server 组合 org/user 模块处理器并实现 httpapi.ServerInterface：
 // 未覆写的方法由内嵌的 httpapi.Unimplemented 返回 501 NOT_IMPLEMENTED。
 type Server struct {
 	httpapi.Unimplemented
-	org   *org.Handler
-	user  *user.Handler
-	trade *trade.Handler
-	ops   *ops.Handler
-	ready ReadyCheckFunc
+	org     *org.Handler
+	user    *user.Handler
+	trade   *trade.Handler
+	ops     *ops.Handler
+	payment *payment.Handler
+	ready   ReadyCheckFunc
 }
 
 var _ httpapi.ServerInterface = (*Server)(nil)
@@ -57,6 +66,15 @@ func NewServer(deps ServerDeps) *Server {
 	tradeSvc := trade.NewService(tradeRepo, deps.DB, clk)
 	opsRepo := ops.NewRepo(deps.DB)
 	opsSvc := ops.NewService(opsRepo, deps.DB, clk)
+	paymentRepo := payment.NewRepo(deps.DB)
+	paymentSvc := payment.NewService(paymentRepo, tradeRepo, tradeSvc, deps.DB, clk, payment.Options{
+		AppEnv:         deps.AppEnv,
+		Provider:       deps.PaymentProvider,
+		PaymentTimeout: deps.PaymentTimeout,
+		MockSecret:     deps.MockPaymentSecret,
+		TokenSecret:    deps.TokenSecret,
+		WeChat:         deps.WeChatPaymentConfig,
+	})
 
 	timeout := deps.ReadyTimeout
 	if timeout <= 0 {
@@ -67,11 +85,12 @@ func NewServer(deps ServerDeps) *Server {
 		check = func(ctx context.Context) error { return db.Ping(ctx, deps.DB, timeout) }
 	}
 	return &Server{
-		org:   org.NewHandler(orgSvc),
-		user:  user.NewHandler(userSvc),
-		trade: trade.NewHandler(tradeSvc, userSvc),
-		ops:   ops.NewHandler(opsSvc),
-		ready: check,
+		org:     org.NewHandler(orgSvc),
+		user:    user.NewHandler(userSvc),
+		trade:   trade.NewHandler(tradeSvc, userSvc),
+		ops:     ops.NewHandler(opsSvc),
+		payment: payment.NewHandler(paymentSvc, userSvc),
+		ready:   check,
 	}
 }
 
@@ -321,4 +340,60 @@ func (s *Server) PostBookingAcknowledgeChange(c *gin.Context, id string) {
 }
 func (s *Server) PostBookingRefund(c *gin.Context, id string, p httpapi.PostBookingRefundParams) {
 	s.trade.PostBookingRefund(c, id, p)
+}
+
+// ---- payment / booking / redemption / reconcile 模块转发（T10） ----
+
+func (s *Server) PostBookings(c *gin.Context, p httpapi.PostBookingsParams) {
+	s.payment.PostBookings(c, p)
+}
+func (s *Server) GetBookings(c *gin.Context, p httpapi.GetBookingsParams) {
+	s.payment.GetBookings(c, p)
+}
+func (s *Server) GetBooking(c *gin.Context, id string) { s.payment.GetBooking(c, id) }
+func (s *Server) PostBookingRedeem(c *gin.Context, id string) {
+	s.payment.PostBookingRedeem(c, id)
+}
+func (s *Server) PostBookingRedeemToken(c *gin.Context, id string) {
+	s.payment.PostBookingRedeemToken(c, id)
+}
+func (s *Server) PostBookingCancel(c *gin.Context, id string) {
+	s.payment.PostBookingCancel(c, id)
+}
+func (s *Server) PostPaymentCallback(c *gin.Context, provider string) {
+	s.payment.PostPaymentCallback(c, provider)
+}
+func (s *Server) PostRefundCallback(c *gin.Context, provider string) {
+	s.payment.PostRefundCallback(c, provider)
+}
+func (s *Server) PostPaymentMockConfirm(c *gin.Context, id string) {
+	s.payment.PostPaymentMockConfirm(c, id)
+}
+func (s *Server) GetPayment(c *gin.Context, id string) { s.payment.GetPayment(c, id) }
+func (s *Server) GetMerchantOrders(c *gin.Context, p httpapi.GetMerchantOrdersParams) {
+	s.payment.GetMerchantOrders(c, p)
+}
+func (s *Server) PostMerchantOrderConfirm(c *gin.Context, id string) {
+	s.payment.PostMerchantOrderConfirm(c, id)
+}
+func (s *Server) GetMerchantRedemptionLookup(c *gin.Context, p httpapi.GetMerchantRedemptionLookupParams) {
+	s.payment.GetMerchantRedemptionLookup(c, p)
+}
+func (s *Server) PostMerchantRedemptions(c *gin.Context) {
+	s.payment.PostMerchantRedemptions(c)
+}
+func (s *Server) GetAdminReconcileCases(c *gin.Context, p httpapi.GetAdminReconcileCasesParams) {
+	s.payment.GetAdminReconcileCases(c, p)
+}
+func (s *Server) PostAdminReconcileCaseResolve(c *gin.Context, id string) {
+	s.payment.PostAdminReconcileCaseResolve(c, id)
+}
+func (s *Server) GetAdminBookings(c *gin.Context, p httpapi.GetAdminBookingsParams) {
+	s.payment.GetAdminBookings(c, p)
+}
+func (s *Server) PostAdminBookingRefund(c *gin.Context, id string, p httpapi.PostAdminBookingRefundParams) {
+	s.payment.PostAdminBookingRefund(c, id, p)
+}
+func (s *Server) GetAdminOutboxTasks(c *gin.Context, p httpapi.GetAdminOutboxTasksParams) {
+	s.payment.GetAdminOutboxTasks(c, p)
 }

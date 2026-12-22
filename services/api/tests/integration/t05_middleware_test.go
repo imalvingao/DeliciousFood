@@ -391,7 +391,7 @@ func TestT05IntegrationAuthzMatrixAndAudit(t *testing.T) {
 		{name: "owner profile patch succeeds", method: "PATCH", path: "/v1/merchant/profile", token: f.tokens["owner"], body: `{"name":"TEST_新名字"}`, wantStatus: 200},
 		{name: "owner list sessions reaches handler 200", method: "GET", path: "/v1/merchant/sessions", token: f.tokens["owner"], wantStatus: 200},
 		{name: "staff list sessions reaches handler 200", method: "GET", path: "/v1/merchant/sessions", token: f.tokens["staff"], wantStatus: 200},
-		{name: "staff redemption uses default trade.redeem permission", method: "POST", path: "/v1/merchant/redemptions", token: f.tokens["staff"], body: `{}`, wantStatus: 501},
+		{name: "staff redemption uses default trade.redeem permission", method: "POST", path: "/v1/merchant/redemptions", token: f.tokens["staff"], body: `{}`, wantStatus: 400, wantCode: "VALIDATION_FAILED"},
 		{
 			name: "staff forbidden on merchant profile patch (owner only)", method: "PATCH", path: "/v1/merchant/profile", token: f.tokens["staff"], body: `{"name":"TEST_x"}`,
 			wantStatus: 403, wantCode: "FORBIDDEN", wantReason: "no_grant", actorID: f.staffID, actorRole: authz.RoleMerchantStaff,
@@ -402,7 +402,7 @@ func TestT05IntegrationAuthzMatrixAndAudit(t *testing.T) {
 			wantStatus: 403, wantCode: "FORBIDDEN", wantReason: "permission_missing", auditRoute: "/v1/merchant/contents/:id", actorID: f.staffID, actorRole: authz.RoleMerchantStaff,
 			permission: authz.PermContentPublish, roles: []string{authz.RoleMerchantOwner, authz.RoleMerchantStaff}, expectAudit: "authz.denied",
 		},
-		{name: "customer list bookings reaches handler 501", method: "GET", path: "/v1/bookings", token: f.tokens["customer"], wantStatus: 501},
+		{name: "customer list bookings reaches handler 200", method: "GET", path: "/v1/bookings", token: f.tokens["customer"], wantStatus: 200},
 	}
 	for _, s := range steps {
 		t.Run(s.name, func(t *testing.T) {
@@ -666,8 +666,11 @@ func TestT05IntegrationFeaturePriorityKillBypass(t *testing.T) {
 		t.Fatalf("PUT booking.trial_no_payment=true status=%d body=%s", wTrial.Code, wTrial.Body.String())
 	}
 	wTrialBook := f.do(t, "POST", "/v1/bookings", f.tokens["customer"], `{}`, nil)
-	if wTrialBook.Code != http.StatusNotImplemented {
-		t.Fatalf("无款试预约例外后下单 status=%d body=%s, want 501", wTrialBook.Code, wTrialBook.Body.String())
+	if wTrialBook.Code != http.StatusBadRequest {
+		t.Fatalf("无款试预约例外后下单 status=%d body=%s, want 400", wTrialBook.Code, wTrialBook.Body.String())
+	}
+	if c, _ := t05DecodeErr(t, wTrialBook); c != "VALIDATION_FAILED" {
+		t.Errorf("无款试预约例外后下单 code=%q, want VALIDATION_FAILED", c)
 	}
 
 	// ---------- (b) 优先级 merchant > city > platform 与 killed 最高优先（city_agent.enabled） ----------
@@ -1192,8 +1195,8 @@ func TestT05IntegrationWhitelistAndExternalLogin(t *testing.T) {
 	}
 	wAfter := f.do(t, "POST", "/v1/bookings", f.tokens["customer"], `{}`, nil)
 	t05ExpectNotWhitelistDenied(t, wAfter, "白名单内顾客 POST /v1/bookings")
-	if wAfter.Code != http.StatusNotImplemented {
-		t.Errorf("白名单内顾客 POST /v1/bookings status=%d body=%s, want 501", wAfter.Code, wAfter.Body.String())
+	if wAfter.Code != http.StatusBadRequest {
+		t.Errorf("白名单内顾客 POST /v1/bookings status=%d body=%s, want 400", wAfter.Code, wAfter.Body.String())
 	}
 	if n := f.countAudit(t, "pilot_whitelist.upsert", f.adminID); n == 0 {
 		t.Errorf("audit_log 缺少 pilot_whitelist.upsert")
@@ -1305,8 +1308,8 @@ func TestT05IntegrationWhitelistAndExternalLogin(t *testing.T) {
 		t.Errorf("auto_add after 异常: %v", after)
 	}
 	wAfterShare := f.do(t, "GET", "/v1/bookings", f.tokens["customer"], "", nil)
-	if wAfterShare.Code != http.StatusNotImplemented {
-		t.Fatalf("分享入口自动加入后 GET bookings status=%d body=%s, want 501", wAfterShare.Code, wAfterShare.Body.String())
+	if wAfterShare.Code != http.StatusOK {
+		t.Fatalf("分享入口自动加入后 GET bookings status=%d body=%s, want 200", wAfterShare.Code, wAfterShare.Body.String())
 	}
 
 	// 外部登录渠道开关：channel.external 默认关闭。

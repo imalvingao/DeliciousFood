@@ -48,10 +48,12 @@ const (
 	BookingStatusClosedNoShow   = "closed_no_show"
 
 	// 退款状态：DB 使用 success，API 层通过 RefundDTO 映射为 succeeded。
-	RefundStatusPending   = "pending"
-	RefundStatusSuccess   = "success"
-	RefundStatusFailed    = "failed"
-	RefundStatusCancelled = "cancelled"
+	PaymentStatusPaid              = "paid"
+	PaymentStatusPartiallyRefunded = "partially_refunded"
+	RefundStatusPending            = "pending"
+	RefundStatusSuccess            = "success"
+	RefundStatusFailed             = "failed"
+	RefundStatusCancelled          = "cancelled"
 
 	// ScopeMerchant 是 DB/审计层的商户范围名。
 	ScopeMerchant = "merchant"
@@ -435,6 +437,8 @@ type Service interface {
 	// 库存与时段容量（T10 下单/取消/释放资源时调用）
 	AdjustSessionMenuItemSoldQty(ctx context.Context, sessionMenuItemID string, delta int) (*SessionMenuItem, error)
 	ReserveTimeSlot(ctx context.Context, slotID string, delta int) (*TimeSlot, error)
+	// ReleaseBookingInventory 幂等释放订单占用的库存与时段（供取消/过期/退款流程调用）。
+	ReleaseBookingInventory(ctx context.Context, bookingID string) error
 
 	// 公开查询
 	GetMerchantToday(ctx context.Context, merchantID string) (*MerchantTodayView, error)
@@ -1533,6 +1537,68 @@ func (s *service) ChangeSessionLocation(ctx context.Context, actor Actor, mercha
 					string(payload), "session_location_change:"+sess.ID+":"+b.ID+":"+itoa(sess.Version), now); err != nil {
 					return dberr.Map(err, "", "")
 				}
+				// T10：商户变更地点，对已支付的有效订单自动全额原路退还订金（系统发起、自动通过）。
+				if b.Status == BookingStatusPaid || b.Status == BookingStatusConfirmed {
+					pay, err := s.repo.GetLatestPayment(ctx, b.ID)
+					if err != nil {
+						return dberr.Map(err, "", "")
+					}
+					if pay != nil && (pay.Status == PaymentStatusPaid || pay.Status == PaymentStatusPartiallyRefunded) {
+						activeRefunded, err := s.repo.SumActiveRefundFen(ctx, b.ID)
+						if err != nil {
+							return dberr.Map(err, "", "")
+						}
+						remaining := pay.AmountFen - activeRefunded
+						if remaining > 0 {
+							if err := s.ReleaseBookingInventory(ctx, b.ID); err != nil {
+								return err
+							}
+							reasonText := "商户变更场次地点，自动全额退还订金"
+							refundNow := now
+							ref := &RefundRow{
+								ID:             idgen.NewAt(now, nil),
+								PaymentID:      pay.ID,
+								BookingID:      b.ID,
+								MerchantID:     merchantID,
+								Provider:       pay.Provider,
+								RefundNo:       "RF" + idgen.NewAt(now, nil),
+								AmountFen:      remaining,
+								Reason:         &reasonText,
+								Status:         RefundStatusPending,
+								RequestedBy:    "system",
+								RequestedAt:    &refundNow,
+								IdempotencyKey: "session_location_refund:" + sess.ID + ":" + b.ID + ":" + itoa(sess.Version),
+								CreatedAt:      now,
+								UpdatedAt:      now,
+							}
+							autoApproved := "system"
+							ref.ApprovedBy = &autoApproved
+							if err := s.repo.CreateRefund(ctx, ref); err != nil {
+								return mapWriteErr(err, "退款记录已存在", "", true)
+							}
+							refundPayload, _ := json.Marshal(map[string]any{
+								"refund_id": ref.ID, "booking_id": b.ID, "payment_id": pay.ID, "amount_fen": remaining,
+							})
+							if err := s.repo.EnqueueOutbox(ctx, idgen.NewAt(now, nil), "refund.execute", EntityRefund, ref.ID,
+								string(refundPayload), "refund.execute:"+ref.ID, now); err != nil {
+								return dberr.Map(err, "", "")
+							}
+							if err := s.repo.UpdateBookingStatus(ctx, b.ID, BookingStatusRefundPending, now, map[string]any{
+								"refund_from_status": b.Status,
+							}); err != nil {
+								return dberr.Map(err, "", "")
+							}
+							refProps, _ := json.Marshal(map[string]any{
+								"booking_id": b.ID, "refund_id": ref.ID, "amount_fen": remaining,
+								"reason": reasonText, "session_id": sess.ID,
+							})
+							if err := s.repo.AppendEventLog(ctx, idgen.NewAt(now, nil), platformID, cityID, merchantID, b.UserID,
+								"booking_refund_requested", string(refProps), "refund_request:"+b.ID+":session_location:"+itoa(sess.Version), now); err != nil {
+								return dberr.Map(err, "", "")
+							}
+						}
+					}
+				}
 				evProps, _ := json.Marshal(map[string]any{
 					"booking_id": b.ID, "session_id": sess.ID, "session_version": sess.Version,
 					"before_address": oldAddress, "after_address": addr, "reason": reason,
@@ -1818,6 +1884,45 @@ func (s *service) GetPrepSummary(ctx context.Context, actor Actor, merchantID, i
 // AdjustSessionMenuItemSoldQty 调整场次菜品已售数量（delta 正数占用库存，负数释放库存）。
 // 使用 FOR UPDATE 锁定 session_menu_item 行；超卖返回 STOCK_INSUFFICIENT；售罄后不可再预订。
 // 由 T10 下单/取消/退款/过期流程在自身事务内调用（ctx 携带事务时复用该事务）。
+// ReleaseBookingInventory 幂等释放订单占用的库存与时段。
+// 通过 booking.inventory_released_at 标记确保同一订单只释放一次（取消/过期/退款等在各自事务内调用）。
+func (s *service) ReleaseBookingInventory(ctx context.Context, bookingID string) error {
+	run := func(ctx context.Context) error {
+		released, err := s.repo.MarkBookingInventoryReleased(ctx, bookingID, s.now())
+		if err != nil {
+			return dberr.Map(err, "", "")
+		}
+		if !released {
+			return nil
+		}
+		items, err := s.repo.ListBookingItemsForRelease(ctx, bookingID)
+		if err != nil {
+			return dberr.Map(err, "", "")
+		}
+		for _, it := range items {
+			if _, err := s.AdjustSessionMenuItemSoldQty(ctx, it.SessionMenuItemID, -it.Qty); err != nil {
+				return err
+			}
+		}
+		slotID, err := s.repo.GetBookingSlotID(ctx, bookingID)
+		if err != nil {
+			return dberr.Map(err, "", "")
+		}
+		if slotID != nil && *slotID != "" {
+			if _, err := s.ReserveTimeSlot(ctx, *slotID, -1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if db.TxFrom(ctx) != nil {
+		return run(ctx)
+	}
+	return s.withWriteTx(ctx, func(tx *gorm.DB) error {
+		return run(db.TxContext(ctx, tx))
+	})
+}
+
 func (s *service) AdjustSessionMenuItemSoldQty(ctx context.Context, sessionMenuItemID string, delta int) (*SessionMenuItem, error) {
 	if delta == 0 {
 		it, err := s.repo.GetSessionMenuItemByID(ctx, sessionMenuItemID)
@@ -1853,6 +1958,10 @@ func (s *service) AdjustSessionMenuItemSoldQty(ctx context.Context, sessionMenuI
 			it.SoldQty += delta
 			if it.SoldQty < 0 {
 				it.SoldQty = 0
+			}
+			// 释放库存后若仍有可售名额，自动解除售罄标记（便于取消/超时释放后重新预订）。
+			if it.SoldQty < it.Capacity {
+				it.IsSoldOut = false
 			}
 		}
 		it.UpdatedAt = now
@@ -2127,6 +2236,10 @@ func (s *service) RequestBookingRefund(ctx context.Context, actor Actor, booking
 		if !allowed {
 			return apperr.Forbidden("没有操作权限")
 		}
+		// T10 规则：已核销订单仅平台管理员可发起退款（且必须留审计），商户/顾客不可直接退款。
+		if b.Status == BookingStatusRedeemed && !isAdmin {
+			return apperr.Forbidden("已核销订单仅平台管理员可退款")
+		}
 		key := strings.TrimSpace(in.IdempotencyKey)
 		if key == "" {
 			key = idgen.New()
@@ -2203,7 +2316,23 @@ func (s *service) RequestBookingRefund(ctx context.Context, actor Actor, booking
 		if err := s.repo.CreateRefund(ctx, ref); err != nil {
 			return mapWriteErr(err, "退款记录已存在", "", true)
 		}
-		if err := s.repo.UpdateBookingStatus(ctx, bookingID, BookingStatusRefundPending, now, nil); err != nil {
+		// T10：未核销订单（paid/confirmed）进入退款流程时释放库存/时段；已核销/爽约不释放。
+		refundExtra := map[string]any{}
+		if b.Status == BookingStatusPaid || b.Status == BookingStatusConfirmed {
+			if err := s.ReleaseBookingInventory(ctx, bookingID); err != nil {
+				return err
+			}
+			refundExtra["refund_from_status"] = b.Status
+		}
+		// T10：写入 refund.execute outbox 任务，由 worker 调用支付渠道执行退款。
+		refundPayload, _ := json.Marshal(map[string]any{
+			"refund_id": ref.ID, "booking_id": bookingID, "payment_id": ref.PaymentID, "amount_fen": amount,
+		})
+		if err := s.repo.EnqueueOutbox(ctx, idgen.NewAt(now, nil), "refund.execute", EntityRefund, ref.ID,
+			string(refundPayload), "refund.execute:"+ref.ID, now); err != nil {
+			return dberr.Map(err, "", "")
+		}
+		if err := s.repo.UpdateBookingStatus(ctx, bookingID, BookingStatusRefundPending, now, refundExtra); err != nil {
 			return dberr.Map(err, "", "")
 		}
 		evProps, _ := json.Marshal(map[string]any{
