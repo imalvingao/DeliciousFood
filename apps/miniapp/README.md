@@ -107,7 +107,7 @@ pnpm --filter miniapp test              # 单元 + 组件
 pnpm --filter miniapp test:integration  # 真实 Go API + MySQL 集成测试（需按下节准备）
 ```
 
-当前基线（T21 交付）：单元测试 85/85 通过（10 个测试文件，含 `src/config/customer-flow.test.ts` 13 项、新增 `src/config/ai-assistant.test.ts`；路由清单 18 页 = 顾客端 6 + 商户端 12），组件测试 114/114 通过（9 个文件，含 `tests/components/customer-flow.test.tsx` 35 项与 `tests/components/merchant-ai-assistant.test.tsx` 12 项）。真实后端集成测试：T08 `auth-role-profile.integration.tsx` 6/6、T12 `customer-flow.integration.tsx` 7/7、T13 `merchant-workbench.integration.tsx` 4/4、T21 `ai-assistant.integration.tsx` 3/3（`AI_PROVIDER=mock` 与 `AI_PROVIDER` 留空降级两种模式各执行一次）。Playwright E2E 见 `e2e/t12-customer-flow.spec.ts`（5 条）。
+当前基线（T21 交付）：单元测试 85/85 通过（10 个测试文件，含 `src/config/customer-flow.test.ts` 13 项、新增 `src/config/ai-assistant.test.ts`；路由清单 18 页 = 顾客端 6 + 商户端 12），组件测试 114/114 通过（9 个文件，含 `tests/components/customer-flow.test.tsx` 35 项与 `tests/components/merchant-ai-assistant.test.tsx` 12 项）。真实后端集成测试：T08 `auth-role-profile.integration.tsx` 6/6、T12 `customer-flow.integration.tsx` 7/7、T13 `merchant-workbench.integration.tsx` 4/4、T21 `ai-assistant.integration.tsx` 3/3（`AI_PROVIDER=mock` 与 `AI_PROVIDER` 留空降级两种模式各执行一次）。Playwright E2E 见 `e2e/t12-customer-flow.spec.ts`（5 条）与 `e2e/t21-miniapp.spec.ts`（2 条，T21 mock/degraded 各 2/2 通过）。
 
 - 单元测试覆盖：路由表与页面文件一致性、产品/计费口径格式化、角色权限与路由裁决、登录/绑定表单校验与 redirect 清洗、API 错误归一化、Token 存储与 Taro.request 适配、禁止页面直连请求静态检查、商户状态标签/金额与 UTC 时间格式化、场次草稿与时段校验、核销码识别、指标格式化与人数汇总；T12 覆盖订金/尾款计算、金额/比例/截止时间/时区格式化、状态映射、错误码固定提示与可重试标记、幂等键、预约/评价/提议表单校验与规则快照一致性谓词。
 - 组件测试覆盖：T08 登录/渠道/权限/守卫/个人中心/绑定保护；T12 覆盖商户主页（分享卡、规则快照、售罄/满时段、关注/分享、登录引导）、预约与规则确认、支付轮询、订单列表/详情与变更通知/退款/核销码、评价提交、共创提议/投票/评论/进度、错误态与 `FEATURE_DISABLED`/`WHITELIST_REQUIRED` 提示；T13 场次新建复制发布与地址变更/取消、素材上传与分享卡、订单筛选/详情/备菜汇总/时段容量/核销重复与并发提示、退款处理、提议回复/接受发布、评价回复、看板 501/500/权限降级与角色权限过滤（新增 `merchant-session-edit.test.tsx`、`merchant-orders-redeem.test.tsx`、`merchant-refunds-media.test.tsx`、`merchant-ideas-reviews-dashboard.test.tsx`）；T21 素材/经营助手任务切换、输入校验、降级横幅与结果降级标记、证据窗口/样本量/不确定性、结果编辑/重置/复制、采纳与未采纳反馈、历史回看、接口错误重试、开关关闭/状态接口失败时工作台入口隐藏（`merchant-ai-assistant.test.tsx`）。
@@ -148,7 +148,7 @@ MINIAPP_API_BASE_URL='http://127.0.0.1:18131' pnpm --filter miniapp exec vitest 
 
 ### T21 AI 助手真实后端集成测试环境
 
-使用隔离库（示例名 `deliciousfood_t21_test`，已应用至 `0008_ai` 迁移）并写入 `--prod` 与 `--test` 种子；AI 生成依赖异步 worker，需同时启动 API 与 worker（同一 `DATABASE_URL`，`WORKER_POLL_INTERVAL=200ms`）。`AI_PROVIDER=mock` 验证正常结果，`AI_PROVIDER` 留空验证模板降级结果（“AI 模型未配置，以下为模板化结果”）。本文件仅 1 次登录（`TEST_merchant_owner`），测试内通过 `data-testid` 与真实 API 校验，无 PII 或生产数据。
+使用隔离库（示例名 `deliciousfood_t21_test`，已应用至 `0009` 迁移，含 T18 渠道迁移）并写入 `--prod` 与 `--test` 种子；AI 生成依赖异步 worker，需同时启动 API 与 worker（同一 `DATABASE_URL`，`WORKER_POLL_INTERVAL=200ms`）。`AI_PROVIDER=mock` 验证正常结果，`AI_PROVIDER` 留空验证模板降级结果（“AI 模型未配置，以下为模板化结果”）。本文件仅 1 次登录（`TEST_merchant_owner`），测试内通过 `data-testid` 与真实 API 校验，无 PII 或生产数据。实测 mock 3/3、degraded 3/3 通过。
 
 ```bash
 export DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:3306)/deliciousfood_t21_test?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true'
@@ -255,6 +255,17 @@ pnpm exec playwright test
 
 可用环境变量：`T12_E2E_DATABASE_URL`、`T12_E2E_DB_HOST`、`T12_E2E_DB_PORT`、`T12_E2E_DB_USER`、`T12_E2E_DB_PASSWORD`、`T12_E2E_DB_NAME`、`T12_E2E_MYSQL_BIN`、`T12_E2E_API_BIN`、`T12_E2E_API_PORT`（默认 18086）、`T12_E2E_WEB_PORT`（默认 4173）、`T12_E2E_BASE_URL`、`T12_E2E_MERCHANT_ID`（覆盖自动解析的 `TEST_MERCHANT` ID）、`T12_MERCHANT_USERNAME/PASSWORD`、`T12_CUSTOMER_USERNAME/PASSWORD`、`T12_E2E_SKIP_FIXTURE=1`。未安装 chromium-headless-shell 时配置已改用完整 Chromium（需先执行 `pnpm exec playwright install chromium`）。
 
+### Playwright E2E（T21 AI 助手 + admin-web 冒烟）
+
+根目录 `playwright.t21.config.ts` + `e2e/t21/global-setup.mjs` 提供真实 Chromium + 真实 Go API + worker + 隔离 MySQL 库（迁移至 0009）+ `apps/miniapp/dist/h5` 与 `apps/admin-web/dist` 静态构建的端到端测试：
+
+- `T21_E2E_AI_PROVIDER=mock|degraded` 控制正常/降级模式（degraded 时 `AI_PROVIDER` 置空），每次运行重启 API 与 worker（`WORKER_POLL_INTERVAL=200ms`）。
+- `e2e/t21/serve-static.mjs`：分别托管 admin-web 与 miniapp H5 产物，SPA fallback，并将 `/api` 代理至本次启动的 API。
+- `apps/miniapp/e2e/t21-miniapp.spec.ts`（2 条）：商户登录后工作台入口 → 素材助手 4 项任务与经营助手 3 项任务逐项生成（证据窗口/样本量/不确定性/降级统一文案/不自动发布校验）→ 编辑/复制（剪贴板）/重置与采纳反馈 → 内容数量前后不变证明不自动发布；第二个用例通过管理端 API 关闭 `ai.material` / `ai.business` 开关，验证工作台入口隐藏且直达页显示禁用提示，`finally` 恢复开关。
+- `apps/admin-web/e2e/t21-admin.spec.ts`（3 条）：城市助手/内容计划、AI 建议列表详情/通过/驳回校验与审计/反馈、知识条目生命周期。
+
+执行前置：隔离库已完成 `migrate up`（0009）、`seed --prod`、`seed --test`；已构建 `apps/admin-web/dist` 与 `apps/miniapp/dist/h5`；准备 API/worker 二进制或 `T21_E2E_GO_BIN`。命令与完整环境变量见 `apps/admin-web/README.md`（实测 mock 与 degraded 各 5/5 通过，其中 miniapp 各 2/2）。
+
 ## 已知限制与上游缺口
 
 - 服务端 `GET /v1/bookings/{id}` 的 `BookingDetailDTO` 当前将 `review` 字段固定置空（`services/api/internal/payment/dto.go`），评价提交成功后订单详情无法从该接口回显已评价内容；前端组件已支持渲染 `detail.review`，当前通过本地成功态展示提交结果，真实后端测试通过 `GET /v1/merchant/reviews` 验证评价已持久化。该问题已反馈服务端/架构角色，前端未修改服务端实现。
@@ -262,7 +273,7 @@ pnpm exec playwright test
 - `cmd/seed --test` 目前仅创建 `TEST_platform_admin` 与 `TEST_merchant_owner`，缺少 T23 验收依赖的 `TEST_customer`；当前由 `tests/integration/fixtures/test-customer.sql` 临时补齐，待 T04 seed 修复后可移除该补偿说明。
 - `/v1/merchant/dashboard` 当前分支服务端无实现（仅 Unimplemented 占位，返回 501 `NOT_IMPLEMENTED`）；前端看板页已按 `dashboard-unavailable-notice` 降级提示处理并保留其他入口，需服务端补齐指标接口后自动展示。`/v1/channels`、`/v1/merchant/bills` 历史 501 占位同样已降级处理，账单明细待 T15 接口实现后自动展示。AI 接口（T20）已接入真实后端。
 - `POST /v1/merchant/media/{id}/complete` 服务端同时接受 query `sha256` 与 JSON body `{sha256}`，但当前 OpenAPI 生成类型未声明该参数；前端在 `merchant-content.ts` 按运行时契约透传 query 并做类型收窄，待接口契约补齐后可移除该补偿。
-- Playwright 真实浏览器 e2e 脚本当前仓库未安装 `@playwright/test` 依赖（T21 同样未新增依赖），T13/T21 集成测试以 H5 运行时（真实 `fetch` + 真实 Go API + MySQL + 真实 worker）驱动页面 DOM 全流程；T23 远程验收分支 `feat/i74-101-acceptance-tests` 中的 e2e 规格存在登录响应字段 `access_token` 与旧路由 `/pages/merchant/sessions/index` 不一致，且尚未包含 T21 AI 助手流程，需 T23/后续任务对齐后再执行 Playwright 真实浏览器验收。
+- 仓库已安装 `@playwright/test`，T12（`playwright.config.ts`）与 T21（`playwright.t21.config.ts`）真实浏览器 E2E 均位于仓库内；T13 集成测试仍以 H5 运行时（真实 `fetch` + 真实 Go API + MySQL）驱动页面 DOM 全流程。T23 远程验收分支 `feat/i74-101-acceptance-tests` 中的 e2e 规格存在登录响应字段 `access_token` 与旧路由 `/pages/merchant/sessions/index` 不一致，且尚未包含 T21 AI 助手流程，需 T23/后续任务对齐后再执行其远程套件。
 - `POST /v1/auth/logout` 使用已吊销令牌会返回 401 `UNAUTHENTICATED`（中间件先于幂等处理），与 `docs/api.md` 所述“204 幂等”存在差异；前端退出逻辑按本地必退出处理，已反馈上游确认。
 - T23 远程套件中 `e2e/helpers.ts` 读取 `body.token ?? body.session?.token`，而 T06 登录响应字段为 `access_token`；`merchant-h5.spec.ts` 中部分用例引用了未注册的 `/pages/merchant/sessions/index`（当前路由为 `/pages/merchant/session-edit/index`），分享 token 读取方式与本页展示也需对齐。上述属上游验收脚本问题，待 T23/后续任务对齐。
 - 共享库 `deliciousfood_test` 在被多个任务并发使用时可能被重置；本目录集成测试应按上节使用独立隔离库。

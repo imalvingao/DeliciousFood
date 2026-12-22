@@ -4,7 +4,7 @@ package douyin
 import (
 	"context"
 
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
+	channel "github.com/imalvingao/DeliciousFood/services/api/internal/channelauth"
 )
 
 // Adapter 是抖音渠道占位适配器。

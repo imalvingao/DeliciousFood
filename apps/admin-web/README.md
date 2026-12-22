@@ -100,7 +100,7 @@ pnpm lint                         # 根目录 ESLint
 15. T21（真实 API + 隔离库 + 真实 worker）：AI 建议全链路（`/v1/ai/status`、城市助手内容计划生成/轮询、证据窗口与样本量、降级提示、列表筛选、通过/重复通过 409、反馈持久化、驳回校验与状态流转）、知识条目生命周期（新建草稿→提交审核→发布 v2→归档及重复操作 409、驳回退回草稿）；界面端到端覆盖 `/ai-advice` 城市助手生成与 `ai.city` 关闭隐藏、AI 建议列表通过/驳回/反馈、`/knowledge` 新建→提交→发布→归档；
 16. T19（真实 API + 隔离库 + 界面）：渠道能力矩阵、渠道账号登记（仅令牌引用且响应/页面不泄露引用或明文）、内容池与授权（city_pool 授权可见与界面撤回后移出内容池）、`/distribution-tasks` 标签页新建草稿 → 提交审核 → 审核通过 → 待发布 → 人工发布回填 → 已发布 → 详情归因 `available=false` 不编造计数 → 渠道分发授权撤回后已发布任务保留 `published` 且 `publish_result.license_revoked=true` → 未发布任务授权撤回级联 `withdrawn` → 界面撤回任务；以及 `channel.external=false` 时渠道矩阵/账号矩阵只读提示、登记账号被 403 `FEATURE_DISABLED` 拒绝。
 
-> T17/T21 真实后端依赖 T06（登录会话）、T07（组织/角色/开关/审计）、T10（支付/对账）、T11（内容/举报/申诉）、T14（代理看板）与 T20（AI 生成/建议/知识条目/worker）。本次验证使用当前分支构建的 API 与 worker（隔离 MySQL 库），前端使用当前分支代码；后端仅做联调依赖，未在本次提交中修改服务端实现。
+> T17/T21 真实后端依赖 T06（登录会话）、T07（组织/角色/开关/审计）、T10（支付/对账）、T11（内容/举报/申诉）、T14（代理看板）与 T20（AI 生成/建议/知识条目/worker）。本次验证使用当前分支构建的 API 与 worker（隔离 MySQL 库，已迁移至 0009），前端使用当前分支代码；T21 未修改 AI 等服务端业务实现，仅将合并 T12/T18/T19 后与 T18 渠道包重名的旧 T06 登录渠道框架迁至 `services/api/internal/channelauth` 以消除 import 冲突并恢复后端编译。
 >
 > T21 AI 生成需同时启动 API 与 worker（同一 `DATABASE_URL`）；正常结果使用 `AI_PROVIDER=mock`，降级模板结果将 `AI_PROVIDER` 留空，并设置 `WORKER_POLL_INTERVAL=200ms` 缩短等待。集成测试在两种模式下均执行并通过。
 
@@ -140,7 +140,8 @@ pnpm --filter admin-web test:integration
 (cd services/api && go run ./cmd/worker)
 ```
 
-- T07/T17/T19 测试数据均带 `T07`/`T17`/`TEST_T19` 前缀与时间戳唯一编码，白名单、角色授权与临时修改的开关（`pilot.whitelist_only`、`moderation.auto_approve`、`channel.external`、`content.publish`）在用例内恢复；重复执行不依赖历史数据（登录令牌在 T17 用例内缓存，避免触发登录限流）。T19 用例需临时开启 `channel.external=true` 才能经 `POST /v1/channel-accounts` 登记测试账号（服务端开关策略对登记接口生效），用例结束在 `finally` 中恢复原值。
+- T07/T17/T19 测试数据均带 `T07`/`T17`/`TEST_T19` 前缀与时间戳唯一编码，白名单、角色授权与临时修改的开关（`pilot.whitelist_only`、`moderation.auto_approve`、`channel.external`、`content.publish`）在用例内恢复；重复执行不依赖历史数据（登录令牌在 T17 用例内缓存，避免触发登录限流）。T19 用例需临时开启 `channel.external=true` 才能经 `POST /v1/channel-accounts` 登记测试账号（服务端开关策略对登记接口生效），用例结束在 `finally` 中恢复原值。**每次重新运行集成测试前请重新导入 `fixtures/t16-billing.sql`**（会重置 T15/T16 账单、代理与账本夹具，避免历史状态导致 610 分断言偏差）；若重复运行触发登录限流，重启 API 进程即可重置窗口。
+- T21 与 T19 城市选择：隔离库同时存在 `seed --prod` 的示例城市与 `TEST_CITY`，城市内容池用例按内容归属商户的 `city_id` 选择对应有效城市，不取列表中第一个 active 城市。
 - 测试账号口令不写入仓库任何文件；禁止在 CI 日志中输出凭据。
 
 ## 已知限制（T17 / T19）
@@ -152,6 +153,29 @@ pnpm --filter admin-web test:integration
 - 归因数据仅在存在分享/归因事件时由服务端返回 `available=true`；缺失时页面仅展示 `note` 与缺失提示，不展示或推算任何计数。归因交易额按“分 → 元”展示（`gmv_fen / 100`，保留两位小数）。
 - 契约差异（前端侧兼容，未修改服务端）：`ReconcileCase` OpenAPI 枚举仍为旧集合（`payment_mismatch/...`），服务端实际返回 `late_callback/amount_mismatch/orphan_callback/refund_failed`，前端按 `string` 兼容并展示中文标签；`ModerationCase` DTO 暂未返回 `appeal_of`，前端通过 `GET /v1/admin/audit-logs?action=moderation.case.appeal` 的 `after_json.appeal_case_id` 与 `moderation.case.create` 的 `after_json.appeal_of` 建立申诉关联；`MetricCard.value` 契约声明为 `number`，前端兼容 `null`（分母为 0 时经 `formatMetric` 展示“— + 原因”，不出现 NaN）。
 - 后端 `FeatureFlag` DTO 暂未返回 `killed` 字段，列表无法直接展示 killed 状态；前端在紧急关闭成功后展示结果提示，并通过版本历史与审计日志追溯。待服务端补充字段后可在列表中直接标记。
-- Playwright 冒烟与浏览器端到端用例见根目录 `playwright.config.ts` 及 `apps/admin-web/e2e`、`apps/miniapp/e2e`（T12/T21 交付）；本目录的真实后端集成测试同样在 jsdom 中渲染真实页面并通过真实 HTTP 请求验证。
-- T21 测试基线（合并 T12/T16/T17/T19 后更新，以最终实测为准）：`pnpm --filter admin-web test` 全量通过；真实后端集成覆盖 T07/T16/T17/T19/T21（`AI_PROVIDER=mock` 与 `AI_PROVIDER` 留空降级两种模式各执行一次）。
+- Playwright 真实浏览器 E2E：T12 顾客端见根目录 `playwright.config.ts` 与 `apps/miniapp/e2e/t12-customer-flow.spec.ts`；T21 admin-web + miniapp H5 冒烟见 `playwright.t21.config.ts`、`e2e/t21/global-setup.mjs`、`apps/admin-web/e2e/t21-admin.spec.ts`、`apps/miniapp/e2e/t21-miniapp.spec.ts`（真实 Go API + worker、隔离库 0009、`TEST_` 账号、`dist` 静态产物，支持 `T21_E2E_AI_PROVIDER=mock|degraded`）。本目录的真实后端集成测试同样在 jsdom 中渲染真实页面并通过真实 HTTP 请求验证。
+- T21 测试基线（合并 T12/T16/T17/T19 后实测）：`pnpm --filter admin-web test` 全量 26 个测试文件 / 210 条用例连续 3 次通过；真实后端集成 `real-backend.integration.tsx` 在 `AI_PROVIDER=mock` 与 `AI_PROVIDER` 留空降级两种模式各 23/23 通过（覆盖 T07/T16/T17/T19/T21）；Playwright T21 冒烟在 mock 与 degraded 两种模式各 5/5 通过（admin-web 3 条 + miniapp 2 条）。重新运行前需按上节重新导入 `t16-billing.sql` 并重启 API/worker。
+
+### T21 Playwright 真实浏览器冒烟（admin-web + miniapp H5）
+
+前置：隔离库已 `migrate up` 至 0009 并完成 `seed --prod` 与 `seed --test`（生成 `TEST_platform_admin` / `TEST_merchant_owner`），已构建 `apps/admin-web/dist` 与 `apps/miniapp/dist/h5`，已编译 API/worker（或配置 `T21_E2E_GO_BIN`）。不要将凭据写入仓库。
+
+```bash
+# 隔离库与构建（口令仅通过环境变量注入）
+pnpm --filter admin-web build
+pnpm --filter miniapp build:h5
+(cd services/api && go build -o ../../.tmp-t21/bin/api ./cmd/api && go build -o ../../.tmp-t21/bin/worker ./cmd/worker)
+
+T21_E2E_AI_PROVIDER=mock \
+T21_E2E_DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:3306)/deliciousfood_t21_test?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true' \
+T21_E2E_API_BIN="$PWD/.tmp-t21/bin/api" \
+T21_E2E_WORKER_BIN="$PWD/.tmp-t21/bin/worker" \
+pnpm exec playwright test -c playwright.t21.config.ts
+
+# 降级模式：同一命令改为 T21_E2E_AI_PROVIDER=degraded
+```
+
+- `apps/admin-web/e2e/t21-admin.spec.ts`（3 条）：城市助手 + 内容计划、AI 建议列表/详情（证据窗口/样本量/不确定性/降级标记）、通过/驳回校验与审计/反馈、知识生命周期新建→提交→发布→归档。
+- `apps/miniapp/e2e/t21-miniapp.spec.ts`（2 条）：素材助手 4 项任务 + 经营助手 3 项任务（证据/样本/不确定性/降级原文案/不自动发布）、结果编辑/复制/重置与反馈、开关关闭隐藏入口及直达页禁用提示。
+- 可用环境变量：`T21_E2E_AI_PROVIDER`、`T21_E2E_API_PORT`（默认 18087）、`T21_E2E_ADMIN_WEB_PORT`（默认 4183）、`T21_E2E_MINIAPP_WEB_PORT`（默认 4184）、`T21_E2E_DATABASE_URL`、`T21_E2E_API_BIN`、`T21_E2E_WORKER_BIN`、`T21_E2E_GO_BIN`、`T21_E2E_JWT_SECRET`、`T21_E2E_SESSION_SECRET`、`T21_E2E_MOCK_PAYMENT_SECRET`、`T21_E2E_WORKER_POLL_INTERVAL`（默认 200ms）、`T21_E2E_SKIP_BUILD_CHECK=1`。测试结束时仅终止本次启动的精确子进程组并清理临时 blob 目录。实测 mock 5/5（24.1s）、degraded 5/5（24.4s）。
 - 账单调整审批：当前 OpenAPI 与服务端仅提供即时生效的人工调整接口（无独立待审批/审批端点），因此前端调整弹窗明确提示“调整提交后立即生效（视为已完成审批）”并调用调整接口，由服务端记录 `approved_by` 与审计日志；未虚构独立审批流。待契约提供审批端点后再扩展待审批/审批界面。

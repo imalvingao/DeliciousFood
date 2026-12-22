@@ -20,9 +20,9 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/imalvingao/DeliciousFood/services/api/internal/app"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/adapters/wechat"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/builtin"
+	channel "github.com/imalvingao/DeliciousFood/services/api/internal/channelauth"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/adapters/wechat"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/builtin"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/authz"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/featureflag"

@@ -3,12 +3,12 @@
 package builtin
 
 import (
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/adapters/douyin"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/adapters/kuaishou"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/adapters/meituan"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/adapters/mock"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/adapters/wechat"
+	channel "github.com/imalvingao/DeliciousFood/services/api/internal/channelauth"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/adapters/douyin"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/adapters/kuaishou"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/adapters/meituan"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/adapters/mock"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/adapters/wechat"
 )
 
 // WeChatConfig 是装配微信适配器所需的凭据（来自环境变量）。

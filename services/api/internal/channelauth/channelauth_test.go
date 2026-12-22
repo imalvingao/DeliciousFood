@@ -1,4 +1,4 @@
-package channel_test
+package channelauth_test
 
 import (
 	"context"
@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/adapters/douyin"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/adapters/kuaishou"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/adapters/meituan"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/adapters/mock"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/adapters/wechat"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/builtin"
+	channel "github.com/imalvingao/DeliciousFood/services/api/internal/channelauth"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/adapters/douyin"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/adapters/kuaishou"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/adapters/meituan"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/adapters/mock"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/adapters/wechat"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/builtin"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 )
 

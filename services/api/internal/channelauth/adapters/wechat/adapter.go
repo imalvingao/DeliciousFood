@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
+	channel "github.com/imalvingao/DeliciousFood/services/api/internal/channelauth"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 )
 

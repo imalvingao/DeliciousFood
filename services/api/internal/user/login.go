@@ -13,7 +13,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
+	channel "github.com/imalvingao/DeliciousFood/services/api/internal/channelauth"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/audit"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/db"

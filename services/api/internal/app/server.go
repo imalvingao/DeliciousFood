@@ -12,7 +12,8 @@ import (
 	"github.com/imalvingao/DeliciousFood/services/api/internal/ai"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/billing"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/builtin"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/builtin"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/ops"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/org"
@@ -39,7 +40,7 @@ type ServerDeps struct {
 	// 登录渠道配置与可选注入（测试用）；ChannelRegistry 非空时优先于默认适配器集合。
 	WeChatAppID     string
 	WeChatAppSecret string
-	ChannelRegistry *channel.Registry
+	ChannelRegistry *channelauth.Registry
 
 	// 预订/支付配置（T10）。
 	AppEnv              string

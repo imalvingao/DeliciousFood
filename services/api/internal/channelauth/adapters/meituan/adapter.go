@@ -5,7 +5,7 @@ package meituan
 import (
 	"context"
 
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
+	channel "github.com/imalvingao/DeliciousFood/services/api/internal/channelauth"
 )
 
 // Adapter 是美团渠道占位适配器。

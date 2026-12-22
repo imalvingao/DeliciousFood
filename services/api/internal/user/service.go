@@ -11,8 +11,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
-	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/builtin"
+	channel "github.com/imalvingao/DeliciousFood/services/api/internal/channelauth"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channelauth/builtin"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/audit"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"

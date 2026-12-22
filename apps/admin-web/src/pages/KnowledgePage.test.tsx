@@ -200,10 +200,18 @@ describe('KnowledgePage 知识条目管理（草稿→审核→发布→归档�
     fireEvent.click(screen.getByTestId('knowledge-reject-k-review'));
     expect(await screen.findByText('驳回退回草稿 · AI 建议审核规范')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '确认驳回' }));
-    expect(await screen.findByText('请填写驳回原因')).toBeTruthy();
+    // AntD Form 的校验在点击后异步执行，全量并发运行时留出更宽的等待时间，避免时序抖动。
+    await waitFor(() => expect(screen.getByText('请填写驳回原因')).toBeTruthy(), {
+      timeout: 5000,
+      interval: 50,
+    });
     expect(apiMocks.reviewKnowledgeEntry).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('驳回原因'), { target: { value: '缺少证据口径说明' } });
+    await waitFor(() => expect(screen.queryByText('请填写驳回原因')).toBeNull(), {
+      timeout: 5000,
+      interval: 50,
+    });
     fireEvent.click(screen.getByRole('button', { name: '确认驳回' }));
     await waitFor(() =>
       expect(apiMocks.reviewKnowledgeEntry).toHaveBeenCalledWith('k-review', {

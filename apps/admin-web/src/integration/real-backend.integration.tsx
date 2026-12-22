@@ -1764,9 +1764,15 @@ describe('admin-web 真实后端 T19 集成（渠道矩阵 / 渠道账号 / 内�
       const merchantId = pending.merchant_id;
       expect(merchantId).toBeTruthy();
 
-      // 城市内容池授权：city_operator 授权到有效城市，内容进入内容池
+      // 城市内容池授权：授权到内容所属的有效城市，内容进入该城市内容池
+      // （同时存在生产种子城市与 TEST_CITY，必须按商户归属城市选择，避免误选其他城市）
       const cities = await listCities({ page: 1, pageSize: 100 });
-      const city = cities.items.find((item) => item.status === 'active');
+      const merchantListForCity = await listMerchants({ page: 1, pageSize: 100 });
+      const contentMerchant = merchantListForCity.items.find((item) => item.id === merchantId);
+      expect(contentMerchant?.city_id).toBeTruthy();
+      const city = cities.items.find(
+        (item) => item.id === contentMerchant?.city_id && item.status === 'active',
+      );
       expect(city).toBeTruthy();
       const cityId = city?.id as string;
       const poolLicense = await createContentLicense(pending.id, {
