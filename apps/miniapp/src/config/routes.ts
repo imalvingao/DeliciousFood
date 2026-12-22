@@ -41,6 +41,8 @@ export const MERCHANT_ROUTES: readonly MiniappRoute[] = [
   route('merchant', 'ideas', '提议管理', '回复 / 采纳 / 试做 / 上架'),
   route('merchant', 'reviews', '评价回复', '回复顾客评价'),
   route('merchant', 'bills', '营业日账单', '营业日账单与数据'),
+  route('merchant', 'ai-material', '素材助手', '生成可编辑的群文案 / 海报文案 / 短视频脚本 / 直播提纲'),
+  route('merchant', 'ai-business', '经营助手', '备菜预测 / 发布时机 / 试做建议'),
 ];
 
 /** 全部页面（顺序即 app.config.ts pages 顺序：首页必须排在第一位） */
@@ -66,6 +68,12 @@ export const MERCHANT_DASHBOARD_ROUTE_PATH = 'pages/merchant/dashboard/index';
 
 /** 营业日账单（T08 展示计费标准，T13/T15 接入明细） */
 export const MERCHANT_BILLS_ROUTE_PATH = 'pages/merchant/bills/index';
+
+/** 素材助手（T21 AI 助手界面） */
+export const MERCHANT_AI_MATERIAL_ROUTE_PATH = 'pages/merchant/ai-material/index';
+
+/** 经营助手（T21 AI 助手界面） */
+export const MERCHANT_AI_BUSINESS_ROUTE_PATH = 'pages/merchant/ai-business/index';
 
 /** 按路径查找路由定义 */
 export function findRoute(path: string): MiniappRoute | undefined {

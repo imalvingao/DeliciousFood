@@ -17,10 +17,10 @@ import {
 const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const miniappRoot = path.resolve(srcRoot, '..');
 
-test('路由清单：16 个页面，customer 6 个 + merchant 10 个，首页在首位', () => {
+test('路由清单：18 个页面，customer 6 个 + merchant 12 个，首页在首位', () => {
   assert.equal(CUSTOMER_ROUTES.length, 6);
-  assert.equal(MERCHANT_ROUTES.length, 10);
-  assert.equal(ALL_ROUTES.length, 16);
+  assert.equal(MERCHANT_ROUTES.length, 12);
+  assert.equal(ALL_ROUTES.length, 18);
   assert.equal(ALL_ROUTES[0]?.path, HOME_ROUTE_PATH);
   assert.equal(HOME_ROUTE_PATH, 'pages/customer/home/index');
   assert.equal(MERCHANT_LOGIN_ROUTE_PATH, 'pages/merchant/login/index');

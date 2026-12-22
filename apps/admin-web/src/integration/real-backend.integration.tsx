@@ -57,6 +57,16 @@ import {
   resolveModerationCase,
   resolveReconcileCase,
   reviewAdminContent,
+  createAiAdvice,
+  getAiAdvice,
+  approveAiAdvice,
+  rejectAiAdvice,
+  feedbackAiAdvice,
+  listAdminKnowledgeEntries,
+  createKnowledgeEntry,
+  reviewKnowledgeEntry,
+  publishKnowledgeEntry,
+  archiveKnowledgeEntry,
 } from '@/lib/api';
 import { clearAdminToken, getAdminToken, setAdminToken } from '@/lib/auth';
 
@@ -729,7 +739,7 @@ describe('admin-web 真实后端 T17 集成（审核 / 申诉 / 对账 / 降级�
     );
   });
 
-  it('T18/T19/T20 未实现与看板/分析接口：接口返回 501 时页面展示能力未接入提示且不崩溃', async () => {
+  it('T18/T19 未实现与看板/分析接口：接口返回 501 时页面展示能力未接入提示且不崩溃', async () => {
     clearAdminToken();
     const adminToken = await t17LoginToken(platformUsername(), platformPassword());
     setAdminToken(adminToken);
@@ -748,14 +758,11 @@ describe('admin-web 真实后端 T17 集成（审核 / 申诉 / 对账 / 降级�
 
     await allowNotImplementedOrSuccess(fetchAdminDashboard());
     await allowNotImplementedOrSuccess(fetchAdminAnalyticsOverview());
-    await allowNotImplementedOrSuccess(fetchAiStatus());
-    await allowNotImplementedOrSuccess(listAiAdvice({ page: 1, pageSize: 10 }));
     await allowNotImplementedOrSuccess(listAdminDistributionTasks({ page: 1, pageSize: 10 }));
 
     const pages: Array<{ path: string; testId: string }> = [
       { path: '/dashboard', testId: 'platform-dashboard' },
       { path: '/analytics', testId: 'analytics-page' },
-      { path: '/ai-advice', testId: 'ai-advice-page' },
       { path: '/distribution-tasks', testId: 'distribution-tasks-page' },
     ];
     for (const page of pages) {
@@ -779,5 +786,431 @@ describe('admin-web 真实后端 T17 集成（审核 / 申诉 / 对账 / 降级�
     });
     expect(merchantNotices.length).toBeGreaterThan(0);
     await screen.findByText('服务正常', {}, { timeout: 8000 });
+  });
+});
+
+
+// ---- T21：AI 助手界面（AI 建议复核 / 城市助手与内容计划 / 知识条目生命周期） ----
+
+async function t21PollAdvice(jobId: string): Promise<Awaited<ReturnType<typeof getAiAdvice>>> {
+  let latest = await getAiAdvice(jobId);
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (latest.status === 'succeeded' || latest.status === 'failed') return latest;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    latest = await getAiAdvice(jobId);
+  }
+  return latest;
+}
+
+describe('admin-web 真实后端 T21 集成（AI 建议 / 城市助手 / 知识条目，真实 Go API + MySQL + worker）', () => {
+  afterEach(() => {
+    cleanup();
+    clearAdminToken();
+  });
+
+  it('AI 建议接口全链路：生成（异步任务轮询）→ 证据窗口/样本量/不确定性/降级标记 → 审批/驳回/反馈', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+
+    const status = await fetchAiStatus();
+    expect(['ok', 'degraded', 'disabled']).toContain(status.status);
+    expect(status.assistants?.city).toBe(true);
+    const providerDegraded = status.status === 'degraded' || status.status === 'disabled';
+
+    const cities = await listCities({ page: 1, pageSize: 100 });
+    const city = cities.items[0];
+    expect(city?.id).toBeTruthy();
+    const suffix = t17Suffix();
+
+    // 生成城市助手内容计划：POST 202 → 轮询 GET /v1/ai/advice/{job_id}
+    const accepted = await createAiAdvice({
+      assistant_type: 'city',
+      task_type: 'city.content_plan',
+      scope_type: 'city',
+      scope_id: city?.id as string,
+      constraints: { topic: `T21集成测试主题-${suffix}` },
+    });
+    expect(accepted.job_id).toBeTruthy();
+    expect(['queued', 'running']).toContain(accepted.status);
+    const advice = await t21PollAdvice(accepted.job_id);
+    expect(advice.status).toBe('succeeded');
+    expect(advice.id).not.toBe(accepted.job_id);
+    expect(advice.task_type).toBe('city.content_plan');
+    expect(advice.scope_type).toBe('city');
+    expect(advice.scope_id).toBe(city?.id);
+
+    const content = advice.content_json as Record<string, unknown>;
+    expect(Array.isArray(content.days)).toBe(true);
+    expect((content.days as unknown[]).length).toBe(7);
+    const evidence = content.evidence as { window_start?: string; window_end?: string; sample_size?: number } | undefined;
+    expect(evidence?.window_start).toBeTruthy();
+    expect(evidence?.window_end).toBeTruthy();
+    expect(typeof evidence?.sample_size).toBe('number');
+    expect(advice.evidence_window).toBeTruthy();
+    expect(typeof advice.sample_size).toBe('number');
+    expect(advice.uncertainty_note).toBeTruthy();
+    if (providerDegraded) {
+      expect(advice.degraded).toBe(true);
+      expect(content.notice).toBe('AI 模型未配置，以下为模板化结果');
+    } else {
+      expect(advice.degraded).toBe(false);
+      expect(content.notice ?? '').toBe('');
+    }
+
+    // 列表筛选（assistant_type=city + scope_id）可查到刚生成的建议
+    const list = await listAiAdvice({
+      page: 1,
+      pageSize: 50,
+      assistantType: 'city',
+      scopeType: 'city',
+      scopeId: city?.id,
+    });
+    expect(list.items.some((item) => item.id === advice.id)).toBe(true);
+
+    // 审批通过（仅 generated → approved）
+    const approved = await approveAiAdvice(advice.id, 'T21 集成测试审批通过');
+    expect(approved.approval_status).toBe('approved');
+    expect(approved.approved_by).toBeTruthy();
+
+    // 重复审批返回 409
+    await expectApiError(approveAiAdvice(advice.id, '重复审批'), {
+      code: 'INVALID_STATE_TRANSITION',
+      status: 409,
+    });
+
+    // 反馈：记录 adopted / effect_note，不改变审批状态
+    const feedback = await feedbackAiAdvice(advice.id, {
+      adopted: true,
+      effect_note: 'T21 集成测试：按建议排期后内容互动提升',
+      rating: 4,
+    });
+    expect(feedback.feedback).toMatchObject({
+      adopted: true,
+      effect_note: 'T21 集成测试：按建议排期后内容互动提升',
+      rating: 4,
+    });
+    expect(feedback.approval_status).toBe('approved');
+    const reRead = await getAiAdvice(advice.id);
+    expect(reRead.feedback).toMatchObject({ adopted: true, rating: 4 });
+
+    // 驳回：理由必填，成功写入 rejected
+    const acceptedReject = await createAiAdvice({
+      assistant_type: 'city',
+      task_type: 'city.training_task',
+      scope_type: 'city',
+      scope_id: city?.id as string,
+    });
+    const rejectTarget = await t21PollAdvice(acceptedReject.job_id);
+    expect(rejectTarget.status).toBe('succeeded');
+    await expectApiError(rejectAiAdvice(rejectTarget.id, '   '), {
+      code: 'VALIDATION_FAILED',
+      status: 400,
+    });
+    const rejected = await rejectAiAdvice(rejectTarget.id, `T21 集成测试驳回-${suffix}`);
+    expect(rejected.approval_status).toBe('rejected');
+  });
+
+  it('知识条目接口全链路：新建草稿 → 提交审核 → 发布 → 归档，及驳回退回草稿与状态冲突', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+    const suffix = t17Suffix();
+
+    const draft = await createKnowledgeEntry({
+      category: 'T21运营规范',
+      title: `T21集成测试知识-${suffix}`,
+      content: 'T21 集成测试知识正文：证据窗口与不确定性必须随建议展示。',
+      tags: ['T21', 'AI'],
+    });
+    expect(draft.status).toBe('draft');
+    expect(draft.version).toBe(1);
+    expect(draft.title).toBe(`T21集成测试知识-${suffix}`);
+
+    const listDraft = await listAdminKnowledgeEntries({ status: 'draft', page: 1, pageSize: 100 });
+    expect(listDraft.items.some((item) => item.id === draft.id)).toBe(true);
+
+    // 草稿 → 提交审核（approve resolution → in_review）
+    const inReview = await reviewKnowledgeEntry(draft.id, {
+      resolution: 'approve',
+      note: 'T21 集成测试提交审核',
+    });
+    expect(inReview.status).toBe('in_review');
+
+    // 待审核 → 发布会递增版本并写入 published_at
+    const published = await publishKnowledgeEntry(draft.id);
+    expect(published.status).toBe('published');
+    expect(published.version).toBe(2);
+    expect(published.published_at).toBeTruthy();
+
+    // 已发布 → 归档
+    const archived = await archiveKnowledgeEntry(draft.id);
+    expect(archived.status).toBe('archived');
+
+    // 归档状态再次发布/归档 → 409
+    await expectApiError(publishKnowledgeEntry(draft.id), {
+      code: 'INVALID_STATE_TRANSITION',
+      status: 409,
+    });
+    await expectApiError(archiveKnowledgeEntry(draft.id), {
+      code: 'INVALID_STATE_TRANSITION',
+      status: 409,
+    });
+
+    // 驳回流程：新建 → 提交审核 → 驳回退回草稿
+    const draft2 = await createKnowledgeEntry({
+      category: 'T21运营规范',
+      title: `T21集成测试驳回知识-${suffix}`,
+      content: 'T21 驳回流程测试正文。',
+    });
+    const inReview2 = await reviewKnowledgeEntry(draft2.id, { resolution: 'approve' });
+    expect(inReview2.status).toBe('in_review');
+    const rejected = await reviewKnowledgeEntry(draft2.id, {
+      resolution: 'reject',
+      note: `T21 集成测试驳回原因-${suffix}`,
+    });
+    expect(rejected.status).toBe('draft');
+  });
+
+  it('界面端到端：/ai-advice 城市助手生成内容计划（证据窗口/样本量/不确定性/降级提示），ai.city 关闭时入口隐藏', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+    const status = await fetchAiStatus();
+    const degraded = status.status === 'degraded' || status.status === 'disabled';
+
+    const flagsBefore = await listFeatureFlags();
+    const cityFlagBefore =
+      flagsBefore.find((flag) => flag.feature_key === 'ai.city' && flag.scope_type === 'global')?.enabled ??
+      true;
+
+    try {
+      await t17SetFlag('ai.city', true, 'T21 集成测试开启城市助手');
+      renderApp('/ai-advice');
+      await screen.findByTestId('ai-advice-page', {}, { timeout: 8000 });
+      expect(await screen.findByTestId('city-assistant-card', {}, { timeout: 8000 })).toBeTruthy();
+      const generateButton = await screen.findByTestId('city-assistant-generate');
+      await waitFor(
+        () => {
+          expect((generateButton as HTMLButtonElement).disabled).toBe(false);
+        },
+        { timeout: 8000 },
+      );
+      fireEvent.change(screen.getByTestId('city-assistant-topic'), {
+        target: { value: `T21界面测试主题-${t17Suffix()}` },
+      });
+      fireEvent.click(generateButton);
+      const result = await screen.findByTestId('city-assistant-result', {}, { timeout: 15000 });
+      expect(result.textContent ?? '').toContain('证据窗口');
+      expect(result.textContent ?? '').toContain('样本量');
+      expect(result.textContent ?? '').toContain('不确定性');
+      if (degraded) {
+        expect(screen.getByTestId('city-assistant-degraded-notice').textContent).toBe(
+          'AI 模型未配置，以下为模板化结果',
+        );
+        expect(screen.getByTestId('ai-degraded-banner').textContent ?? '').toContain(
+          'AI 模型未配置，以下为模板化结果',
+        );
+      } else {
+        expect(screen.queryByTestId('city-assistant-degraded')).toBeNull();
+      }
+      expect((result.textContent ?? '').length).toBeGreaterThan(30);
+    } finally {
+      cleanup();
+      await t17RestoreFlags([{ key: 'ai.city', enabled: cityFlagBefore }]);
+    }
+
+    // ai.city 关闭：城市助手入口隐藏
+    try {
+      await t17SetFlag('ai.city', false, 'T21 集成测试关闭城市助手');
+      cleanup();
+      renderApp('/ai-advice');
+      await screen.findByTestId('ai-advice-page', {}, { timeout: 8000 });
+      await waitFor(async () => {
+        const s = await fetchAiStatus();
+        expect(s.assistants?.city).toBe(false);
+      });
+      await waitFor(() => expect(screen.queryByTestId('city-assistant-card')).toBeNull());
+    } finally {
+      cleanup();
+      await t17RestoreFlags([{ key: 'ai.city', enabled: cityFlagBefore }]);
+    }
+  });
+
+  it('界面端到端：/ai-advice 列表展示证据/降级并完成通过、驳回、反馈操作（真实 API）', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+    const status = await fetchAiStatus();
+    const degraded = status.status === 'degraded' || status.status === 'disabled';
+
+    const merchants = await listMerchants({ page: 1, pageSize: 100 });
+    const merchant = merchants.items[0];
+    expect(merchant?.id).toBeTruthy();
+
+    const makeAdvice = async (taskType: 'business.prep_forecast' | 'business.publish_timing' | 'business.trial_suggestion') => {
+      const accepted = await createAiAdvice({
+        assistant_type: 'business',
+        task_type: taskType,
+        scope_type: 'merchant',
+        scope_id: merchant?.id as string,
+        constraints: { topic: `T21界面-${t17Suffix()}` },
+      });
+      const advice = await t21PollAdvice(accepted.job_id);
+      expect(advice.status).toBe('succeeded');
+      return advice;
+    };
+    const approveTarget = await makeAdvice('business.prep_forecast');
+    const rejectTarget = await makeAdvice('business.publish_timing');
+    const feedbackTarget = await makeAdvice('business.trial_suggestion');
+
+    renderApp('/ai-advice');
+    await screen.findByTestId('ai-advice-page', {}, { timeout: 8000 });
+    const approveBtn = await screen.findByTestId(
+      `ai-advice-approve-${approveTarget.id}`,
+      {},
+      { timeout: 8000 },
+    );
+    expect(
+      screen.getByTestId(`ai-advice-evidence-${approveTarget.id}`).textContent ?? '',
+    ).toContain('证据窗口');
+    expect(
+      screen.getByTestId(`ai-advice-evidence-${approveTarget.id}`).textContent ?? '',
+    ).not.toContain('未提供证据窗口');
+    if (degraded) {
+      expect(screen.getByTestId(`ai-degraded-notice-${approveTarget.id}`).textContent).toBe(
+        'AI 模型未配置，以下为模板化结果',
+      );
+    }
+
+    // 审批通过
+    fireEvent.click(approveBtn);
+    await screen.findByText(`审批通过 AI 建议 · ${approveTarget.id}`);
+    fireEvent.change(screen.getByLabelText('审批说明（可选）'), {
+      target: { value: 'T21 UI 集成测试通过' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '确认通过' }));
+    await waitFor(
+      async () => {
+        const detail = await getAiAdvice(approveTarget.id);
+        expect(detail.approval_status).toBe('approved');
+      },
+      { timeout: 10000 },
+    );
+
+    // 驳回
+    const rejectBtn = await screen.findByTestId(`ai-advice-reject-${rejectTarget.id}`, {}, { timeout: 8000 });
+    fireEvent.click(rejectBtn);
+    await screen.findByText(`驳回 AI 建议 · ${rejectTarget.id}`);
+    fireEvent.change(screen.getByLabelText('驳回理由'), {
+      target: { value: 'T21 UI 集成测试证据不足' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '确认驳回' }));
+    await waitFor(
+      async () => {
+        const detail = await getAiAdvice(rejectTarget.id);
+        expect(detail.approval_status).toBe('rejected');
+      },
+      { timeout: 10000 },
+    );
+
+    // 反馈
+    const feedbackBtn = await screen.findByTestId(
+      `ai-advice-feedback-${feedbackTarget.id}`,
+      {},
+      { timeout: 8000 },
+    );
+    fireEvent.click(feedbackBtn);
+    await screen.findByText(`反馈 AI 建议 · ${feedbackTarget.id}`);
+    fireEvent.click(screen.getByText('未采纳'));
+    fireEvent.change(screen.getByLabelText('实际效果说明（可选）'), {
+      target: { value: 'T21 UI 集成测试活动效果不明显' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '提交反馈' }));
+    await waitFor(
+      async () => {
+        const detail = await getAiAdvice(feedbackTarget.id);
+        expect(detail.feedback).toMatchObject({
+          adopted: false,
+          effect_note: 'T21 UI 集成测试活动效果不明显',
+        });
+      },
+      { timeout: 10000 },
+    );
+  });
+
+  it('界面端到端：/knowledge 新建知识条目并完成 提交审核 → 发布 → 归档 生命周期（真实 API）', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+    const suffix = t17Suffix();
+    const title = `T21界面知识条目-${suffix}`;
+
+    renderApp('/knowledge');
+    await screen.findByTestId('knowledge-page', {}, { timeout: 8000 });
+    fireEvent.click(screen.getByTestId('knowledge-create-open'));
+    await screen.findByLabelText('标题');
+    fireEvent.change(screen.getByLabelText('分类'), { target: { value: 'T21界面测试' } });
+    fireEvent.change(screen.getByLabelText('标题'), { target: { value: title } });
+    fireEvent.change(screen.getByLabelText('内容'), {
+      target: { value: 'T21 界面端到端知识条目正文：AI 建议需人工审核后使用。' },
+    });
+    fireEvent.change(screen.getByLabelText('标签（可选，逗号分隔）'), {
+      target: { value: `T21, 界面-${suffix}` },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '创建条目' }));
+
+    let entryId = '';
+    await waitFor(
+      async () => {
+        const list = await listAdminKnowledgeEntries({ status: 'draft', page: 1, pageSize: 100 });
+        const matched = list.items.find((item) => item.title === title);
+        expect(matched).toBeTruthy();
+        entryId = matched?.id ?? '';
+      },
+      { timeout: 10000 },
+    );
+    expect(entryId).toBeTruthy();
+
+    // 提交审核
+    fireEvent.click(await screen.findByTestId(`knowledge-submit-${entryId}`, {}, { timeout: 8000 }));
+    await screen.findByText(`提交审核 · ${title}`);
+    fireEvent.change(screen.getByLabelText('审核说明（可选）'), {
+      target: { value: 'T21 UI 集成测试提交审核' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '确认提交审核' }));
+    await waitFor(
+      async () => {
+        const list = await listAdminKnowledgeEntries({ status: 'in_review', page: 1, pageSize: 100 });
+        expect(list.items.some((item) => item.id === entryId)).toBe(true);
+      },
+      { timeout: 10000 },
+    );
+
+    // 发布
+    fireEvent.click(await screen.findByTestId(`knowledge-publish-${entryId}`, {}, { timeout: 8000 }));
+    await screen.findByText(`发布知识条目 · ${title}`);
+    fireEvent.click(screen.getByRole('button', { name: '确认发布' }));
+    await waitFor(
+      async () => {
+        const list = await listAdminKnowledgeEntries({ status: 'published', page: 1, pageSize: 100 });
+        const matched = list.items.find((item) => item.id === entryId);
+        expect(matched?.status).toBe('published');
+        expect(matched?.version).toBe(2);
+      },
+      { timeout: 10000 },
+    );
+
+    // 归档
+    fireEvent.click(await screen.findByTestId(`knowledge-archive-${entryId}`, {}, { timeout: 8000 }));
+    await screen.findByText(`归档知识条目 · ${title}`);
+    fireEvent.click(screen.getByRole('button', { name: '确认归档' }));
+    await waitFor(
+      async () => {
+        const list = await listAdminKnowledgeEntries({ status: 'archived', page: 1, pageSize: 100 });
+        expect(list.items.some((item) => item.id === entryId)).toBe(true);
+      },
+      { timeout: 10000 },
+    );
   });
 });

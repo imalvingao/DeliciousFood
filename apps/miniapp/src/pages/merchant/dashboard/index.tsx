@@ -4,6 +4,7 @@ import AppButton from '../../../components/AppButton';
 import LogoutButton from '../../../components/LogoutButton';
 import Notice from '../../../components/Notice';
 import RouteGuard from '../../../components/RouteGuard';
+import { isAssistantEnabled, type AiAssistantKey } from '../../../config/ai-assistant';
 import { formatDateTime, formatMetricValue } from '../../../config/merchant';
 import {
   PERMISSION_LABELS,
@@ -13,9 +14,12 @@ import {
 } from '../../../config/roles';
 import {
   HOME_ROUTE_PATH,
+  MERCHANT_AI_BUSINESS_ROUTE_PATH,
+  MERCHANT_AI_MATERIAL_ROUTE_PATH,
   MERCHANT_DASHBOARD_ROUTE_PATH,
   getRoute,
 } from '../../../config/routes';
+import { getAiStatus, type AiStatusResponse } from '../../../services/ai-assistant';
 import { useAuth } from '../../../services/auth-context';
 import {
   describeApiError,
@@ -30,11 +34,18 @@ const route = getRoute(MERCHANT_DASHBOARD_ROUTE_PATH);
 
 type DashboardPhase = 'loading' | 'ready' | 'unavailable' | 'error';
 
+const AI_ENTRY_ASSISTANTS: Record<string, AiAssistantKey> = {
+  [MERCHANT_AI_MATERIAL_ROUTE_PATH]: 'material',
+  [MERCHANT_AI_BUSINESS_ROUTE_PATH]: 'business',
+};
+
 function DashboardContent() {
   const auth = useAuth();
   const [phase, setPhase] = useState<DashboardPhase>('loading');
   const [dashboard, setDashboard] = useState<MerchantDashboardResponse | null>(null);
   const [dashboardError, setDashboardError] = useState<ApiErrorDisplay | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiStatusResponse | null>(null);
+  const clearSession = auth.clearSession;
 
   const loadDashboard = useCallback(async () => {
     setPhase('loading');
@@ -58,15 +69,41 @@ function DashboardContent() {
     void loadDashboard();
   }, [loadDashboard]);
 
+  const loadAiStatus = useCallback(async () => {
+    try {
+      const status = await getAiStatus();
+      setAiStatus(status);
+    } catch (caught) {
+      if (isSessionExpiredError(caught)) {
+        clearSession();
+        return;
+      }
+      // 状态接口异常时隐藏 AI 入口（安全降级），不影响工作台其他功能。
+      setAiStatus(null);
+    }
+  }, [clearSession]);
+
+  useEffect(() => {
+    void loadAiStatus();
+  }, [loadAiStatus]);
+
   const context: AccessContext = {
     authenticated: true,
     roles: auth.roles,
     merchant_context: auth.merchantContext,
     permissions: auth.me?.permissions,
   };
-  const navRoutes = merchantRoutesFor(context).filter(
-    (item) => item.path !== MERCHANT_DASHBOARD_ROUTE_PATH,
-  );
+  const navRoutes = merchantRoutesFor(context).filter((item) => {
+    if (item.path === MERCHANT_DASHBOARD_ROUTE_PATH) {
+      return false;
+    }
+    const assistant = AI_ENTRY_ASSISTANTS[item.path];
+    if (assistant) {
+      // 功能开关关闭（或状态未知/加载失败）时隐藏 AI 助手入口。
+      return isAssistantEnabled(aiStatus, assistant);
+    }
+    return true;
+  });
   const access = auth.merchantAccess;
   const permissionText = access.permissions.length
     ? access.permissions.map((item) => PERMISSION_LABELS[item] ?? item).join('、')
@@ -173,9 +210,10 @@ function DashboardContent() {
 }
 
 /**
- * 商户工作台首页（T08 角色分流落点 + T13 看板）：
+ * 商户工作台首页（T08 角色分流落点 + T13 看板 + T21 AI 助手入口）：
  * - 展示商户上下文、角色与生效权限，并按权限过滤工作台入口（不展示无权限入口）；
- * - 接入 GET /v1/merchant/dashboard：CONTENT 指标卡片展示，501/FEATURE_DISABLED 时展示降级提示，不阻断工作台功能入口。
+ * - 接入 GET /v1/merchant/dashboard：CONTENT 指标卡片展示，501/FEATURE_DISABLED 时展示降级提示，不阻断工作台功能入口；
+ * - 接入 GET /v1/ai/status：素材助手/经营助手开关关闭时隐藏对应入口。
  */
 export default function MerchantDashboardPage() {
   return (

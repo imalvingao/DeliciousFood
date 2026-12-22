@@ -12,6 +12,7 @@ import CitiesPage from '@/pages/CitiesPage';
 import DashboardPage from '@/pages/Dashboard';
 import DistributionTasksPage from '@/pages/DistributionTasksPage';
 import FeatureFlagsPage from '@/pages/FeatureFlagsPage';
+import KnowledgePage from '@/pages/KnowledgePage';
 import LoginPage from '@/pages/Login';
 import MerchantsPage from '@/pages/MerchantsPage';
 import ModerationPage from '@/pages/ModerationPage';
@@ -61,6 +62,8 @@ export function renderRoutePage(route: AdminRoute): ReactNode {
       return <ReconcilePage />;
     case '/ai-advice':
       return <AiAdvicePage />;
+    case '/knowledge':
+      return <KnowledgePage />;
     case '/distribution-tasks':
       return <DistributionTasksPage />;
     case '/audit-logs':

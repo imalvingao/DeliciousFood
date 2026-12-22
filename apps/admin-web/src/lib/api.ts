@@ -110,12 +110,19 @@ export type AdminPageOfDistributionTask = Schemas['PageOfDistributionTask'];
 export type AdminAiAdvice = Schemas['AiAdvice'] & {
   degraded?: boolean;
   degraded_reason?: string;
+  notice?: string;
   model_ref?: string;
   uncertainty_note?: string;
 };
 export type AdminPageOfAiAdvice = AdminPage<AdminAiAdvice>;
 export type AdminAiStatus = Schemas['AiStatusResponse'];
+export type AiAdviceCreateInput = Schemas['AiAdviceRequest'];
+export type AiAdviceAccepted = Schemas['AcceptedResponse'];
 export type AiFeedbackInput = Schemas['AiFeedbackRequest'];
+export type AdminKnowledgeEntry = Schemas['KnowledgeEntry'];
+export type AdminPageOfKnowledgeEntry = AdminPage<AdminKnowledgeEntry>;
+export type KnowledgeEntryInput = Schemas['KnowledgeEntryRequest'];
+export type KnowledgeReviewInput = Schemas['ModerationResolveRequest'];
 
 /** API 基础地址：VITE_API_BASE_URL 优先，默认同源 /api（由 Vite dev server 代理到后端）。 */
 export const API_BASE_URL: string = (
@@ -750,6 +757,16 @@ export function listAiAdvice(params: AiAdviceListQuery = {}): Promise<AdminPageO
   );
 }
 
+/** POST /v1/ai/advice：创建 AI 建议生成任务（202 受理，返回 job_id）。 */
+export function createAiAdvice(input: AiAdviceCreateInput): Promise<AiAdviceAccepted> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/ai/advice', {
+        body: input,
+      })) as unknown as ApiCallResult<AiAdviceAccepted>,
+  );
+}
+
 /** GET /v1/ai/advice/{id}：AI 建议详情（含证据窗口/样本量/不确定性）。 */
 export function getAiAdvice(id: string): Promise<AdminAiAdvice> {
   return executeApiCall(
@@ -799,6 +816,74 @@ export function feedbackAiAdvice(id: string, input: AiFeedbackInput): Promise<Ad
         params: { path: { id } },
         body: input,
       })) as unknown as ApiCallResult<AdminAiAdvice>,
+  );
+}
+
+// ---- 知识条目管理（T21，管理端 /v1/admin/knowledge/entries*） ----
+
+export interface KnowledgeEntryListQuery extends PageQuery {
+  status?: string;
+}
+
+/** GET /v1/admin/knowledge/entries：管理端知识条目列表（可按状态筛选）。 */
+export function listAdminKnowledgeEntries(
+  params: KnowledgeEntryListQuery = {},
+): Promise<AdminPageOfKnowledgeEntry> {
+  const query: { page?: number; page_size?: number; status?: string } = {};
+  if (params.page !== undefined) query.page = params.page;
+  if (params.pageSize !== undefined) query.page_size = params.pageSize;
+  if (params.status) query.status = params.status;
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/admin/knowledge/entries', {
+        params: { query },
+      })) as unknown as ApiCallResult<AdminPageOfKnowledgeEntry>,
+  );
+}
+
+/** POST /v1/admin/knowledge/entries：新建知识条目（草稿，version=1）。 */
+export function createKnowledgeEntry(input: KnowledgeEntryInput): Promise<AdminKnowledgeEntry> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/admin/knowledge/entries', {
+        body: input,
+      })) as unknown as ApiCallResult<AdminKnowledgeEntry>,
+  );
+}
+
+/** POST /v1/admin/knowledge/entries/{id}/review：审核知识条目（approve→待审核；reject→草稿；hide→归档）。 */
+export function reviewKnowledgeEntry(
+  id: string,
+  input: KnowledgeReviewInput,
+): Promise<AdminKnowledgeEntry> {
+  const body: KnowledgeReviewInput = { resolution: input.resolution };
+  if (input.note?.trim()) body.note = input.note.trim();
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/admin/knowledge/entries/{id}/review', {
+        params: { path: { id } },
+        body,
+      })) as unknown as ApiCallResult<AdminKnowledgeEntry>,
+  );
+}
+
+/** POST /v1/admin/knowledge/entries/{id}/publish：发布待审核知识条目。 */
+export function publishKnowledgeEntry(id: string): Promise<AdminKnowledgeEntry> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/admin/knowledge/entries/{id}/publish', {
+        params: { path: { id } },
+      })) as unknown as ApiCallResult<AdminKnowledgeEntry>,
+  );
+}
+
+/** POST /v1/admin/knowledge/entries/{id}/archive：归档知识条目。 */
+export function archiveKnowledgeEntry(id: string): Promise<AdminKnowledgeEntry> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/admin/knowledge/entries/{id}/archive', {
+        params: { path: { id } },
+      })) as unknown as ApiCallResult<AdminKnowledgeEntry>,
   );
 }
 

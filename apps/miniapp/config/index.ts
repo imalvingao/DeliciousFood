@@ -100,21 +100,6 @@ export default defineConfig<'webpack5'>(async (merge) => {
           },
         },
       },
-      compile: {
-        include: [apiClientSource],
-      },
-      devServer: {
-        open: false,
-        // H5 预览时以 /api 为默认 baseUrl（见 src/services/url.ts），由 devServer 代理到 Go API。
-        proxy: {
-          '/api': {
-            target: apiProxyTarget,
-            changeOrigin: true,
-            // webpack-dev-server 4 使用 http-proxy-middleware 2，路径重写字段为 pathRewrite。
-            pathRewrite: (requestPath: string) => requestPath.replace(/^\/api/, ''),
-          },
-        },
-      },
       output: {
         filename: 'js/[name].[hash:8].js',
         chunkFilename: 'js/[name].[chunkhash:8].js',

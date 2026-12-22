@@ -153,7 +153,11 @@ export const AI_ASSISTANT_LABELS: Record<string, string> = {
   material: '素材助手',
   business: '经营助手',
   city: '城市助手',
+  knowledge: '知识助手',
 };
+
+/** 降级输出统一提示文案（与 T20 服务端 output.notice 一致）。 */
+export const AI_DEGRADED_NOTICE = 'AI 模型未配置，以下为模板化结果';
 
 export const AI_RUN_STATUS_LABELS: Record<string, string> = {
   queued: '排队中',
@@ -210,6 +214,86 @@ export interface EvidenceSummary {
   degraded: boolean;
   /** 降级原因 */
   degradedReason?: string;
+  /** 降级提示文案（降级时固定为“AI 模型未配置，以下为模板化结果”） */
+  notice?: string;
+}
+
+export const KNOWLEDGE_STATUS_LABELS: Record<string, string> = {
+  draft: '草稿',
+  in_review: '待审核',
+  pending_review: '待审核',
+  published: '已发布',
+  archived: '已归档',
+};
+
+export const KNOWLEDGE_STATUS_COLORS: Record<string, string> = {
+  draft: 'default',
+  in_review: 'orange',
+  pending_review: 'orange',
+  published: 'green',
+  archived: 'default',
+};
+
+/** 解析知识条目标签输入（支持中英文逗号/换行分隔，去空白并去重）。 */
+export function parseKnowledgeTags(raw: string | undefined | null): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const piece of raw.split(/[,，\n]/)) {
+    const value = piece.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    tags.push(value);
+  }
+  return tags;
+}
+
+/** 校验知识条目标签（与后端限制一致：最多 20 个，单个不超过 32 字符）。 */
+export function validateKnowledgeTags(raw: string | undefined | null): string | undefined {
+  const tags = parseKnowledgeTags(raw);
+  if (tags.length > 20) return '最多 20 个标签';
+  if (tags.some((tag) => Array.from(tag).length > 32)) return '单个标签长度不能超过 32';
+  return undefined;
+}
+
+/** 将城市助手结构化输出转为可读文本行（界面展示辅助）。 */
+export function cityAdviceLines(advice: AdminAiAdvice): string[] {
+  const content = asRecord(advice.content_json) ?? {};
+  const lines: string[] = [];
+  if (advice.task_type === 'city.content_plan' && Array.isArray(content.days)) {
+    for (const item of content.days) {
+      const day = asRecord(item);
+      if (!day) continue;
+      const date = pickString(day.date) ?? '—';
+      const theme = pickString(day.theme) ?? '—';
+      const channel = pickString(day.channel);
+      const hint = pickString(day.draft_hint);
+      lines.push(`${date} · ${theme}${channel ? `（${channel}）` : ''}${hint ? `：${hint}` : ''}`);
+    }
+    return lines;
+  }
+  if (advice.task_type === 'city.recommendation' && Array.isArray(content.drafts)) {
+    for (const item of content.drafts) {
+      const draft = asRecord(item);
+      if (!draft) continue;
+      const title = pickString(draft.title) ?? '—';
+      const body = pickString(draft.body);
+      const reason = pickString(draft.reason);
+      lines.push(`${title}${body ? `：${body}` : ''}${reason ? `（理由：${reason}）` : ''}`);
+    }
+    return lines;
+  }
+  if (advice.task_type === 'city.training_task' && Array.isArray(content.tasks)) {
+    for (const item of content.tasks) {
+      const task = asRecord(item);
+      if (!task) continue;
+      const title = pickString(task.title) ?? '—';
+      const description = pickString(task.description);
+      lines.push(`${title}${description ? `：${description}` : ''}`);
+    }
+    return lines;
+  }
+  return lines;
 }
 
 /** 解析 AI 建议的降级标记、证据窗口、样本量与不确定性说明（兼容多种输出结构）。 */
@@ -260,6 +344,8 @@ export function readAiEvidence(advice: AdminAiAdvice): EvidenceSummary {
     content.degraded === true ||
     advice.provider === 'degraded' ||
     Boolean(degradedReason);
+  const notice =
+    pickString(content.notice, advice.notice) ?? (degraded ? AI_DEGRADED_NOTICE : undefined);
 
   return {
     windowText,
@@ -267,6 +353,7 @@ export function readAiEvidence(advice: AdminAiAdvice): EvidenceSummary {
     uncertaintyText,
     degraded,
     degradedReason,
+    notice,
   };
 }
 

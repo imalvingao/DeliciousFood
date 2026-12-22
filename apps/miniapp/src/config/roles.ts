@@ -12,6 +12,8 @@ import {
   CUSTOMER_PROFILE_ROUTE_PATH,
   CUSTOMER_ROUTES,
   HOME_ROUTE_PATH,
+  MERCHANT_AI_BUSINESS_ROUTE_PATH,
+  MERCHANT_AI_MATERIAL_ROUTE_PATH,
   MERCHANT_BILLS_ROUTE_PATH,
   MERCHANT_DASHBOARD_ROUTE_PATH,
   MERCHANT_LOGIN_ROUTE_PATH,
@@ -86,7 +88,7 @@ export interface RouteRequirement {
 }
 
 /**
- * 全部 16 条小程序路由的访问要求（架构 §8.2 路由清单）。
+ * 全部 18 条小程序路由的访问要求（架构 §8.2 路由清单 + T21 AI 助手入口）。
  * - 公开：首页、商户登录页（未登录可访问，首页承载顾客登录入口）；
  * - 顾客端：除首页外均需登录；
  * - 商户端：需已登录 + 商户角色/上下文 + 对应页面权限（无权限入口不展示）。
@@ -134,6 +136,9 @@ export const ROUTE_REQUIREMENTS: Record<string, RouteRequirement> = {
     permission: PERM_CONTENT_PUBLISH,
   },
   [MERCHANT_BILLS_ROUTE_PATH]: { requiresAuth: true, merchantOnly: true },
+  // T21 AI 助手：商户 owner 与 staff 均可发起/查看/反馈（审批/拒绝仅在运营后台）。
+  [MERCHANT_AI_MATERIAL_ROUTE_PATH]: { requiresAuth: true, merchantOnly: true },
+  [MERCHANT_AI_BUSINESS_ROUTE_PATH]: { requiresAuth: true, merchantOnly: true },
 };
 
 /** 商户上下文的宽松结构（/v1/auth/login、/v1/auth/me 均返回）。 */

@@ -6,6 +6,8 @@ import {
   CUSTOMER_IDEAS_ROUTE_PATH,
   CUSTOMER_PROFILE_ROUTE_PATH,
   HOME_ROUTE_PATH,
+  MERCHANT_AI_BUSINESS_ROUTE_PATH,
+  MERCHANT_AI_MATERIAL_ROUTE_PATH,
   MERCHANT_BILLS_ROUTE_PATH,
   MERCHANT_DASHBOARD_ROUTE_PATH,
   MERCHANT_LOGIN_ROUTE_PATH,
@@ -161,9 +163,9 @@ test('resolveMerchantAccess：无角色 / 无上下文时不具备工作台权�
   assert.deepEqual(staff.permissions, [PERM_CONTENT_PUBLISH, PERM_TRADE_REDEEM]);
 });
 
-test('ROUTE_REQUIREMENTS 覆盖全部 16 条路由', () => {
-  assert.equal(ALL_ROUTES.length, 16);
-  assert.equal(Object.keys(ROUTE_REQUIREMENTS).length, 16);
+test('ROUTE_REQUIREMENTS 覆盖全部 18 条路由', () => {
+  assert.equal(ALL_ROUTES.length, 18);
+  assert.equal(Object.keys(ROUTE_REQUIREMENTS).length, 18);
   for (const route of ALL_ROUTES) {
     assert.ok(ROUTE_REQUIREMENTS[route.path], `缺少路由访问要求：${route.path}`);
   }
@@ -242,11 +244,13 @@ test('evaluateRouteAccess：merchant_owner 默认可访问全部商户页', () =
   }
 });
 
-test('evaluateRouteAccess：merchant_staff 默认仅可访问 dashboard/orders/redeem/bills', () => {
+test('evaluateRouteAccess：merchant_staff 默认可访问 dashboard/orders/redeem/bills/AI 助手', () => {
   assert.equal(evaluateRouteAccess(MERCHANT_DASHBOARD_ROUTE_PATH, staffAuth).status, 'allow');
   assert.equal(evaluateRouteAccess('pages/merchant/orders/index', staffAuth).status, 'allow');
   assert.equal(evaluateRouteAccess('pages/merchant/redeem/index', staffAuth).status, 'allow');
   assert.equal(evaluateRouteAccess(MERCHANT_BILLS_ROUTE_PATH, staffAuth).status, 'allow');
+  assert.equal(evaluateRouteAccess(MERCHANT_AI_MATERIAL_ROUTE_PATH, staffAuth).status, 'allow');
+  assert.equal(evaluateRouteAccess(MERCHANT_AI_BUSINESS_ROUTE_PATH, staffAuth).status, 'allow');
   assert.equal(evaluateRouteAccess('pages/merchant/session-edit/index', staffAuth).status, 'forbidden');
   assert.equal(evaluateRouteAccess('pages/merchant/session-media/index', staffAuth).status, 'forbidden');
   assert.equal(evaluateRouteAccess('pages/merchant/reviews/index', staffAuth).status, 'forbidden');
@@ -298,6 +302,8 @@ test('merchantRoutesFor：仅返回已授权入口，排除登录页', () => {
   assert.deepEqual(
     staffRoutes.sort(),
     [
+      MERCHANT_AI_BUSINESS_ROUTE_PATH,
+      MERCHANT_AI_MATERIAL_ROUTE_PATH,
       MERCHANT_BILLS_ROUTE_PATH,
       MERCHANT_DASHBOARD_ROUTE_PATH,
       'pages/merchant/orders/index',

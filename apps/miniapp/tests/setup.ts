@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
+import { resetAiAssistantMock } from './mocks/ai-assistant-service';
 import { resetBackend } from './mocks/backend';
 import { resetMerchantContentMock } from './mocks/merchant-content-service';
 import { resetMerchantTradeMock } from './mocks/merchant-trade-service';
@@ -15,6 +16,7 @@ vi.mock('../src/services/auth', () => import('./mocks/auth-service'));
 vi.mock('../src/services/billing', () => import('./mocks/billing-service'));
 vi.mock('../src/services/merchant-trade', () => import('./mocks/merchant-trade-service'));
 vi.mock('../src/services/merchant-content', () => import('./mocks/merchant-content-service'));
+vi.mock('../src/services/ai-assistant', () => import('./mocks/ai-assistant-service'));
 
 if (typeof window !== 'undefined' && !window.matchMedia) {
   Object.defineProperty(window, 'matchMedia', {
@@ -37,6 +39,7 @@ beforeEach(() => {
   resetTaroMock();
   resetMerchantTradeMock();
   resetMerchantContentMock();
+  resetAiAssistantMock();
 });
 
 afterEach(() => {
