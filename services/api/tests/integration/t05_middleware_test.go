@@ -1313,10 +1313,10 @@ func TestT05IntegrationWhitelistAndExternalLogin(t *testing.T) {
 	}
 
 	// 外部登录渠道开关：channel.external 默认关闭。
-	// 内置 provider（password）不受 channel.external 限制，进入 handler（501）。
+	// 内置 provider（password）不受 channel.external 限制，进入 T06 登录处理器；未知账号统一 401（不泄露账号是否存在）。
 	wBuiltin := f.do(t, "POST", "/v1/auth/login", "", `{"provider":"password","username":"TEST_u","password":"TEST_p"}`, nil)
-	if wBuiltin.Code != http.StatusNotImplemented {
-		t.Fatalf("内置 provider 登录 status=%d body=%s, want 501", wBuiltin.Code, wBuiltin.Body.String())
+	if wBuiltin.Code != http.StatusUnauthorized {
+		t.Fatalf("内置 provider 登录 status=%d body=%s, want 401", wBuiltin.Code, wBuiltin.Body.String())
 	}
 	// 抖音（外部 provider）→ 403 FEATURE_DISABLED(channel.external)，并写 feature_flag.denied（无登录态）。
 	wExternal := f.do(t, "POST", "/v1/auth/login", "", `{"provider":"douyin","code":"TEST_DOUYIN"}`, nil)
@@ -1338,14 +1338,17 @@ func TestT05IntegrationWhitelistAndExternalLogin(t *testing.T) {
 		after["method"] != "POST" || after["route"] != "/v1/auth/login" {
 		t.Errorf("外部登录 denied after 异常: %v", after)
 	}
-	// 开启 channel.external=true → 抖音登录进入 handler（501）。
+	// 开启 channel.external=true → 抖音登录进入 handler；外部渠道登录尚未接入，明确 400（不静默降级为其他 provider）。
 	wOnExt := f.t05PutFlag(t, "global", "", featureflag.ChannelExternal, true, "TEST_开启外部渠道")
 	if wOnExt.Code != http.StatusOK {
 		t.Fatalf("开启 channel.external 失败: %d %s", wOnExt.Code, wOnExt.Body.String())
 	}
 	wExternal2 := f.do(t, "POST", "/v1/auth/login", "", `{"provider":"douyin","code":"TEST_DOUYIN"}`, nil)
-	if wExternal2.Code != http.StatusNotImplemented {
-		t.Fatalf("开启后抖音登录 status=%d body=%s, want 501", wExternal2.Code, wExternal2.Body.String())
+	if wExternal2.Code != http.StatusBadRequest {
+		t.Fatalf("开启后抖音登录 status=%d body=%s, want 400", wExternal2.Code, wExternal2.Body.String())
+	}
+	if code2, _ := t05DecodeErr(t, wExternal2); code2 != "VALIDATION_FAILED" {
+		t.Errorf("开启后抖音登录 code=%q, want VALIDATION_FAILED", code2)
 	}
 	// 登录为公开操作：不写统一访问审计 http.post。
 	var loginHTTPAudit int64

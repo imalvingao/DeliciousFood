@@ -9,6 +9,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/imalvingao/DeliciousFood/services/api/internal/billing"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/builtin"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/ops"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/org"
@@ -36,6 +38,11 @@ type ServerDeps struct {
 	MockPaymentSecret   string
 	TokenSecret         string
 	WeChatPaymentConfig payment.WechatConfig
+
+	// 登录渠道配置与可选注入（测试用）；ChannelRegistry 非空时优先于默认适配器集合。
+	WeChatAppID     string
+	WeChatAppSecret string
+	ChannelRegistry *channel.Registry
 }
 
 // Server 组合 org/user 模块处理器并实现 httpapi.ServerInterface：
@@ -63,7 +70,11 @@ func NewServer(deps ServerDeps) *Server {
 	orgRepo := org.NewRepo(deps.DB)
 	orgSvc := org.NewService(orgRepo, deps.DB, clk)
 	userRepo := user.NewRepo(deps.DB)
-	userSvc := user.NewService(userRepo, deps.DB, clk)
+	reg := deps.ChannelRegistry
+	if reg == nil {
+		reg = builtin.NewDefaultRegistry(builtin.WeChatConfig{AppID: deps.WeChatAppID, AppSecret: deps.WeChatAppSecret})
+	}
+	userSvc := user.NewServiceWithOptions(userRepo, deps.DB, clk, user.ServiceOptions{Registry: reg})
 	tradeRepo := trade.NewRepo(deps.DB)
 	tradeSvc := trade.NewService(tradeRepo, deps.DB, clk)
 	opsRepo := ops.NewRepo(deps.DB)
@@ -202,7 +213,8 @@ func (s *Server) GetAdminAuditLogs(c *gin.Context, p httpapi.GetAdminAuditLogsPa
 
 // ---- user 模块转发 ----
 
-func (s *Server) GetAuthMe(c *gin.Context) { s.user.GetAuthMe(c) }
+func (s *Server) GetAuthMe(c *gin.Context)     { s.user.GetAuthMe(c) }
+func (s *Server) PostAuthLogin(c *gin.Context) { s.user.PostAuthLogin(c) }
 func (s *Server) PostAuthLogout(c *gin.Context) {
 	s.user.PostAuthLogout(c)
 }

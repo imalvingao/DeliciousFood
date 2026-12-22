@@ -296,3 +296,46 @@ func TestActorEvent(t *testing.T) {
 		t.Fatalf("事件范围/目标不符: %+v", ev)
 	}
 }
+
+func TestMaskIdentitySubjectAndSnapshot(t *testing.T) {
+	if got := maskIdentitySubject("phone", ""); got != "" {
+		t.Fatalf("空手机号脱敏 = %q, want 空串", got)
+	}
+	if got := maskIdentitySubject("phone", "  "); got != "" {
+		t.Fatalf("空白手机号脱敏 = %q, want 空串", got)
+	}
+	// 手机号保留掩码形式（13800138000 → 138****000）。
+	if got := maskIdentitySubject("phone", "13800138000"); got != "138****000" {
+		t.Fatalf("手机号脱敏 = %q, want 138****000", got)
+	}
+	// 极短非空手机号不应泄露原文。
+	if got := maskIdentitySubject("phone", "1"); got != "****" {
+		t.Fatalf("极短手机号脱敏 = %q, want ****", got)
+	}
+	// 渠道主体（openid/mock subject）仅保留稳定 sha256 前缀，不出现明文。
+	subj := "openid-secret-123"
+	got := maskIdentitySubject("wechat_miniapp", subj)
+	if !strings.HasPrefix(got, "sha256:") || len(got) != len("sha256:")+12 || strings.Contains(got, subj) {
+		t.Fatalf("openid 脱敏 = %q", got)
+	}
+	if again := maskIdentitySubject("wechat_miniapp", subj); again != got {
+		t.Fatalf("同一主体两次脱敏不一致: %q vs %q", got, again)
+	}
+	if diff := maskIdentitySubject("wechat_miniapp", "openid-other"); diff == got {
+		t.Fatalf("不同主体不应得到相同摘要: %q", diff)
+	}
+
+	snap := identitySnapshot(UserIdentity{
+		ID: "01ID", UserID: "01U", Provider: "wechat_miniapp", AppID: "wx-app", ExternalSubject: subj,
+	})
+	if snap["external_subject"] != got || snap["external_subject_redacted"] != true {
+		t.Fatalf("快照脱敏字段异常: %v", snap)
+	}
+	if snap["provider"] != "wechat_miniapp" || snap["app_id"] != "wx-app" || snap["user_id"] != "01U" {
+		t.Fatalf("快照字段异常: %v", snap)
+	}
+	phoneSnap := identitySnapshot(UserIdentity{ID: "01ID2", UserID: "01U", Provider: "phone", ExternalSubject: "13800138000"})
+	if phoneSnap["external_subject"] != "138****000" || phoneSnap["app_id"] != "" {
+		t.Fatalf("手机号快照异常: %v", phoneSnap)
+	}
+}

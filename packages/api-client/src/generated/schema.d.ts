@@ -2948,7 +2948,7 @@ export interface components {
              * @description 业务错误码；NOT_IMPLEMENTED 仅用于 T02 阶段 501 占位接口
              * @enum {string}
              */
-            code: "VALIDATION_FAILED" | "UNAUTHENTICATED" | "FORBIDDEN" | "FEATURE_DISABLED" | "WHITELIST_REQUIRED" | "NOT_FOUND" | "CONFLICT" | "INVALID_STATE_TRANSITION" | "STOCK_INSUFFICIENT" | "SLOT_FULL" | "ALREADY_REDEEMED" | "IDEMPOTENCY_CONFLICT" | "BOOKING_EXPIRED" | "SESSION_NOT_OPEN" | "DUPLICATE_REVIEW" | "GONE" | "RULE_VIOLATION" | "RATE_LIMITED" | "INTERNAL_ERROR" | "DEPENDENCY_UNAVAILABLE" | "NOT_IMPLEMENTED";
+            code: "VALIDATION_FAILED" | "UNAUTHENTICATED" | "FORBIDDEN" | "FEATURE_DISABLED" | "WHITELIST_REQUIRED" | "NOT_FOUND" | "CONFLICT" | "INVALID_STATE_TRANSITION" | "STOCK_INSUFFICIENT" | "SLOT_FULL" | "ALREADY_REDEEMED" | "IDEMPOTENCY_CONFLICT" | "BOOKING_EXPIRED" | "SESSION_NOT_OPEN" | "DUPLICATE_REVIEW" | "GONE" | "RULE_VIOLATION" | "RATE_LIMITED" | "INTERNAL_ERROR" | "DEPENDENCY_UNAVAILABLE" | "CHANNEL_UNAUTHORIZED" | "NOT_IMPLEMENTED";
             /** @description 人类可读错误信息（不包含堆栈/敏感信息） */
             message: string;
             /** @description 可选结构化细节（如 fields、feature_key、from/to、retry_after_seconds） */
@@ -6259,6 +6259,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
@@ -6266,6 +6267,7 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
             501: components["responses"]["NotImplemented"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     postAuthLogout: {

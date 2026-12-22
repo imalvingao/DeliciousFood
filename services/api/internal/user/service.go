@@ -2,6 +2,8 @@ package user
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"sort"
 	"strings"
 	"time"
@@ -9,6 +11,8 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channel/builtin"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/audit"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"
@@ -215,6 +219,8 @@ type GrantInput struct {
 // Service 是 user 模块对外暴露的业务接口（架构 §8.1）。
 type Service interface {
 	// 认证与身份
+	Login(ctx context.Context, in LoginInput) (*LoginResult, error)
+	ExchangeLoginCode(ctx context.Context, provider, appID, code string) (string, error)
 	GetAuthMe(ctx context.Context, userID string) (*AuthMe, error)
 	ListIdentities(ctx context.Context, userID string) ([]UserIdentity, error)
 	BindIdentity(ctx context.Context, actor Actor, userID string, in BindInput) (*UserIdentity, error)
@@ -248,17 +254,33 @@ type Service interface {
 }
 
 type service struct {
-	repo *Repo
-	gdb  *gorm.DB
-	clk  clock.Clock
+	repo     *Repo
+	gdb      *gorm.DB
+	clk      clock.Clock
+	registry *channel.Registry
+	limiter  *RateLimiter
 }
 
 // NewService 构造 user 服务。clk 为空时使用系统时钟。
+// 登录依赖使用默认值：默认渠道适配器集合（微信未配置时明确返回 CHANNEL_UNAUTHORIZED）与进程内限流器。
 func NewService(repo *Repo, gdb *gorm.DB, clk clock.Clock) Service {
+	return NewServiceWithOptions(repo, gdb, clk, ServiceOptions{})
+}
+
+// NewServiceWithOptions 构造 user 服务并注入登录依赖（渠道适配器注册表、限流器）。
+func NewServiceWithOptions(repo *Repo, gdb *gorm.DB, clk clock.Clock, opts ServiceOptions) Service {
 	if clk == nil {
 		clk = clock.System{}
 	}
-	return &service{repo: repo, gdb: gdb, clk: clk}
+	reg := opts.Registry
+	if reg == nil {
+		reg = builtin.NewDefaultRegistry(builtin.WeChatConfig{})
+	}
+	limiter := opts.Limiter
+	if limiter == nil {
+		limiter = NewRateLimiter(func() time.Time { return clk.Now().UTC() })
+	}
+	return &service{repo: repo, gdb: gdb, clk: clk, registry: reg, limiter: limiter}
 }
 
 func (s *service) now() time.Time { return s.clk.Now().UTC() }
@@ -1370,13 +1392,30 @@ func (s *service) RevokeRoleGrant(ctx context.Context, actor Actor, grantID, rea
 
 // ---- 审计快照 ----
 
+// maskIdentitySubject 对身份标识脱敏后再写入审计快照：手机号保留掩码形式，
+// openid 等渠道主体仅保留稳定哈希前缀，避免审计日志中出现明文手机号/openid（架构 §6.1）。
+func maskIdentitySubject(provider, subject string) string {
+	if strings.TrimSpace(subject) == "" {
+		return ""
+	}
+	if provider == "phone" {
+		if m := phoneMasked(&subject); m != nil {
+			return *m
+		}
+		return "****"
+	}
+	sum := sha256.Sum256([]byte(subject))
+	return "sha256:" + hex.EncodeToString(sum[:])[:12]
+}
+
 func identitySnapshot(row UserIdentity) map[string]any {
 	return map[string]any{
-		"id":               row.ID,
-		"user_id":          row.UserID,
-		"provider":         row.Provider,
-		"app_id":           row.AppID,
-		"external_subject": row.ExternalSubject,
+		"id":                        row.ID,
+		"user_id":                   row.UserID,
+		"provider":                  row.Provider,
+		"app_id":                    row.AppID,
+		"external_subject":          maskIdentitySubject(row.Provider, row.ExternalSubject),
+		"external_subject_redacted": true,
 	}
 }
 

@@ -188,25 +188,49 @@ func AuthMeResponseDTO(me AuthMe) httpapi.AuthMeResponse {
 		User:  UserSummaryDTO(me.User),
 		Roles: roles,
 	}
+	resp.Permissions, resp.MerchantContext = authMeExtras(me)
+	return resp
+}
+
+// authMeExtras 转换权限点与商户上下文（/v1/auth/me 与 /v1/auth/login 共用）。
+func authMeExtras(me AuthMe) (*[]string, nullable.Nullable[httpapi.MerchantContext]) {
+	var permsPtr *[]string
+	var mc nullable.Nullable[httpapi.MerchantContext]
 	if len(me.Permissions) > 0 {
 		perms := append([]string(nil), me.Permissions...)
-		resp.Permissions = &perms
+		permsPtr = &perms
 	}
 	if me.MerchantContext != nil {
-		mc := httpapi.MerchantContext{
+		v := httpapi.MerchantContext{
 			MerchantId:   me.MerchantContext.MerchantID,
 			MerchantName: strPtr(me.MerchantContext.MerchantName),
 			Role:         httpapi.MerchantContextRole(me.MerchantContext.Role),
 		}
 		if me.MerchantContext.Permissions != nil {
-			perms := append([]string(nil), me.MerchantContext.Permissions...)
-			mc.Permissions = &perms
+			mcPerms := append([]string(nil), me.MerchantContext.Permissions...)
+			v.Permissions = &mcPerms
 		}
-		resp.MerchantContext = nullableWithValue(mc)
+		mc = nullableWithValue(v)
 	} else {
-		resp.MerchantContext = nullableNull()
+		mc = nullableNull()
 	}
-	return resp
+	return permsPtr, mc
+}
+
+// LoginResponseDTO 组装 /v1/auth/login 响应（access_token 明文仅此处返回一次）。
+func LoginResponseDTO(res LoginResult) httpapi.LoginResponse {
+	roles := make([]httpapi.LoginResponseRoles, 0, len(res.Me.Roles))
+	for _, r := range res.Me.Roles {
+		roles = append(roles, httpapi.LoginResponseRoles(r))
+	}
+	_, mc := authMeExtras(res.Me)
+	return httpapi.LoginResponse{
+		AccessToken:     res.AccessToken,
+		ExpiresAt:       res.ExpiresAt.UTC(),
+		MerchantContext: mc,
+		Roles:           roles,
+		User:            UserSummaryDTO(res.Me.User),
+	}
 }
 
 func timePtr(t time.Time) *time.Time {

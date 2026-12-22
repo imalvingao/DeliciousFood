@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 160rpx 48rpx;
+  padding: 96rpx 48rpx;
   gap: 24rpx;
 }
 
@@ -20,4 +20,149 @@
 .home__hint {
   font-size: 26rpx;
   color: #8f959e;
+}
+
+.home__card {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 24rpx;
+  padding: 32rpx;
+  border-radius: 16rpx;
+  background-color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.home__card-title {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.home__status {
+  font-size: 28rpx;
+  color: #646a73;
+}
+
+.home__status--ok {
+  color: #00a870;
+}
+
+.home__status--error {
+  color: #d54941;
+}
+
+.home__error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.home__retry {
+  margin: 0;
+}
+
+.home__nav {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 32rpx;
+  border-radius: 16rpx;
+  background-color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.home__nav-title {
+  margin-top: 8rpx;
+  font-size: 26rpx;
+  color: #8f959e;
+}
+
+.home__nav-item {
+  font-size: 30rpx;
+  color: #1677ff;
+}
+
+.home__entry {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+  padding: 24rpx;
+  border-radius: 12rpx;
+  background-color: #f2f7ff;
+  cursor: pointer;
+}
+
+.home__entry-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #1677ff;
+}
+
+.home__entry-desc {
+  font-size: 24rpx;
+  color: #4e5969;
+  line-height: 1.5;
+}
+
+.home__member {
+  gap: 24rpx;
+}
+
+.home__member-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 24rpx;
+}
+
+.home__avatar {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 50%;
+  background-color: #1677ff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.home__avatar-text {
+  font-size: 38rpx;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.home__member-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.home__member-name {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.home__member-meta {
+  font-size: 24rpx;
+  color: #646a73;
+}
+
+.home__member-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  flex-wrap: wrap;
+}
+
+.home__apply-hint {
+  font-size: 26rpx;
+  color: #646a73;
+  line-height: 1.6;
 }

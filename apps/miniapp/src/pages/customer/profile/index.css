@@ -1,0 +1,72 @@
+.profile-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24rpx;
+  padding: 32rpx;
+  box-sizing: border-box;
+}
+
+.profile-page__eyebrow {
+  font-size: 24rpx;
+  color: #8f959e;
+}
+
+.profile-page__title {
+  font-size: 40rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.profile-card {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 28rpx;
+  border-radius: 16rpx;
+  background-color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.profile-card__title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.profile-card__hint {
+  font-size: 24rpx;
+  color: #8f959e;
+  line-height: 1.5;
+}
+
+.profile-card--actions {
+  align-items: flex-start;
+}
+
+.profile-row {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.profile-row__label {
+  font-size: 26rpx;
+  color: #8f959e;
+  flex-shrink: 0;
+}
+
+.profile-row__value {
+  font-size: 26rpx;
+  color: #1f2329;
+  text-align: right;
+  word-break: break-all;
+}
+
+.profile-link {
+  font-size: 28rpx;
+  color: #1677ff;
+  padding: 8rpx 0;
+}

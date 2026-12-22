@@ -71,6 +71,8 @@ func run() error {
 				AppID: cfg.WeChatAppID, AppSecret: cfg.WeChatAppSecret, MchID: cfg.WeChatMchID,
 				APIV3Key: cfg.WeChatAPIV3Key, CertSerial: cfg.WeChatCertSerial,
 			},
+			WeChatAppID:     cfg.WeChatAppID,
+			WeChatAppSecret: cfg.WeChatAppSecret,
 		})
 		// T05：认证会话解析、路由授权、功能开关（含 FEATURE_* 环境覆盖）、试点白名单与审计。
 		deps.Auth = app.NewSessionResolver(gdb)
