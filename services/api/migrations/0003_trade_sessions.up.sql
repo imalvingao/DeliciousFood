@@ -1,0 +1,105 @@
+-- 0003_trade_sessions：交易域营业基础（T09）——dish、business_session、session_menu_item、time_slot。
+-- 依据：架构 v0.1 §2.2/§4.1；独立编号迁移，不修改 0001/0002。
+-- 说明：booking / booking_item / payment / refund / outbox_task / event_log 由 T10/T11 迁移建立；
+--       本迁移仅覆盖 T09 拥有的四张表，并通过复合外键保证场次归属商户与城市一致。
+
+CREATE TABLE `dish` (
+  `id` CHAR(26) NOT NULL COMMENT 'ULID 主键',
+  `merchant_id` CHAR(26) NOT NULL COMMENT '商户 ID',
+  `name` VARCHAR(128) NOT NULL COMMENT '菜品名称',
+  `description` VARCHAR(512) NULL COMMENT '菜品描述',
+  `category` VARCHAR(64) NULL COMMENT '菜品分类（可选）',
+  `image_url` VARCHAR(512) NULL COMMENT '图片 URL',
+  `price_fen` INT NOT NULL DEFAULT 0 COMMENT '参考价格（分）',
+  `status` VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态：active/inactive',
+  `created_by` CHAR(26) NULL COMMENT '创建人用户 ID',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  KEY `idx_dish_merchant_status` (`merchant_id`, `status`),
+  CONSTRAINT `fk_dish_merchant` FOREIGN KEY (`merchant_id`) REFERENCES `merchant` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `chk_dish_price_fen` CHECK (`price_fen` >= 0),
+  CONSTRAINT `chk_dish_status` CHECK (`status` IN ('active', 'inactive'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='商户菜品库';
+
+CREATE TABLE `business_session` (
+  `id` CHAR(26) NOT NULL COMMENT 'ULID 主键',
+  `merchant_id` CHAR(26) NOT NULL COMMENT '商户 ID',
+  `city_id` CHAR(26) NOT NULL COMMENT '城市 ID（与商户当前城市一致）',
+  `day` DATE NOT NULL COMMENT '营业日（start_at 按城市时区减 cutoff 后的自然日）',
+  `title` VARCHAR(128) NULL COMMENT '场次标题',
+  `start_at` DATETIME(3) NOT NULL COMMENT '开始时间（UTC）',
+  `end_at` DATETIME(3) NOT NULL COMMENT '结束时间（UTC）',
+  `address` VARCHAR(255) NULL COMMENT '地址快照',
+  `lat` DECIMAL(10, 7) NULL COMMENT '纬度',
+  `lng` DECIMAL(10, 7) NULL COMMENT '经度',
+  `status` VARCHAR(32) NOT NULL DEFAULT 'draft' COMMENT '状态：draft/published/cancelled/ended',
+  `note` VARCHAR(512) NULL COMMENT '备注',
+  `rule_snapshot_json` JSON NULL COMMENT '规则快照（订金比例/取消截止/退款与爽约文案/规则版本）',
+  `published_at` DATETIME(3) NULL COMMENT '发布时间（UTC）',
+  `cancelled_at` DATETIME(3) NULL COMMENT '取消时间（UTC）',
+  `cancel_reason` VARCHAR(255) NULL COMMENT '取消原因',
+  `version` INT NOT NULL DEFAULT 0 COMMENT '乐观并发版本',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  KEY `idx_business_session_merchant_day` (`merchant_id`, `day`),
+  KEY `idx_business_session_city_start` (`city_id`, `start_at`),
+  KEY `idx_business_session_merchant_status` (`merchant_id`, `status`),
+  CONSTRAINT `fk_business_session_merchant_city` FOREIGN KEY (`merchant_id`, `city_id`) REFERENCES `merchant` (`id`, `city_id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `chk_business_session_end_after_start` CHECK (`end_at` > `start_at`),
+  CONSTRAINT `chk_business_session_status` CHECK (`status` IN ('draft', 'published', 'cancelled', 'ended'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='营业场次';
+
+CREATE TABLE `session_menu_item` (
+  `id` CHAR(26) NOT NULL COMMENT 'ULID 主键',
+  `session_id` CHAR(26) NOT NULL COMMENT '场次 ID',
+  `merchant_id` CHAR(26) NOT NULL COMMENT '商户 ID',
+  `dish_id` CHAR(26) NOT NULL COMMENT '菜品 ID',
+  `name_snapshot` VARCHAR(128) NOT NULL COMMENT '菜品名称快照',
+  `description_snapshot` VARCHAR(512) NULL COMMENT '菜品描述快照',
+  `price_fen` INT NOT NULL DEFAULT 0 COMMENT '场次售价（分）',
+  `capacity` INT NOT NULL DEFAULT 0 COMMENT '库存总量（可售上限）',
+  `sold_qty` INT NOT NULL DEFAULT 0 COMMENT '已售数量（库存唯一事实源）',
+  `is_sold_out` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否售罄（手动或 sold_qty>=capacity 自动）',
+  `status` VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态：active(在售)/inactive(下架)',
+  `sort_order` INT NOT NULL DEFAULT 0 COMMENT '排序值',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_session_menu_item_session_dish` (`session_id`, `dish_id`),
+  KEY `idx_session_menu_item_merchant` (`merchant_id`),
+  KEY `idx_session_menu_item_session` (`session_id`),
+  CONSTRAINT `fk_session_menu_item_session` FOREIGN KEY (`session_id`) REFERENCES `business_session` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_session_menu_item_merchant` FOREIGN KEY (`merchant_id`) REFERENCES `merchant` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_session_menu_item_dish` FOREIGN KEY (`dish_id`) REFERENCES `dish` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `chk_session_menu_item_capacity` CHECK (`capacity` >= 0),
+  CONSTRAINT `chk_session_menu_item_sold_qty` CHECK (`sold_qty` >= 0),
+  CONSTRAINT `chk_session_menu_item_sold_within_capacity` CHECK (`sold_qty` <= `capacity`),
+  CONSTRAINT `chk_session_menu_item_price_fen` CHECK (`price_fen` >= 0),
+  CONSTRAINT `chk_session_menu_item_status` CHECK (`status` IN ('active', 'inactive'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='场次菜单项（库存事实源）';
+
+CREATE TABLE `time_slot` (
+  `id` CHAR(26) NOT NULL COMMENT 'ULID 主键',
+  `session_id` CHAR(26) NOT NULL COMMENT '场次 ID',
+  `merchant_id` CHAR(26) NOT NULL COMMENT '商户 ID',
+  `start_time` DATETIME(3) NOT NULL COMMENT '时段开始时间（UTC）',
+  `end_time` DATETIME(3) NOT NULL COMMENT '时段结束时间（UTC）',
+  `capacity` INT NOT NULL DEFAULT 0 COMMENT '容量（按订单数计，1 单占 1 容量）',
+  `reserved_qty` INT NOT NULL DEFAULT 0 COMMENT '已预留数量（订单维度计数）',
+  `status` VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态：active(开放)/full(满)/closed(关闭)',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_time_slot_session_start` (`session_id`, `start_time`),
+  KEY `idx_time_slot_session` (`session_id`),
+  KEY `idx_time_slot_merchant` (`merchant_id`),
+  CONSTRAINT `fk_time_slot_session` FOREIGN KEY (`session_id`) REFERENCES `business_session` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_time_slot_merchant` FOREIGN KEY (`merchant_id`) REFERENCES `merchant` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `chk_time_slot_capacity` CHECK (`capacity` >= 0),
+  CONSTRAINT `chk_time_slot_reserved_qty` CHECK (`reserved_qty` >= 0),
+  CONSTRAINT `chk_time_slot_reserved_within_capacity` CHECK (`reserved_qty` <= `capacity`),
+  CONSTRAINT `chk_time_slot_end_after_start` CHECK (`end_time` > `start_time`),
+  CONSTRAINT `chk_time_slot_status` CHECK (`status` IN ('active', 'full', 'closed'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='营业场次时段（容量按订单维度计数）';
