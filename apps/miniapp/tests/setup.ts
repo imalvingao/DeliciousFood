@@ -2,6 +2,7 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
 import { resetAiAssistantMock } from './mocks/ai-assistant-service';
 import { resetBackend } from './mocks/backend';
+import { clearCustomerMockCalls, resetCustomerMock } from './mocks/customer-service';
 import { resetMerchantContentMock } from './mocks/merchant-content-service';
 import { resetMerchantTradeMock } from './mocks/merchant-trade-service';
 import { resetTaroMock } from './mocks/taro';
@@ -17,6 +18,7 @@ vi.mock('../src/services/billing', () => import('./mocks/billing-service'));
 vi.mock('../src/services/merchant-trade', () => import('./mocks/merchant-trade-service'));
 vi.mock('../src/services/merchant-content', () => import('./mocks/merchant-content-service'));
 vi.mock('../src/services/ai-assistant', () => import('./mocks/ai-assistant-service'));
+vi.mock('../src/services/customer', () => import('./mocks/customer-service'));
 
 if (typeof window !== 'undefined' && !window.matchMedia) {
   Object.defineProperty(window, 'matchMedia', {
@@ -40,6 +42,8 @@ beforeEach(() => {
   resetMerchantTradeMock();
   resetMerchantContentMock();
   resetAiAssistantMock();
+  resetCustomerMock();
+  clearCustomerMockCalls();
 });
 
 afterEach(() => {

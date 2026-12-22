@@ -71,6 +71,8 @@ func run() error {
 			PaymentTimeout:    time.Duration(cfg.BookingPaymentTimeoutMinutes) * time.Minute,
 			MockPaymentSecret: cfg.MockPaymentSecret,
 			TokenSecret:       cfg.SessionSecret,
+			WeChatAppID:       cfg.WeChatAppID,
+			WeChatAppSecret:   cfg.WeChatAppSecret,
 			WeChatPaymentConfig: payment.WechatConfig{
 				AppID: cfg.WeChatAppID, AppSecret: cfg.WeChatAppSecret, MchID: cfg.WeChatMchID,
 				APIV3Key: cfg.WeChatAPIV3Key, CertSerial: cfg.WeChatCertSerial,

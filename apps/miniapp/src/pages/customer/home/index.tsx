@@ -4,6 +4,7 @@ import { useRouter } from '@tarojs/taro';
 import { ApiError } from 'api-client';
 import AppButton from '../../../components/AppButton';
 import LoginPanel from '../../../components/LoginPanel';
+import MerchantHome from '../../../components/MerchantHome';
 import LogoutButton from '../../../components/LogoutButton';
 import Notice from '../../../components/Notice';
 import {
@@ -41,8 +42,9 @@ const homeRoute = getRoute(HOME_ROUTE_PATH);
 const merchantLoginRoute = getRoute(MERCHANT_LOGIN_ROUTE_PATH);
 
 /**
- * 顾客端首页（T08）：
+ * 顾客端首页（T08/T12）：
  * - 展示产品名称与 SaaS 日费口径（6.60 元 / 有效营业日 = 660 分），并通过 api-client 调用 GET /healthz；
+ * - 携带 share_token / merchant_id 进入时渲染商户专属主页（MerchantHome，T12）；
  * - 未登录：提供登录入口（账号密码 / Mock 授权 / 微信授权）与商户登录入口；
  * - 已登录：展示用户信息、顾客端入口、个人中心、退出登录；仅具备商户权限时展示商户工作台入口；
  *   无商户角色仅提示可申请入驻，不展示商户工作台入口。
@@ -50,9 +52,21 @@ const merchantLoginRoute = getRoute(MERCHANT_LOGIN_ROUTE_PATH);
 export default function CustomerHome() {
   const productName = resolveProductName(process.env.TARO_APP_PRODUCT_NAME);
   const auth = useAuth();
-  const router = useRouter<{ login?: string; redirect?: string }>();
+  const router = useRouter<{
+    login?: string;
+    redirect?: string;
+    share_token?: string;
+    token?: string;
+    share?: string;
+    merchant_id?: string;
+    session_id?: string;
+  }>();
   const loginParam = router.params?.login;
   const redirectParam = router.params?.redirect;
+  const shareToken = (router.params?.share_token ?? router.params?.token ?? router.params?.share ?? '').trim() || undefined;
+  const merchantIdParam = (router.params?.merchant_id ?? '').trim() || undefined;
+  const sessionIdParam = (router.params?.session_id ?? '').trim() || undefined;
+  const hasMerchantContext = Boolean(shareToken || merchantIdParam);
   const safeRedirectTarget = sanitizeRedirectPath(redirectParam);
 
   const [health, setHealth] = useState<HealthState>({ phase: 'loading' });
@@ -128,6 +142,14 @@ export default function CustomerHome() {
         商家端 SaaS 日费：{formatFenAsYuan(SAAS_DAY_FEE_FEN)} 元 / 有效营业日（
         {SAAS_DAY_FEE_FEN} 分）
       </Text>
+
+      {hasMerchantContext ? (
+        <MerchantHome
+          shareToken={shareToken}
+          merchantId={merchantIdParam}
+          sessionId={sessionIdParam}
+        />
+      ) : null}
 
       {auth.status === 'checking' ? (
         <View className="home__card" data-testid="home-auth-checking">

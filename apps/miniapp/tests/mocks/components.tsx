@@ -121,6 +121,7 @@ interface TextareaProps {
   value?: string;
   onInput?: (event: { detail: { value: string }; target: EventTarget | null }) => void;
   placeholder?: string;
+  name?: string;
   maxlength?: number;
   nativeProps?: Record<string, string>;
   className?: string;
@@ -130,6 +131,7 @@ export function Textarea({
   value,
   onInput,
   placeholder,
+  name,
   maxlength,
   nativeProps,
   className,
@@ -140,6 +142,7 @@ export function Textarea({
       className={className}
       value={value ?? ''}
       placeholder={placeholder}
+      name={name}
       maxLength={maxlength}
       {...native}
       onChange={(event) => {
