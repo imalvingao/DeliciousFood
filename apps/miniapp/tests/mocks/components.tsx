@@ -87,6 +87,9 @@ interface InputProps {
   className?: string;
 }
 
+// Taro Input 的 maxlength 默认值为 140，-1 表示不限制；测试替身按同样语义截断输入，避免组件测试漏掉截断缺陷。
+const TARO_INPUT_DEFAULT_MAXLENGTH = 140;
+
 export function Input({
   value,
   onInput,
@@ -98,6 +101,7 @@ export function Input({
   className,
 }: InputProps) {
   const native = domProps(nativeProps ?? {});
+  const effectiveMaxLength = maxlength ?? TARO_INPUT_DEFAULT_MAXLENGTH;
   return (
     <input
       className={className}
@@ -105,11 +109,15 @@ export function Input({
       value={value ?? ''}
       placeholder={placeholder}
       name={name}
-      maxLength={maxlength}
+      maxLength={effectiveMaxLength >= 0 ? effectiveMaxLength : undefined}
       {...native}
       onChange={(event) => {
+        const nextValue =
+          effectiveMaxLength >= 0
+            ? event.target.value.slice(0, effectiveMaxLength)
+            : event.target.value;
         onInput?.({
-          detail: { value: event.target.value },
+          detail: { value: nextValue },
           target: event.target,
         });
       }}

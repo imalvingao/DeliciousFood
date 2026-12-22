@@ -322,7 +322,18 @@ describe('T13 真实后端商户工作台全流程', () => {
         { timeout: 10000 },
       );
 
-      changeInput('核销码或订单号', bookingA.booking_no);
+      // 真实接口生成 145 字符核销凭证，商户端输入框需完整保留并提交（T24 D-01 / AC-13）
+      const redeemTokenRes = await executeApiCall(
+        async () =>
+          (await api.POST('/v1/bookings/{id}/redeem-token', {
+            params: { path: { id: bookingA.id } },
+          })) as ApiCallResult<Schemas['RedeemTokenResponse']>,
+      );
+      const redeemToken = redeemTokenRes.redeem_token ?? '';
+      expect(redeemToken).toHaveLength(145);
+      changeInput('核销码或订单号', redeemToken);
+      const redeemInput = screen.getByLabelText('核销码或订单号') as HTMLInputElement;
+      expect(redeemInput.value).toBe(redeemToken);
       fireEvent.click(screen.getByTestId('redeem-submit'));
       const redeemSuccess = await screen.findByTestId('orders-redeem-success', {}, { timeout: 10000 });
       expect(redeemSuccess.textContent).toContain('核销成功');
