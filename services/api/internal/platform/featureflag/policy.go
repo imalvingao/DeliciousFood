@@ -417,6 +417,7 @@ var routePolicies = func() []RoutePolicy {
 		rp("GET", "/v1/merchant/sessions/:id/prep-summary", TradeBooking, ActionQuery, bypass),
 		rp("POST", "/v1/merchant/sessions/:id/publish", TradeBooking, ActionWrite),
 		rp("POST", "/v1/merchant/share-cards", "", ActionWrite),
+		rp("POST", "/v1/share-cards", "", ActionWrite),
 		rp("GET", "/v1/merchant/staff", "", ActionRead),
 		rp("POST", "/v1/merchant/staff", "", ActionWrite),
 		rp("DELETE", "/v1/merchant/staff/:id", "", ActionWrite),
