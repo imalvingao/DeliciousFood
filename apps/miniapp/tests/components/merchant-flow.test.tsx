@@ -215,15 +215,14 @@ describe('商户登录、角色分流与工作台（组件）', () => {
     );
   });
 
-  it('有权限的商户占位页面可访问（owner 访问订单管理）', async () => {
+  it('有权限的商户页面可访问（owner 访问订单管理，T13 已接入真实功能页）', async () => {
     const owner = seedPasswordAccount(OWNER_USERNAME, OWNER_PASSWORD, ownerAccountInput());
     seedSession(owner);
     renderWithAuth(<MerchantOrdersPage />);
 
-    expect(
-      await screen.findByText('页面骨架已就绪（T03），业务功能由后续任务交付。'),
-    ).toBeTruthy();
+    expect(await screen.findByTestId('merchant-orders-page')).toBeTruthy();
     expect(screen.queryByTestId('permission-denied')).toBeNull();
+    expect(screen.queryByText('页面骨架已就绪（T03），业务功能由后续任务交付。')).toBeNull();
   });
 
   it('非商户账号访问商户页显示申请入驻；缺少商户上下文时提示商户信息待完善', async () => {

@@ -72,3 +72,28 @@
   font-size: 28rpx;
   color: #1677ff;
 }
+
+.workbench__dashboard-error {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.workbench__metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  padding: 16rpx 0;
+  border-bottom: 1px solid #f2f3f5;
+}
+
+.workbench__metric-label {
+  font-size: 24rpx;
+  color: #646a73;
+}
+
+.workbench__metric-value {
+  font-size: 36rpx;
+  font-weight: 600;
+  color: #1f2329;
+}

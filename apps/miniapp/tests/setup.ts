@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
 import { resetBackend } from './mocks/backend';
+import { resetMerchantContentMock } from './mocks/merchant-content-service';
+import { resetMerchantTradeMock } from './mocks/merchant-trade-service';
 import { resetTaroMock } from './mocks/taro';
 
 // Taro 运行时替身：组件、路由、Storage、导航与请求均不依赖真实小程序/H5 环境。
@@ -11,6 +13,8 @@ vi.mock('@tarojs/components', () => import('./mocks/components'));
 vi.mock('../src/services/api', () => import('./mocks/api-service'));
 vi.mock('../src/services/auth', () => import('./mocks/auth-service'));
 vi.mock('../src/services/billing', () => import('./mocks/billing-service'));
+vi.mock('../src/services/merchant-trade', () => import('./mocks/merchant-trade-service'));
+vi.mock('../src/services/merchant-content', () => import('./mocks/merchant-content-service'));
 
 if (typeof window !== 'undefined' && !window.matchMedia) {
   Object.defineProperty(window, 'matchMedia', {
@@ -31,6 +35,8 @@ if (typeof window !== 'undefined' && !window.matchMedia) {
 beforeEach(() => {
   resetBackend();
   resetTaroMock();
+  resetMerchantTradeMock();
+  resetMerchantContentMock();
 });
 
 afterEach(() => {

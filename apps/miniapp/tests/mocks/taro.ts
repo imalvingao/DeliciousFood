@@ -26,6 +26,22 @@ export const request = vi.fn((options: Record<string, unknown>) =>
   Promise.resolve(requestHandler(options)),
 );
 
+const defaultChooseImage = async () => ({
+  tempFilePaths: ['data:image/png;base64,iVBORw0KGgo='],
+  tempFiles: [{ path: 'data:image/png;base64,iVBORw0KGgo=', size: 8 }],
+});
+
+const defaultChooseVideo = async () => ({
+  tempFilePath: 'data:video/mp4;base64,AAAA',
+  duration: 1,
+  size: 3,
+  width: 0,
+  height: 0,
+});
+
+export const chooseImage = vi.fn(defaultChooseImage);
+export const chooseVideo = vi.fn(defaultChooseVideo);
+
 export const getStorageSync = vi.fn((key: string) => {
   const value = storage.get(key);
   return value === undefined ? '' : value;
@@ -65,6 +81,8 @@ export function resetTaroMock(): void {
   navigateTo.mockClear();
   navigateBack.mockClear();
   request.mockClear();
+  chooseImage.mockReset().mockImplementation(defaultChooseImage);
+  chooseVideo.mockReset().mockImplementation(defaultChooseVideo);
   getStorageSync.mockClear();
   setStorageSync.mockClear();
   removeStorageSync.mockClear();
@@ -80,6 +98,8 @@ const Taro = {
   setStorageSync,
   removeStorageSync,
   request,
+  chooseImage,
+  chooseVideo,
   redirectTo,
   reLaunch,
   navigateTo,
