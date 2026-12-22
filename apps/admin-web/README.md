@@ -100,7 +100,7 @@ pnpm lint                         # 根目录 ESLint
 15. T21（真实 API + 隔离库 + 真实 worker）：AI 建议全链路（`/v1/ai/status`、城市助手内容计划生成/轮询、证据窗口与样本量、降级提示、列表筛选、通过/重复通过 409、反馈持久化、驳回校验与状态流转）、知识条目生命周期（新建草稿→提交审核→发布 v2→归档及重复操作 409、驳回退回草稿）；界面端到端覆盖 `/ai-advice` 城市助手生成与 `ai.city` 关闭隐藏、AI 建议列表通过/驳回/反馈、`/knowledge` 新建→提交→发布→归档；
 16. T19（真实 API + 隔离库 + 界面）：渠道能力矩阵、渠道账号登记（仅令牌引用且响应/页面不泄露引用或明文）、内容池与授权（city_pool 授权可见与界面撤回后移出内容池）、`/distribution-tasks` 标签页新建草稿 → 提交审核 → 审核通过 → 待发布 → 人工发布回填 → 已发布 → 详情归因 `available=false` 不编造计数 → 渠道分发授权撤回后已发布任务保留 `published` 且 `publish_result.license_revoked=true` → 未发布任务授权撤回级联 `withdrawn` → 界面撤回任务；以及 `channel.external=false` 时渠道矩阵/账号矩阵只读提示、登记账号被 403 `FEATURE_DISABLED` 拒绝。
 
-> T17/T21 真实后端依赖 T06（登录会话）、T07（组织/角色/开关/审计）、T10（支付/对账）、T11（内容/举报/申诉）、T14（代理看板）与 T20（AI 生成/建议/知识条目/worker）。本次验证使用当前分支构建的 API 与 worker（隔离 MySQL 库，已迁移至 0009），前端使用当前分支代码；T21 未修改 AI 等服务端业务实现，仅将合并 T12/T18/T19 后与 T18 渠道包重名的旧 T06 登录渠道框架迁至 `services/api/internal/channelauth` 以消除 import 冲突并恢复后端编译。
+> T17/T19/T21 真实后端依赖 T06（登录会话）、T07（组织/角色/开关/审计）、T10（支付/对账）、T11（内容/举报/申诉）、T14（代理看板）与 T20（AI 生成/建议/知识条目/worker）。当前分支已同步 T21 前端集成链头（包含 T12/T13/T16/T17/T21 与 T06 登录后端 `internal/channelauth`）；本次验证直接使用当前分支构建的 API 与 worker（隔离 MySQL 库，已迁移至 0009），前端使用当前分支代码，无需临时 detached worktree 或额外合并服务端代码。
 >
 > T21 AI 生成需同时启动 API 与 worker（同一 `DATABASE_URL`）；正常结果使用 `AI_PROVIDER=mock`，降级模板结果将 `AI_PROVIDER` 留空，并设置 `WORKER_POLL_INTERVAL=200ms` 缩短等待。集成测试在两种模式下均执行并通过。
 
@@ -155,6 +155,7 @@ pnpm --filter admin-web test:integration
 - 后端 `FeatureFlag` DTO 暂未返回 `killed` 字段，列表无法直接展示 killed 状态；前端在紧急关闭成功后展示结果提示，并通过版本历史与审计日志追溯。待服务端补充字段后可在列表中直接标记。
 - Playwright 真实浏览器 E2E：T12 顾客端见根目录 `playwright.config.ts` 与 `apps/miniapp/e2e/t12-customer-flow.spec.ts`；T21 admin-web + miniapp H5 冒烟见 `playwright.t21.config.ts`、`e2e/t21/global-setup.mjs`、`apps/admin-web/e2e/t21-admin.spec.ts`、`apps/miniapp/e2e/t21-miniapp.spec.ts`（真实 Go API + worker、隔离库 0009、`TEST_` 账号、`dist` 静态产物，支持 `T21_E2E_AI_PROVIDER=mock|degraded`）。本目录的真实后端集成测试同样在 jsdom 中渲染真实页面并通过真实 HTTP 请求验证。
 - T21 测试基线（合并 T12/T16/T17/T19 后实测）：`pnpm --filter admin-web test` 全量 26 个测试文件 / 210 条用例连续 3 次通过；真实后端集成 `real-backend.integration.tsx` 在 `AI_PROVIDER=mock` 与 `AI_PROVIDER` 留空降级两种模式各 23/23 通过（覆盖 T07/T16/T17/T19/T21）；Playwright T21 冒烟在 mock 与 degraded 两种模式各 5/5 通过（admin-web 3 条 + miniapp 2 条）。重新运行前需按上节重新导入 `t16-billing.sql` 并重启 API/worker。
+- 校验断言稳定性：`DistributionTasksPage.test.tsx` 与 `ModerationPage.test.tsx` 的必填校验错误文案断言使用显式 `waitFor`（10s、50ms 轮询）等待 AntD Form 异步校验结果，避免慢速 CI runner 下默认 1s `findByText` 超时；断言内容与业务校验强度不变。
 
 ### T21 Playwright 真实浏览器冒烟（admin-web + miniapp H5）
 

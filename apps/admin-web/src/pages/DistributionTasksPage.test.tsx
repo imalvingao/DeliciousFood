@@ -7,6 +7,14 @@ import zhCN from 'antd/locale/zh_CN';
 import { ApiError } from 'api-client';
 import DistributionTasksPage from './DistributionTasksPage';
 
+// AntD Form 校验在点击后异步执行；慢速 CI runner 下默认 1s findByText 超时不稳定，显式放宽并轮询。
+async function expectValidationText(text: string) {
+  await waitFor(() => expect(screen.getByText(text)).toBeTruthy(), {
+    timeout: 10_000,
+    interval: 50,
+  });
+}
+
 const apiMocks = vi.hoisted(() => ({
   listAdminDistributionTasks: vi.fn(),
   approveAdminDistributionTask: vi.fn(),
@@ -361,7 +369,7 @@ describe('DistributionTasksPage 渠道与分发运营（T17 复核 + T19 全流�
     fireEvent.click(await screen.findByTestId('distribution-reject-dt-pending'));
     expect(await screen.findByText('驳回分发任务 · dt-pending')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '确认驳回' }));
-    expect(await screen.findByText('请填写驳回理由')).toBeTruthy();
+    await expectValidationText('请填写驳回理由');
     expect(apiMocks.rejectAdminDistributionTask).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('驳回理由'), {
@@ -718,8 +726,8 @@ describe('DistributionTasksPage 渠道与分发运营（T17 复核 + T19 全流�
     expect(await screen.findByText('人工发布结果回填 · dt-ready')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '确认回填' }));
-    expect(await screen.findByText('请填写渠道侧发布 ID')).toBeTruthy();
-    expect(screen.getByText('请填写发布链接')).toBeTruthy();
+    await expectValidationText('请填写渠道侧发布 ID');
+    await expectValidationText('请填写发布链接');
     expect(apiMocks.manualPublishDistributionTask).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('渠道侧发布 ID（publish_ref）'), {
@@ -729,7 +737,7 @@ describe('DistributionTasksPage 渠道与分发运营（T17 复核 + T19 全流�
       target: { value: 'not-a-url' },
     });
     fireEvent.click(screen.getByRole('button', { name: '确认回填' }));
-    expect(await screen.findByText('发布链接须为有效 URL（包含 ://）')).toBeTruthy();
+    await expectValidationText('发布链接须为有效 URL（包含 ://）');
 
     fireEvent.change(screen.getByLabelText('发布链接（publish_url）'), {
       target: { value: 'https://example.com/p/1' },
@@ -738,7 +746,7 @@ describe('DistributionTasksPage 渠道与分发运营（T17 复核 + T19 全流�
       target: { value: '{bad json' },
     });
     fireEvent.click(screen.getByRole('button', { name: '确认回填' }));
-    expect(await screen.findByText('请输入合法的 JSON 对象')).toBeTruthy();
+    await expectValidationText('请输入合法的 JSON 对象');
     expect(apiMocks.manualPublishDistributionTask).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('发布结果（result，可选 JSON 对象）'), {

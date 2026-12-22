@@ -7,6 +7,14 @@ import zhCN from 'antd/locale/zh_CN';
 import { ApiError } from 'api-client';
 import ModerationPage from './ModerationPage';
 
+// AntD Form 校验在点击后异步执行；慢速 CI runner 下默认 1s findByText 超时不稳定，显式放宽并轮询。
+async function expectValidationText(text: string) {
+  await waitFor(() => expect(screen.getByText(text)).toBeTruthy(), {
+    timeout: 10_000,
+    interval: 50,
+  });
+}
+
 const apiMocks = vi.hoisted(() => ({
   listModerationCases: vi.fn(),
   resolveModerationCase: vi.fn(),
@@ -163,7 +171,7 @@ describe('ModerationPage 内容审核与举报申诉', () => {
     expect(await screen.findByText('处理审核工单 · case-open')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '确认处理' }));
-    expect(await screen.findByText('请填写处理理由（写入审计留痕）')).toBeTruthy();
+    await expectValidationText('请填写处理理由（写入审计留痕）');
     expect(apiMocks.resolveModerationCase).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByLabelText('驳回举报（恢复目标展示）'));
@@ -232,7 +240,7 @@ describe('ModerationPage 内容审核与举报申诉', () => {
     fireEvent.click(await screen.findByTestId('content-reject-btn-con-1'));
     expect(await screen.findByText('审核内容 · 驳回 · con-1')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '确认驳回' }));
-    expect(await screen.findByText('请填写审核理由（写入审计留痕）')).toBeTruthy();
+    await expectValidationText('请填写审核理由（写入审计留痕）');
     expect(apiMocks.reviewAdminContent).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('审核理由'), {
