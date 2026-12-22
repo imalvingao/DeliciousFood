@@ -1,9 +1,9 @@
 # 数据字典（A 组：组织与身份数据模型）
 
-> 版本：v0.2（T04 / I74-82，2026-12-21；T09 / I74-87，2026-12-22；T14 / I74-92，2026-12-22；T10 / I74-88，2026-12-22；T15 / I74-93，2026-12-22）
-> 依据：系统架构设计 v0.1 §2（数据模型与约束约定）、§2.2 A 组逻辑表、§4.5（商户转移）与 I74-93 计费/代理收益口径、§8.1（工程规范）
+> 版本：v0.2（T04 / I74-82，2026-12-21；T09 / I74-87，2026-12-22；T14 / I74-92，2026-12-22；T10 / I74-88，2026-12-22；T15 / I74-93，2026-12-22；T11 / I74-89，2026-12-22）
+> 依据：系统架构设计 v0.1 §2（数据模型与约束约定）、§2.2 A 组逻辑表、§4.5（商户转移）与 I74-93 计费/代理收益口径、I74-89 内容社交口径、§8.1（工程规范）
 > 迁移文件：`services/api/migrations/0002_platform_org_auth.up.sql` / `.down.sql`（其余域见各节）
-> 说明：本文件描述已落地的 A 组、B 组（交易场次与订单支付）、D 组（城市运营与代理业务）及账单/代理收益账本逻辑表。
+> 说明：本文件描述已落地的 A 组、B 组（交易场次与订单支付）、D 组（城市运营与代理业务）、账单/代理收益账本及内容/共创/评价/社交逻辑表。
 
 ## 1. 全局约定（架构 §2）
 
@@ -143,3 +143,28 @@ T14 起 transfer-city 以“审批记录 + 审计 + 快照”实现（无独立�
 - 历史快照不可变：历史账单保留发生时 `city_id` 与 `tariff_version`，不因商户城市迁移或费率调整重算；账本 `rule_snapshot_json` 不可变。
 - 迁移可逆：`0006*.down.sql` 在关闭外键检查后按依赖逆序删除 4 张表；干净库及 CI up→down→up 可重复执行（由 `tests/integration/migrations_test.go` 验证）。
 
+## 10. 内容、共创、评价与社交（C 组，T11）
+
+> 迁移文件：`services/api/migrations/0007_social.up.sql` / `.down.sql`（独立递增编号，不修改 0001–0006；down 在关闭外键检查后按依赖逆序删除 10 张表）。
+> 模块：`services/api/internal/social`；对象存储与分享令牌：`services/api/internal/platform/storage`。
+
+| 表 | 说明 | 关键唯一约束 / 约束 |
+|---|---|---|
+| `media_asset` | 媒体资产（预签名直传 + complete 校验） | `UNIQUE(storage_key)`；FK `owner_user_id/user`、`merchant_id`、`city_id`、`session_id`；`kind IN (image,video)`；`status IN (uploading,ready,rejected,deleted)`；`moderation_status IN (pending,approved,rejected)`；`size_bytes ≥ 0`；`sha256` 为 complete 后写入的 64 位哈希；`storage_key` 不含用户隐私；索引 `(merchant_id,created_at)`、`(owner_user_id,created_at)` |
+| `content_post` | 商户内容/动态 | FK `merchant_id`、`city_id`、`session_id`、`author_id`；`type IN (announcement,dish_story,event,note,video)`；`review_status IN (draft,pending,approved,rejected,hidden)`；`context IN (merchant_feed,city_pool)`；`like_count ≥ 0`；`media_ids_json`/`tags_json` 为 JSON 数组；软删除 `deleted_at`；索引 `(merchant_id,review_status,published_at)`、`(city_id,published_at)`、`(author_id,created_at)` |
+| `moderation_case` | 审核/举报/申诉工单（全程留痕） | FK `merchant_id`、`city_id`、`reporter_id`、`handled_by`、`appeal_of → moderation_case(id)`、`appellant_id`；`target_type IN (content_post,review,comment,idea,media,distribution_task,user_report,merchant)`；`source IN (user_report,auto,moderation)`；`status IN (open,upheld,rejected,appealed,resolved)`；`resolution IS NULL OR IN (uphold,reject,hide,restore)`；`report_reason` ≤512、`evidence_urls_json`、`handling_note` ≤1000；申诉单通过 `appeal_of` 关联原工单并记录 `appellant_id`；索引 `(target_type,target_id)`、`(status,created_at)`、`(merchant_id,created_at)`、`(appeal_of)` |
+| `co_creation_idea` | 顾客共创提议（生命周期与命名同意留痕） | FK `merchant_id`、`city_id`、`user_id`、`dish_id → dish`、`replied_by`；`status IN (submitted,under_review,accepted,rejected,trial,launched,archived)`；`vote_count ≥ 0`；`accepted_at`、`trial_note`、`naming_proposal`、`naming_consent_record_json`（`user_id/consent_at/consent_text_version/naming/consent_record/recorded_by/idea_id`）、`progress_updates_json`（按时间追加，最多保留 50 条）；索引 `(merchant_id,status,created_at)`、`(user_id,created_at)`、`(city_id,created_at)` |
+| `idea_vote` | 共创提议投票 | `UNIQUE(idea_id,user_id)`（`uk_idea_vote_idea_user`）；FK `idea_id`、`user_id`；索引 `(user_id)` |
+| `idea_comment` | 共创提议评论/回复 | FK `idea_id`、`user_id`、`parent_id → idea_comment(id)`；`content` ≤1000；索引 `(idea_id,created_at)`、`(user_id)`、`(parent_id)` |
+| `review` | 商户评价（仅本人已核销订单可评价） | `UNIQUE(booking_id)`（`uk_review_booking`）；FK `booking_id`、`merchant_id`、`user_id`、`replied_by`；`rating` CHECK 1–5；`status IN (published,pending,hidden)`；`body` ≤2000、`media_ids_json`（图片 URL 列表）；低分不因低分隐藏，初始一律 `published`；商户回复 `reply_body`/`replied_by`/`replied_at`；索引 `(merchant_id,status,created_at)`、`(user_id,created_at)` |
+| `reaction` | 内容/评价/提议/菜品反应（点赞/有用） | `UNIQUE(target_type,target_id,user_id,type)`（`uk_reaction_target_user_type`）；FK `merchant_id`、`user_id`；`target_type IN (content_post,review,idea,dish)`；`type IN (like,useful,helpful)`；索引 `(target_type,target_id)`、`(user_id,created_at)`、`(merchant_id)` |
+| `share_event` | 分享归因事件（`dedup_key` 幂等） | `UNIQUE(dedup_key)`（`uk_share_event_dedup_key`）；`user_ref` 为 64 位哈希，不存原始 openid/手机号；`event_type IN (share_card_view,landing,click,share_created,convert)`；`share_token`、`target_type`/`target_id`、`occurred_at`；索引 `(merchant_id,occurred_at)`、`(city_id,occurred_at)`、`(session_id,occurred_at)` |
+| `event_log` | 业务事件日志（`dedup_key` 幂等，脱敏属性） | `UNIQUE(dedup_key)`（`uk_event_log_dedup_key`，允许多个 NULL）；`event_type` 不设封闭 CHECK 以兼容交易/分享/评价/共创/分发等事件；`properties_json` 脱敏；`user_ref` 哈希；索引 `(merchant_id,event_type,occurred_at)`、`(city_id,event_type,occurred_at)`、`(session_id,occurred_at)` |
+
+补充约定：
+
+- 归属推导：`city_id`/`platform_id` 由 `merchant` 记录推导（共创提议、内容、媒体、审核工单、分享事件），不采用客户端传入的归属字段；共创 `POST /v1/ideas` 校验 `merchant_id` 存在，伪造/不存在返回 404。
+- 审核处置口径：`moderation_case` 保留 DB 状态 `open/upheld/rejected/appealed/resolved`，DTO 映射 `open→open`、`appealed→appealed`、其余→`resolved`；`target_type` 在 DTO 层将 `content_post→content`、`user_report→user`。
+- 命名同意：共创上线（`launched`）要求 `dish_id` 非空且归属本商户、`consent_record` 非空，否则 422 `RULE_VIOLATION`；同意记录写入 `naming_consent_record_json` 并追加进展日志。
+- 事件去重：`share_event` 与 `event_log` 的 `dedup_key` 使用 `UNIQUE + INSERT IGNORE`，重放返回既有记录；`idea_submitted`/`idea_launched`/`review_created` 事件分别以 `idea_submitted:<id>`、`idea_launched:<id>`、`review_created:<id>` 作为幂等键。
+- 迁移可逆：`0007_social.down.sql` 在 `FOREIGN_KEY_CHECKS=0` 下按 `event_log`、`share_event`、`reaction`、`review`、`idea_comment`、`idea_vote`、`co_creation_idea`、`moderation_case`、`content_post`、`media_asset` 逆序删除。

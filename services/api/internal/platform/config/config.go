@@ -29,13 +29,15 @@ const devSecretPlaceholder = "change-me"
 
 // Config 是服务端全部运行时配置。
 type Config struct {
-	AppEnv            string
-	HTTPAddr          string
-	DatabaseURL       string
-	RedisURL          string
-	JWTSecret         string
-	SessionSecret     string
-	BlobStore         string
+	AppEnv        string
+	HTTPAddr      string
+	DatabaseURL   string
+	RedisURL      string
+	JWTSecret     string
+	SessionSecret string
+	BlobStore     string
+	// BlobDir 是 BLOB_STORE=local 时的本地对象存储根目录（默认 ./blobs）。
+	BlobDir           string
 	S3Endpoint        string
 	S3Bucket          string
 	S3AccessKey       string
@@ -79,6 +81,7 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		JWTSecret:                    getenv("JWT_SECRET"),
 		SessionSecret:                getenv("SESSION_SECRET"),
 		BlobStore:                    getenvDefault(getenv, "BLOB_STORE", "local"),
+		BlobDir:                      getenvDefault(getenv, "BLOB_DIR", "./blobs"),
 		S3Endpoint:                   strings.TrimSpace(getenv("S3_ENDPOINT")),
 		S3Bucket:                     strings.TrimSpace(getenv("S3_BUCKET")),
 		S3AccessKey:                  getenv("S3_ACCESS_KEY"),

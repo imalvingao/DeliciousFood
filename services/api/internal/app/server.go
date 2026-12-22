@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,9 @@ import (
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/db"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/featureflag"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/storage"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/social"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/trade"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/user"
 )
@@ -36,6 +40,15 @@ type ServerDeps struct {
 	MockPaymentSecret   string
 	TokenSecret         string
 	WeChatPaymentConfig payment.WechatConfig
+	// 内容与社交域（T11）配置。
+	FeatureFlags  *featureflag.Resolver
+	BlobStore     string
+	BlobDir       string
+	S3Endpoint    string
+	S3Bucket      string
+	S3AccessKey   string
+	S3SecretKey   string
+	PublicBaseURL string
 }
 
 // Server 组合 org/user 模块处理器并实现 httpapi.ServerInterface：
@@ -48,6 +61,8 @@ type Server struct {
 	ops     *ops.Handler
 	payment *payment.Handler
 	billing *billing.Handler
+	social  *social.Handler
+	blob    storage.BlobStore
 	ready   ReadyCheckFunc
 }
 
@@ -92,6 +107,25 @@ func NewServer(deps ServerDeps) *Server {
 		})
 	})
 
+	// 内容与社交域（T11）：功能开关解析器、对象存储与分享令牌签名密钥。
+	flags := deps.FeatureFlags
+	if flags == nil && deps.DB != nil {
+		flags = featureflag.NewResolver(deps.DB, nil)
+	}
+	var blobStore storage.BlobStore
+	if strings.EqualFold(strings.TrimSpace(deps.BlobStore), "s3") {
+		blobStore = storage.NewS3Store(deps.S3Endpoint, deps.S3Bucket, deps.S3AccessKey, deps.S3SecretKey, deps.PublicBaseURL)
+	} else {
+		blobStore = storage.NewLocalStore(deps.BlobDir, deps.TokenSecret, deps.PublicBaseURL)
+	}
+	socialSvc := social.NewService(social.NewRepo(deps.DB), deps.DB, clk, tradeRepo, social.Options{
+		Flags:         flags,
+		Store:         blobStore,
+		ShareSecret:   deps.TokenSecret,
+		PublicBaseURL: deps.PublicBaseURL,
+		Access:        userSvc,
+	})
+
 	timeout := deps.ReadyTimeout
 	if timeout <= 0 {
 		timeout = 2 * time.Second
@@ -107,9 +141,14 @@ func NewServer(deps ServerDeps) *Server {
 		ops:     ops.NewHandler(opsSvc),
 		payment: payment.NewHandler(paymentSvc, userSvc),
 		billing: billing.NewHandler(billingSvc, userSvc, opsSvc),
+		social:  social.NewHandler(socialSvc),
+		blob:    blobStore,
 		ready:   check,
 	}
 }
+
+// BlobStore 返回内容域使用的对象存储实例（供 main 装配本地直传路由）。
+func (s *Server) BlobStore() storage.BlobStore { return s.blob }
 
 // ---- 健康检查（与 httpapi.defaultServer 行为一致） ----
 
@@ -451,4 +490,98 @@ func (s *Server) PostAgentRevenueSettlementRequests(c *gin.Context) {
 }
 func (s *Server) GetMerchantBills(c *gin.Context, p httpapi.GetMerchantBillsParams) {
 	s.billing.GetMerchantBills(c, p)
+}
+
+// ---- 内容与社交域转发（T11） ----
+
+func (s *Server) GetPublicMerchantContents(c *gin.Context, id string, p httpapi.GetPublicMerchantContentsParams) {
+	s.social.GetPublicMerchantContents(c, id, p)
+}
+func (s *Server) GetContent(c *gin.Context, p httpapi.GetContentParams) { s.social.GetContent(c, p) }
+func (s *Server) PostContent(c *gin.Context)                            { s.social.PostContent(c) }
+func (s *Server) PatchContent(c *gin.Context, id string)                { s.social.PatchContent(c, id) }
+func (s *Server) PostContentReactions(c *gin.Context, id string) {
+	s.social.PostContentReactions(c, id)
+}
+func (s *Server) DeleteContentReactions(c *gin.Context, id string) {
+	s.social.DeleteContentReactions(c, id)
+}
+func (s *Server) GetMerchantContents(c *gin.Context, p httpapi.GetMerchantContentsParams) {
+	s.social.GetMerchantContents(c, p)
+}
+func (s *Server) PostMerchantContents(c *gin.Context) { s.social.PostMerchantContents(c) }
+func (s *Server) PatchMerchantContent(c *gin.Context, id string) {
+	s.social.PatchMerchantContent(c, id)
+}
+func (s *Server) DeleteMerchantContent(c *gin.Context, id string) {
+	s.social.DeleteMerchantContent(c, id)
+}
+func (s *Server) PostMerchantContentPostReviewReply(c *gin.Context, id string, reviewId string) {
+	s.social.PostMerchantContentPostReviewReply(c, id, reviewId)
+}
+func (s *Server) PostMerchantMediaUploadUrl(c *gin.Context) { s.social.PostMerchantMediaUploadUrl(c) }
+func (s *Server) PostMerchantMediaComplete(c *gin.Context, id string) {
+	s.social.PostMerchantMediaComplete(c, id)
+}
+func (s *Server) GetMerchantReviews(c *gin.Context, p httpapi.GetMerchantReviewsParams) {
+	s.social.GetMerchantReviews(c, p)
+}
+func (s *Server) PostMerchantReviewReply(c *gin.Context, id string) {
+	s.social.PostMerchantReviewReply(c, id)
+}
+func (s *Server) PostMerchantReviewReport(c *gin.Context, id string) {
+	s.social.PostMerchantReviewReport(c, id)
+}
+func (s *Server) PostBookingReview(c *gin.Context, id string)       { s.social.PostBookingReview(c, id) }
+func (s *Server) PostReviewReactions(c *gin.Context, id string)     { s.social.PostReviewReactions(c, id) }
+func (s *Server) GetIdeas(c *gin.Context, p httpapi.GetIdeasParams) { s.social.GetIdeas(c, p) }
+func (s *Server) PostIdeas(c *gin.Context)                          { s.social.PostIdeas(c) }
+func (s *Server) GetIdea(c *gin.Context, id string)                 { s.social.GetIdea(c, id) }
+func (s *Server) PostIdeaVotes(c *gin.Context, id string)           { s.social.PostIdeaVotes(c, id) }
+func (s *Server) DeleteIdeaVotes(c *gin.Context, id string)         { s.social.DeleteIdeaVotes(c, id) }
+func (s *Server) PostIdeaComments(c *gin.Context, id string)        { s.social.PostIdeaComments(c, id) }
+func (s *Server) GetMerchantIdeas(c *gin.Context, p httpapi.GetMerchantIdeasParams) {
+	s.social.GetMerchantIdeas(c, p)
+}
+func (s *Server) PostMerchantIdeaReply(c *gin.Context, id string) {
+	s.social.PostMerchantIdeaReply(c, id)
+}
+func (s *Server) PostMerchantIdeaAccept(c *gin.Context, id string) {
+	s.social.PostMerchantIdeaAccept(c, id)
+}
+func (s *Server) PostMerchantIdeaReject(c *gin.Context, id string) {
+	s.social.PostMerchantIdeaReject(c, id)
+}
+func (s *Server) PostMerchantIdeaTrial(c *gin.Context, id string) {
+	s.social.PostMerchantIdeaTrial(c, id)
+}
+func (s *Server) PostMerchantIdeaLaunch(c *gin.Context, id string) {
+	s.social.PostMerchantIdeaLaunch(c, id)
+}
+func (s *Server) PostMerchantShareCards(c *gin.Context) { s.social.PostMerchantShareCards(c) }
+func (s *Server) PostShareCardResolve(c *gin.Context, token string) {
+	s.social.PostShareCardResolve(c, token)
+}
+func (s *Server) PostShareEvents(c *gin.Context)       { s.social.PostShareEvents(c) }
+func (s *Server) PostModerationReports(c *gin.Context) { s.social.PostModerationReports(c) }
+func (s *Server) PostModerationCaseAppeal(c *gin.Context, id string) {
+	s.social.PostModerationCaseAppeal(c, id)
+}
+func (s *Server) GetModerationMine(c *gin.Context, p httpapi.GetModerationMineParams) {
+	s.social.GetModerationMine(c, p)
+}
+func (s *Server) GetAdminModerationCases(c *gin.Context, p httpapi.GetAdminModerationCasesParams) {
+	s.social.GetAdminModerationCases(c, p)
+}
+func (s *Server) PostAdminModerationCaseResolve(c *gin.Context, id string) {
+	s.social.PostAdminModerationCaseResolve(c, id)
+}
+func (s *Server) PostAdminModerationCaseAppealDecide(c *gin.Context, id string) {
+	s.social.PostAdminModerationCaseAppealDecide(c, id)
+}
+func (s *Server) GetAdminContents(c *gin.Context, p httpapi.GetAdminContentsParams) {
+	s.social.GetAdminContents(c, p)
+}
+func (s *Server) PostAdminContentReview(c *gin.Context, id string) {
+	s.social.PostAdminContentReview(c, id)
 }

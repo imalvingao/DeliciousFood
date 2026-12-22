@@ -1280,8 +1280,14 @@ func TestT05IntegrationWhitelistAndExternalLogin(t *testing.T) {
 
 	// 分享 token 入口：带有效登录态自动加入白名单（note=share_token_entry），随后放行下单。
 	wShare := f.do(t, "POST", "/v1/share-cards/TEST_TOKEN/resolve", f.tokens["customer"], `{}`, nil)
-	if wShare.Code != http.StatusNotImplemented {
-		t.Fatalf("分享入口 status=%d body=%s, want 501", wShare.Code, wShare.Body.String())
+	if wShare.Code != http.StatusOK {
+		t.Fatalf("分享入口 status=%d body=%s, want 200", wShare.Code, wShare.Body.String())
+	}
+	var shareResolve struct {
+		Valid bool `json:"valid"`
+	}
+	if err := json.Unmarshal(wShare.Body.Bytes(), &shareResolve); err != nil || shareResolve.Valid {
+		t.Fatalf("非法分享 token 应返回 valid=false: body=%s err=%v", wShare.Body.String(), err)
 	}
 	var autoRow struct {
 		Status  string
