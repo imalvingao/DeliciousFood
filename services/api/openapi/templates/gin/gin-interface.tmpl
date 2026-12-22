@@ -1,0 +1,34 @@
+// ServerInterface represents all server handlers.
+type ServerInterface interface {
+{{range .}}{{.SummaryAsComment }}
+// ({{.Method}} {{.Path}})
+{{.OperationId}}(c *gin.Context{{genParamArgs .PathParams}}{{if .RequiresParamObject}}, params {{.OperationId}}Params{{end}})
+{{end}}
+}
+
+// AllOperations 是 OpenAPI 中声明的全部操作集合（键为 "METHOD gin路由路径"）。
+//
+// 认证中间件据此识别哪些路由属于 OpenAPI 契约（公开操作见 PublicOperations，其余需 Bearer 令牌）。
+// 由 openapi.yaml 生成，禁止手改。
+var AllOperations = map[string]struct{}{
+{{range .}}	"{{.Method}} {{.Path | swaggerUriToGinUri}}": {},
+{{end}}}
+
+// PublicOperations 是 OpenAPI 中声明 security: [] 的公开操作集合（键为 "METHOD gin路由路径"）。
+//
+// 认证中间件据此区分公开接口与需要 Bearer 令牌的受保护接口；由 openapi.yaml 生成，禁止手改。
+var PublicOperations = map[string]struct{}{
+{{range .}}{{if not .SecurityDefinitions}}	"{{.Method}} {{.Path | swaggerUriToGinUri}}": {},
+{{end}}{{end}}}
+
+// Unimplemented 提供 ServerInterface 的默认占位实现：所有方法统一返回 501 NOT_IMPLEMENTED 统一错误体。
+//
+// 后续任务通过在自己的 Server 结构体中嵌入 Unimplemented 并覆写对应方法的方式逐步实现各接口
+// （架构 §8.1 / T02：除 /healthz、/readyz 外其余路径为契约骨架）。
+type Unimplemented struct{}
+{{range .}}
+// {{.OperationId}} 占位实现（{{.Method}} {{.Path}}）。
+func (Unimplemented) {{.OperationId}}(c *gin.Context{{genParamArgs .PathParams}}{{if .RequiresParamObject}}, params {{.OperationId}}Params{{end}}) {
+	notImplemented(c)
+}
+{{end}}
