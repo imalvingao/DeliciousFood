@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BACKOFFICE_ROLES, ROLE_PLATFORM_ADMIN } from '@/lib/permissions';
+import { BACKOFFICE_ROLES, OPS_ROLES, ROLE_PLATFORM_ADMIN } from '@/lib/permissions';
 import {
   ADMIN_ROUTES,
   DEFAULT_AUTHENTICATED_PATH,
@@ -9,7 +9,7 @@ import {
   groupAdminRoutes,
 } from './routes';
 
-// 架构 §8.2 管理后台路由清单（受保护业务路由，共 20 条）。
+// 架构 §8.2 管理后台路由清单（20 条）+ T16 增补的 /leads、/inspections（共 22 条）。
 const ARCHITECTURE_PROTECTED_PATHS = [
   '/dashboard',
   '/cities',
@@ -31,6 +31,8 @@ const ARCHITECTURE_PROTECTED_PATHS = [
   '/distribution-tasks',
   '/audit-logs',
   '/analytics',
+  '/leads',
+  '/inspections',
 ];
 
 describe('admin-web 路由清单', () => {
@@ -39,8 +41,8 @@ describe('admin-web 路由清单', () => {
     expect(DEFAULT_AUTHENTICATED_PATH).toBe('/dashboard');
   });
 
-  it('预置 20 条受保护路由，与架构 §8.2 清单一致', () => {
-    expect(ADMIN_ROUTES).toHaveLength(20);
+  it('预置 22 条受保护路由（架构 §8.2 的 20 条 + T16 增补 2 条）', () => {
+    expect(ADMIN_ROUTES).toHaveLength(22);
     expect(ADMIN_ROUTES.map((route) => route.path).sort()).toEqual(
       [...ARCHITECTURE_PROTECTED_PATHS].sort(),
     );
@@ -88,14 +90,30 @@ describe('admin-web 路由清单', () => {
     expect(new Set(groups.map((group) => group.title)).size).toBe(groups.length);
   });
 
-  it('每条路由声明角色权限：总览允许后台角色，其余管理路由仅平台管理员', () => {
+  it('每条路由声明角色权限：总览允许后台角色，运营支持允许运营/代理角色，其余管理路由仅平台管理员', () => {
+    const opsPaths = ['/leads', '/training', '/inspections', '/tickets'];
     for (const route of ADMIN_ROUTES) {
       expect(route.roles.length).toBeGreaterThan(0);
       if (route.path === '/dashboard') {
         expect(route.roles).toEqual([...BACKOFFICE_ROLES]);
+      } else if (opsPaths.includes(route.path)) {
+        expect(route.roles).toEqual([...OPS_ROLES]);
       } else {
         expect(route.roles).toEqual([ROLE_PLATFORM_ADMIN]);
       }
     }
+  });
+
+  it('T16 路由声明功能开关依赖：city_agent / billing.saas_fee / agent_revenue.enabled', () => {
+    const byPath = Object.fromEntries(ADMIN_ROUTES.map((route) => [route.path, route]));
+    expect(byPath['/leads']?.requiresFlags).toEqual(['city_agent.enabled']);
+    expect(byPath['/training']?.requiresFlags).toEqual(['city_agent.enabled']);
+    expect(byPath['/inspections']?.requiresFlags).toEqual(['city_agent.enabled']);
+    expect(byPath['/tickets']?.requiresFlags).toEqual(['city_agent.enabled']);
+    expect(byPath['/bills']?.requiresFlags).toEqual(['billing.saas_fee']);
+    expect(byPath['/tariffs']?.requiresFlags).toEqual(['billing.saas_fee']);
+    expect(byPath['/agent-ledger']?.requiresFlags).toEqual(['agent_revenue.enabled']);
+    expect(byPath['/templates']?.requiresFlags).toBeUndefined();
+    expect(byPath['/cities']?.requiresFlags).toBeUndefined();
   });
 });

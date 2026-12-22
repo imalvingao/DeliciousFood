@@ -11,7 +11,6 @@ import {
   Button,
   Card,
   Col,
-  Descriptions,
   Form,
   Input,
   Row,
@@ -24,12 +23,12 @@ import {
   Typography,
 } from 'antd';
 import { ApiError } from 'api-client';
+import AgentDashboardPanel from '@/components/AgentDashboardPanel';
 import CapabilityNotice from '@/components/CapabilityNotice';
 import MetricCards from '@/components/MetricCards';
 import {
   API_BASE_URL,
   fetchAdminDashboard,
-  fetchAgentDashboard,
   fetchHealth,
   fetchMerchantDashboard,
   fetchReadyz,
@@ -241,75 +240,6 @@ function PlatformDashboardPanel() {
   );
 }
 
-function AgentDashboardPanel() {
-  const query = useQuery({
-    queryKey: ['agent', 'dashboard'],
-    queryFn: fetchAgentDashboard,
-    retry: false,
-  });
-  return (
-    <Card title="城市运营 / 代理看板" data-testid="agent-dashboard">
-      <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-        <CapabilityNotice
-          error={query.error}
-          onRetry={() => void query.refetch()}
-          notImplementedTitle="城市/代理看板接口尚未接入"
-          notImplementedDescription="后端 GET /v1/agent/dashboard 尚未就绪或当前角色无可用数据。"
-        />
-        {query.isLoading ? <Spin /> : null}
-        {query.isSuccess ? (
-          <>
-            <Descriptions
-              column={2}
-              size="small"
-              items={[
-                { key: 'agent', label: '主体', children: query.data.agent?.name ?? query.data.agent?.id ?? '—' },
-                {
-                  key: 'cities',
-                  label: '授权城市',
-                  children:
-                    (query.data.cities ?? []).map((city) => city.name).join('、') || '—',
-                },
-                { key: 'merchant_count', label: '商户数', children: query.data.merchant_count ?? 0 },
-                {
-                  key: 'active_merchant_count',
-                  label: '活跃商户数',
-                  children: query.data.active_merchant_count ?? 0,
-                },
-                { key: 'pending_leads', label: '待跟进线索', children: query.data.pending_leads ?? 0 },
-                { key: 'open_tickets', label: '未关闭工单', children: query.data.open_tickets ?? 0 },
-              ]}
-            />
-            <Row gutter={[16, 16]}>
-              <Col xs={24} sm={8}>
-                <Statistic
-                  title="待确认收益"
-                  value={formatFenAsYuan(query.data.revenue_summary?.pending_fen ?? 0)}
-                  suffix="元"
-                />
-              </Col>
-              <Col xs={24} sm={8}>
-                <Statistic
-                  title="已确认收益"
-                  value={formatFenAsYuan(query.data.revenue_summary?.confirmed_fen ?? 0)}
-                  suffix="元"
-                />
-              </Col>
-              <Col xs={24} sm={8}>
-                <Statistic
-                  title="已结算收益"
-                  value={formatFenAsYuan(query.data.revenue_summary?.settled_fen ?? 0)}
-                  suffix="元"
-                />
-              </Col>
-            </Row>
-          </>
-        ) : null}
-      </Space>
-    </Card>
-  );
-}
-
 function MerchantDashboardPanel() {
   const [form] = Form.useForm<DateFilterValues>();
   const [filters, setFilters] = useState<{ from?: string; to?: string }>({});
@@ -402,7 +332,7 @@ export default function DashboardPage() {
           {productName} · 运营总览
         </Title>
         <Paragraph type="secondary">
-          按角色展示平台 / 城市 / 商户经营看板；所有接口请求统一经 packages/api-client 发出，错误按 ApiError.code 统一映射为中文提示。
+          按角色展示平台 / 城市 / 商户经营看板（含 T16 代理看板与功能开关控制）；所有接口请求统一经 packages/api-client 发出，错误按 ApiError.code 统一映射为中文提示。
         </Paragraph>
       </div>
 
@@ -413,8 +343,17 @@ export default function DashboardPage() {
         description="已交付城市、商户、代理、角色授权、用户、功能开关与审计日志页面，以及内容审核/举报申诉、异常对账、看板、AI 建议复核与分发任务复核页面。"
       />
 
-      {isPlatformAdmin ? <PlatformDashboardPanel /> : null}
-      {!isPlatformAdmin && isCityRole ? <AgentDashboardPanel /> : null}
+      {isPlatformAdmin ? (
+        <>
+          <PlatformDashboardPanel />
+          <AgentDashboardPanel />
+        </>
+      ) : null}
+      {!isPlatformAdmin && isCityRole ? (
+        <div data-testid="agent-dashboard">
+          <AgentDashboardPanel />
+        </div>
+      ) : null}
       {!isPlatformAdmin && !isCityRole && isMerchantRole ? <MerchantDashboardPanel /> : null}
       {!isPlatformAdmin && !isCityRole && !isMerchantRole ? (
         <Alert

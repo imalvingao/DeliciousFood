@@ -1,7 +1,9 @@
 package user
 
 import (
+	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -81,6 +83,38 @@ func derefStr(p *string) string {
 
 // ---- 认证与身份 ----
 
+// PostAuthLogin 登录（POST /v1/auth/login，公开接口）。
+// provider=password：账号密码登录（平台/商户账号）；provider=wechat_miniapp 或 mock：经渠道适配器换取 external_subject。
+// 触发限流返回 429 RATE_LIMITED（details.retry_after_seconds）并附带 Retry-After 响应头。
+func (h *Handler) PostAuthLogin(c *gin.Context) {
+	var req httpapi.LoginRequest
+	if appErr := httpapi.BindJSON(c, &req); appErr != nil {
+		httpapi.WriteError(c, appErr)
+		return
+	}
+	res, err := h.svc.Login(c.Request.Context(), LoginInput{
+		Provider:  string(req.Provider),
+		AppID:     derefStr(req.AppId),
+		Code:      derefStr(req.Code),
+		Username:  derefStr(req.Username),
+		Password:  derefStr(req.Password),
+		Phone:     derefStr(req.Phone),
+		IP:        c.ClientIP(),
+		RequestID: httpapi.RequestIDFrom(c),
+	})
+	if err != nil {
+		var ae *apperr.E
+		if errors.As(err, &ae) && ae != nil && ae.Code == apperr.CodeRateLimited && ae.Details != nil {
+			if secs, ok := ae.Details["retry_after_seconds"].(int); ok && secs > 0 {
+				c.Header("Retry-After", strconv.Itoa(secs))
+			}
+		}
+		httpapi.WriteError(c, err)
+		return
+	}
+	writeJSON(c, http.StatusOK, LoginResponseDTO(*res))
+}
+
 // GetAuthMe 当前用户、角色与可用入口（GET /v1/auth/me）。
 func (h *Handler) GetAuthMe(c *gin.Context) {
 	sess, appErr := requireSession(c)
@@ -140,9 +174,9 @@ func (h *Handler) DeleteAuthIdentity(c *gin.Context, id string) {
 	writeNoContent(c)
 }
 
-// PostAuthBind 绑定跨平台身份（POST /v1/auth/bind）。
-// T04 骨架仅支持 provider=phone（手机号身份由请求显式给出并需 confirm_merge=true）；
-// 微信类 provider 需要 T06 的授权码换取 external_subject，本阶段返回明确的 501。
+// PostAuthBind 绑定跨平台身份（POST /v1/auth/bind，需登录且显式 confirm_merge=true）。
+// provider=phone 使用请求给出的手机号；provider=wechat_miniapp/wechat_oa 先经渠道适配器用授权码换取
+// 并验证 external_subject，再绑定到当前账号；已绑定到其他账号的身份不会自动合并（409）。
 func (h *Handler) PostAuthBind(c *gin.Context) {
 	sess, appErr := requireSession(c)
 	if appErr != nil {
@@ -179,7 +213,38 @@ func (h *Handler) PostAuthBind(c *gin.Context) {
 		}
 		writeJSON(c, http.StatusOK, UserIdentityDTO(*row))
 	case "wechat_miniapp", "wechat_oa":
-		httpapi.WriteError(c, apperr.NotImplemented("微信身份绑定需先经授权码换取并验证 external_subject（由 T06 登录能力提供）"))
+		// 参数前置校验：绑定微信身份必须提供 app_id 与授权码。
+		appID := strings.TrimSpace(derefStr(req.AppId))
+		code := strings.TrimSpace(derefStr(req.Code))
+		fields := map[string]string{}
+		if appID == "" {
+			fields["app_id"] = "必填"
+		}
+		if code == "" {
+			fields["code"] = "必填"
+		}
+		if len(fields) > 0 {
+			httpapi.WriteError(c, validationErr("绑定参数不完整", fields))
+			return
+		}
+		// 先验证授权码换取 external_subject（不信任请求体直接传入的身份标识）。
+		subject, err := h.svc.ExchangeLoginCode(c.Request.Context(), provider, appID, code)
+		if err != nil {
+			httpapi.WriteError(c, err)
+			return
+		}
+		actor := actorFrom(c, sess, "")
+		row, err := h.svc.BindIdentity(c.Request.Context(), actor, sess.UserID, BindInput{
+			Provider:        provider,
+			AppID:           appID,
+			ExternalSubject: subject,
+			ConfirmMerge:    true,
+		})
+		if err != nil {
+			httpapi.WriteError(c, err)
+			return
+		}
+		writeJSON(c, http.StatusOK, UserIdentityDTO(*row))
 	default:
 		httpapi.WriteError(c, validationErr("不支持的身份提供方", map[string]string{"provider": "仅支持 phone/wechat_miniapp/wechat_oa"}))
 	}

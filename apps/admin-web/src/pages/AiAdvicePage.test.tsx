@@ -11,6 +11,8 @@ const apiMocks = vi.hoisted(() => ({
   fetchAiStatus: vi.fn(),
   listAiAdvice: vi.fn(),
   getAiAdvice: vi.fn(),
+  createAiAdvice: vi.fn(),
+  listCities: vi.fn(),
   approveAiAdvice: vi.fn(),
   rejectAiAdvice: vi.fn(),
   feedbackAiAdvice: vi.fn(),
@@ -61,6 +63,56 @@ const DEGRADED_ADVICE = {
   content_json: { degraded_reason: '未配置模型服务商', uncertainty_note: '降级模板未使用真实数据' },
 };
 
+const CITY_CONTENT_PLAN_ADVICE = {
+  ...NORMAL_ADVICE,
+  id: 'ai-city-1',
+  assistant_type: 'city',
+  task_type: 'city.content_plan',
+  scope_type: 'city',
+  scope_id: 'c-1',
+  title: '城市内容计划',
+  summary: '未来 7 天内容计划草稿',
+  content_json: {
+    task_type: 'city.content_plan',
+    evidence: {
+      window_start: '2026-12-08T00:00:00Z',
+      window_end: '2026-12-22T00:00:00Z',
+      sample_size: 9,
+    },
+    uncertainty_note: '样本量有限，仅作内容排期参考',
+    degraded: false,
+    days: [
+      {
+        date: '2026-12-23',
+        theme: '夜间美食地图',
+        channel: 'official_account',
+        draft_hint: '围绕夜间美食地图输出 1 条通用内容',
+      },
+    ],
+  },
+  evidence_window: {
+    window_start: '2026-12-08T00:00:00Z',
+    window_end: '2026-12-22T00:00:00Z',
+    sample_size: 9,
+  },
+  sample_size: 9,
+  uncertainty_note: '样本量有限，仅作内容排期参考',
+};
+
+const CITY_DEGRADED_ADVICE = {
+  ...CITY_CONTENT_PLAN_ADVICE,
+  id: 'ai-city-2',
+  title: '降级城市内容计划',
+  provider: 'degraded',
+  degraded: true,
+  content_json: {
+    ...CITY_CONTENT_PLAN_ADVICE.content_json,
+    degraded: true,
+    notice: 'AI 模型未配置，以下为模板化结果',
+    degraded_reason: 'provider_not_configured',
+  },
+};
+
 function pageOf<T>(items: T[]) {
   return { items, page: 1, page_size: 10, total: items.length };
 }
@@ -99,6 +151,8 @@ describe('AiAdvicePage AI 建议复核（证据窗口 / 降级 / 审批 / 驳回
       ...NORMAL_ADVICE,
       feedback: { adopted: false, effect_note: '活动后销量无明显变化' },
     });
+    apiMocks.createAiAdvice.mockResolvedValue({ job_id: 'job-1', status: 'queued' });
+    apiMocks.listCities.mockResolvedValue(pageOf([{ id: 'c-1', code: 'CITY001', name: '示例城市', timezone: 'Asia/Shanghai', status: 'active' }]));
   });
 
   afterEach(() => {
@@ -241,5 +295,117 @@ describe('AiAdvicePage AI 建议复核（证据窗口 / 降级 / 审批 / 驳回
     renderPage();
     expect(await screen.findByTestId('capability-feature-disabled')).toBeTruthy();
     expect(screen.getByText('功能开关：ai.advice')).toBeTruthy();
+  });
+
+  it('降级输出在列表与详情明确展示「AI 模型未配置，以下为模板化结果」', async () => {
+    renderPage();
+    await screen.findByText('降级模板建议');
+    expect(screen.getByTestId('ai-degraded-notice-ai-degraded').textContent).toBe(
+      'AI 模型未配置，以下为模板化结果',
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: '详情' })[1] as HTMLElement);
+    const banner = await screen.findByTestId('ai-detail-degraded-banner');
+    expect(banner.textContent).toContain('AI 模型未配置，以下为模板化结果');
+    expect(screen.getByTestId('ai-detail-degraded-notice').textContent).toBe(
+      'AI 模型未配置，以下为模板化结果',
+    );
+  });
+
+  it('AI 状态降级且未返回 message 时展示统一模板化提示文案', async () => {
+    apiMocks.fetchAiStatus.mockResolvedValue({
+      status: 'degraded',
+      provider: '',
+      assistants: { material: true, business: true, city: false },
+    });
+    apiMocks.listAiAdvice.mockResolvedValue(pageOf([]));
+    renderPage();
+    const banner = await screen.findByTestId('ai-degraded-banner');
+    expect(banner.textContent).toContain('AI 模型未配置，以下为模板化结果');
+  });
+
+  it('ai.city 开关关闭时不展示城市助手与内容计划入口', async () => {
+    renderPage();
+    await screen.findByTestId('ai-advice-page');
+    await waitFor(() => expect(apiMocks.fetchAiStatus).toHaveBeenCalled());
+    expect(screen.queryByTestId('city-assistant-card')).toBeNull();
+    expect(apiMocks.listCities).not.toHaveBeenCalled();
+  });
+
+  it('ai.city 开启时展示城市助手入口并生成内容计划（证据窗口/样本量/不确定性）', async () => {
+    apiMocks.fetchAiStatus.mockResolvedValue({
+      status: 'ok',
+      provider: 'mock',
+      assistants: { material: true, business: true, city: true },
+    });
+    apiMocks.getAiAdvice.mockImplementation(async (id: string) =>
+      id === 'job-1' ? CITY_CONTENT_PLAN_ADVICE : NORMAL_ADVICE,
+    );
+    renderPage();
+    expect(await screen.findByTestId('city-assistant-card')).toBeTruthy();
+    await waitFor(() => expect(apiMocks.listCities).toHaveBeenCalledWith({ page: 1, pageSize: 100 }));
+    const generateButton = screen.getByTestId('city-assistant-generate');
+    await waitFor(() => expect((generateButton as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(generateButton);
+
+    await waitFor(() =>
+      expect(apiMocks.createAiAdvice).toHaveBeenCalledWith({
+        assistant_type: 'city',
+        task_type: 'city.content_plan',
+        scope_type: 'city',
+        scope_id: 'c-1',
+      }),
+    );
+    const result = await screen.findByTestId('city-assistant-result');
+    expect(result.textContent).toContain('2026-12-08T00:00:00Z ~ 2026-12-22T00:00:00Z');
+    expect(result.textContent).toContain('9 条');
+    expect(result.textContent).toContain('样本量有限，仅作内容排期参考');
+    expect(result.textContent).toContain('2026-12-23 · 夜间美食地图');
+    expect(screen.queryByTestId('city-assistant-degraded')).toBeNull();
+  });
+
+  it('城市助手降级结果明确展示「AI 模型未配置，以下为模板化结果」并允许切换任务', async () => {
+    apiMocks.fetchAiStatus.mockResolvedValue({
+      status: 'degraded',
+      provider: '',
+      message: 'AI 模型未配置，以下为模板化结果',
+      assistants: { material: true, business: true, city: true },
+    });
+    apiMocks.getAiAdvice.mockImplementation(async (id: string) =>
+      id === 'job-1' ? CITY_DEGRADED_ADVICE : NORMAL_ADVICE,
+    );
+    renderPage();
+    expect(await screen.findByTestId('city-assistant-card')).toBeTruthy();
+    const generateButton = screen.getByTestId('city-assistant-generate');
+    await waitFor(() => expect((generateButton as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.change(screen.getByTestId('city-assistant-topic'), {
+      target: { value: '周末夜宵活动' },
+    });
+    fireEvent.click(generateButton);
+    await waitFor(() =>
+      expect(apiMocks.createAiAdvice).toHaveBeenCalledWith({
+        assistant_type: 'city',
+        task_type: 'city.content_plan',
+        scope_type: 'city',
+        scope_id: 'c-1',
+        constraints: { topic: '周末夜宵活动' },
+      }),
+    );
+    const degraded = await screen.findByTestId('city-assistant-degraded');
+    expect(degraded.textContent).toContain('AI 模型未配置，以下为模板化结果');
+    expect(screen.getByTestId('ai-degraded-banner').textContent).toContain(
+      'AI 模型未配置，以下为模板化结果',
+    );
+  });
+
+  it('审批通过后不再显示通过/驳回按钮；审批失败提示错误', async () => {
+    apiMocks.listAiAdvice.mockResolvedValue(
+      pageOf([{ ...NORMAL_ADVICE, approval_status: 'approved' }]),
+    );
+    renderPage();
+    await screen.findByText('晚市套餐建议');
+    expect(screen.queryByTestId('ai-advice-approve-ai-normal')).toBeNull();
+    expect(screen.queryByTestId('ai-advice-reject-ai-normal')).toBeNull();
+    expect(screen.getByTestId('ai-advice-feedback-ai-normal')).toBeTruthy();
   });
 });

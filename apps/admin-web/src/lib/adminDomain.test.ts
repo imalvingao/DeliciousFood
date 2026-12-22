@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AdminAiAdvice, AdminAuditLog, AdminChannelCapability } from './api';
 import {
+  AI_DEGRADED_NOTICE,
   CHANNEL_ACCOUNT_STATUS_LABELS,
   CHANNEL_CAPABILITY_LABELS,
   CHANNEL_CAPABILITY_STATUS_LABELS,
@@ -13,9 +14,12 @@ import {
   RECONCILE_TYPE_LABELS,
   buildAppealLinkIndex,
   channelSupportsAutoPublish,
+  cityAdviceLines,
   evidenceWindowForDisplay,
   externalChannelsDisabled,
+  parseKnowledgeTags,
   readAiEvidence,
+  validateKnowledgeTags,
 } from './adminDomain';
 
 function advice(overrides: Partial<AdminAiAdvice> = {}): AdminAiAdvice {
@@ -118,6 +122,60 @@ describe('adminDomain 业务展示辅助', () => {
     const withReason = readAiEvidence(advice({ content_json: { degraded_reason: '未配置模型服务商' } }));
     expect(withReason.degraded).toBe(true);
     expect(withReason.degradedReason).toBe('未配置模型服务商');
+  });
+
+  it('readAiEvidence 降级时返回统一 notice，优先使用 content_json.notice', () => {
+    expect(readAiEvidence(advice()).notice).toBeUndefined();
+    expect(readAiEvidence(advice({ degraded: true })).notice).toBe(AI_DEGRADED_NOTICE);
+    const custom = readAiEvidence(
+      advice({ degraded: true, content_json: { notice: 'AI 模型未配置，以下为模板化结果' } }),
+    );
+    expect(custom.notice).toBe('AI 模型未配置，以下为模板化结果');
+    expect(AI_DEGRADED_NOTICE).toBe('AI 模型未配置，以下为模板化结果');
+  });
+
+  it('parseKnowledgeTags / validateKnowledgeTags 解析并校验标签', () => {
+    expect(parseKnowledgeTags(' 备货, 发布时机，备货\n运营 ')).toEqual(['备货', '发布时机', '运营']);
+    expect(parseKnowledgeTags(undefined)).toEqual([]);
+    expect(validateKnowledgeTags('备货,发布时机')).toBeUndefined();
+    expect(validateKnowledgeTags(Array.from({ length: 21 }, (_, i) => `t${i}`).join(','))).toBe(
+      '最多 20 个标签',
+    );
+    expect(validateKnowledgeTags('a'.repeat(33))).toBe('单个标签长度不能超过 32');
+  });
+
+  it('cityAdviceLines 将内容计划/推荐草稿/培训任务转为可读文本行', () => {
+    const plan = cityAdviceLines(
+      advice({
+        assistant_type: 'city',
+        task_type: 'city.content_plan',
+        content_json: {
+          days: [
+            { date: '2026-12-23', theme: '夜间美食地图', channel: 'official_account', draft_hint: '输出通用内容' },
+          ],
+        },
+      }),
+    );
+    expect(plan).toEqual(['2026-12-23 · 夜间美食地图（official_account）：输出通用内容']);
+
+    const drafts = cityAdviceLines(
+      advice({
+        assistant_type: 'city',
+        task_type: 'city.recommendation',
+        content_json: { drafts: [{ title: '选题一', body: '正文', reason: '理由' }] },
+      }),
+    );
+    expect(drafts).toEqual(['选题一：正文（理由：理由）']);
+
+    const tasks = cityAdviceLines(
+      advice({
+        assistant_type: 'city',
+        task_type: 'city.training_task',
+        content_json: { tasks: [{ title: '培训任务', description: '任务说明' }] },
+      }),
+    );
+    expect(tasks).toEqual(['培训任务：任务说明']);
+    expect(cityAdviceLines(advice())).toEqual([]);
   });
 
   it('evidenceWindowForDisplay 优先返回 evidence_window，其次 content_json.evidence', () => {

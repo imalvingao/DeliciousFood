@@ -190,6 +190,69 @@ describe('T17 管理端 API 封装（审核 / 对账 / 看板 / AI / 分发）',
     expect(captured[6]?.body).toEqual({ adopted: true, rating: 4, effect_note: '有效' });
   });
 
+  it('AI 建议创建（T21）：POST /v1/ai/advice 请求体正确并返回 202 受理结果', async () => {
+    const { apiModule } = await loadApi();
+    nextResponse = jsonResponse({ job_id: 'job-1', status: 'queued' }, 202);
+    const accepted = await apiModule.createAiAdvice({
+      assistant_type: 'city',
+      task_type: 'city.content_plan',
+      scope_type: 'city',
+      scope_id: 'city-1',
+      constraints: { topic: '夜宵活动' },
+    });
+    expect(accepted).toEqual({ job_id: 'job-1', status: 'queued' });
+    expect(captured[0]?.method).toBe('POST');
+    expect(captured[0]?.url).toBe('http://localhost/api/v1/ai/advice');
+    expect(captured[0]?.body).toEqual({
+      assistant_type: 'city',
+      task_type: 'city.content_plan',
+      scope_type: 'city',
+      scope_id: 'city-1',
+      constraints: { topic: '夜宵活动' },
+    });
+    expect(captured[0]?.headers.get('Authorization')).toBe('Bearer platform-token');
+  });
+
+  it('知识条目管理（T21）：列表/新建/审核/发布/归档路径与请求体正确', async () => {
+    const { apiModule } = await loadApi();
+    await apiModule.listAdminKnowledgeEntries({ page: 2, pageSize: 20, status: 'in_review' });
+    expect(captured[0]?.method).toBe('GET');
+    expect(captured[0]?.url).toBe(
+      'http://localhost/api/v1/admin/knowledge/entries?page=2&page_size=20&status=in_review',
+    );
+
+    await apiModule.createKnowledgeEntry({
+      category: '经营技巧',
+      title: '备货指南',
+      content: '正文内容',
+      tags: ['备货', '夜宵'],
+    });
+    expect(captured[1]?.method).toBe('POST');
+    expect(captured[1]?.url).toBe('http://localhost/api/v1/admin/knowledge/entries');
+    expect(captured[1]?.body).toEqual({
+      category: '经营技巧',
+      title: '备货指南',
+      content: '正文内容',
+      tags: ['备货', '夜宵'],
+    });
+
+    await apiModule.reviewKnowledgeEntry('k-1', { resolution: 'approve', note: ' 内容合规 ' });
+    expect(captured[2]?.method).toBe('POST');
+    expect(captured[2]?.url).toBe('http://localhost/api/v1/admin/knowledge/entries/k-1/review');
+    expect(captured[2]?.body).toEqual({ resolution: 'approve', note: '内容合规' });
+
+    await apiModule.reviewKnowledgeEntry('k-1', { resolution: 'reject', note: '   ' });
+    expect(captured[3]?.body).toEqual({ resolution: 'reject' });
+
+    await apiModule.publishKnowledgeEntry('k-1');
+    expect(captured[4]?.method).toBe('POST');
+    expect(captured[4]?.url).toBe('http://localhost/api/v1/admin/knowledge/entries/k-1/publish');
+
+    await apiModule.archiveKnowledgeEntry('k-1');
+    expect(captured[5]?.method).toBe('POST');
+    expect(captured[5]?.url).toBe('http://localhost/api/v1/admin/knowledge/entries/k-1/archive');
+  });
+
   it('分发任务复核：列表筛选 / 通过 / 驳回请求正确', async () => {
     const { apiModule } = await loadApi();
     await apiModule.listAdminDistributionTasks({ page: 1, pageSize: 10, status: 'pending_review' });

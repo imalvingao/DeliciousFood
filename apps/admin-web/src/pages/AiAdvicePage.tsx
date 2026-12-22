@@ -27,10 +27,12 @@ import CapabilityNotice from '@/components/CapabilityNotice';
 import JsonBlock from '@/components/JsonBlock';
 import {
   approveAiAdvice,
+  createAiAdvice,
   fetchAiStatus,
   feedbackAiAdvice,
   getAiAdvice,
   listAiAdvice,
+  listCities,
   rejectAiAdvice,
   type AdminAiAdvice,
 } from '@/lib/api';
@@ -39,10 +41,12 @@ import {
   AI_APPROVAL_LABELS,
   AI_ASSISTANT_LABELS,
   AI_CONFIDENCE_LABELS,
+  AI_DEGRADED_NOTICE,
   AI_RUN_STATUS_COLORS,
   AI_RUN_STATUS_LABELS,
   AI_STATUS_COLORS,
   AI_STATUS_LABELS,
+  cityAdviceLines,
   evidenceWindowForDisplay,
   readAiEvidence,
 } from '@/lib/adminDomain';
@@ -75,11 +79,35 @@ const ASSISTANT_OPTIONS = Object.entries(AI_ASSISTANT_LABELS).map(([value, label
 }));
 
 const RUN_STATUS_OPTIONS = [
-  { value: 'queued', label: '排队中（queued）' },
-  { value: 'running', label: '生成中（running）' },
   { value: 'succeeded', label: '已生成（succeeded）' },
   { value: 'failed', label: '失败（failed）' },
+  { value: 'pending', label: '待审批（pending）' },
+  { value: 'approved', label: '已通过（approved）' },
+  { value: 'rejected', label: '已驳回（rejected）' },
 ];
+
+const CITY_TASK_OPTIONS = [
+  { value: 'city.content_plan', label: '内容计划（city.content_plan）' },
+  { value: 'city.recommendation', label: '推荐草稿（city.recommendation）' },
+  { value: 'city.training_task', label: '培训任务（city.training_task）' },
+];
+
+const AI_POLL_INTERVAL_MS = 300;
+const AI_POLL_MAX_ATTEMPTS = 40;
+
+/** 轮询生成任务（POST 202 返回 job_id，GET /v1/ai/advice/{job_id} 返回 queued/running 或最终建议）。 */
+async function pollAiAdvice(jobId: string): Promise<AdminAiAdvice> {
+  let latest: AdminAiAdvice | undefined;
+  for (let attempt = 0; attempt < AI_POLL_MAX_ATTEMPTS; attempt += 1) {
+    latest = await getAiAdvice(jobId);
+    if (latest.status === 'succeeded' || latest.status === 'failed') {
+      return latest;
+    }
+    await new Promise((resolve) => setTimeout(resolve, AI_POLL_INTERVAL_MS));
+  }
+  if (latest) return latest;
+  throw new Error('AI 建议生成超时，请稍后在建议列表中查看');
+}
 
 const SCOPE_OPTIONS = [
   { value: 'platform', label: '平台（platform）' },
@@ -110,11 +138,37 @@ export default function AiAdvicePage() {
   const [actionError, setActionError] = useState<unknown>(undefined);
   const [submitting, setSubmitting] = useState(false);
 
+  // 城市助手与内容计划入口（仅 ai.city 开关开启时展示）
+  const [cityId, setCityId] = useState<string | undefined>(undefined);
+  const [cityTask, setCityTask] = useState('city.content_plan');
+  const [cityTopic, setCityTopic] = useState('');
+  const [cityGenerating, setCityGenerating] = useState(false);
+  const [cityError, setCityError] = useState<unknown>(undefined);
+  const [cityResult, setCityResult] = useState<AdminAiAdvice | null>(null);
+  const [cityPendingNote, setCityPendingNote] = useState('');
+
   const statusQuery = useQuery({
     queryKey: ['ai', 'status'],
     queryFn: fetchAiStatus,
     retry: false,
   });
+
+  const cityEnabled = statusQuery.isSuccess && statusQuery.data?.assistants?.city === true;
+
+  const citiesQuery = useQuery({
+    queryKey: ['ai', 'cities'],
+    queryFn: () => listCities({ page: 1, pageSize: 100 }),
+    enabled: cityEnabled,
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (!cityEnabled) return;
+    const items = citiesQuery.data?.items ?? [];
+    if (items.length > 0 && !items.some((item) => item.id === cityId)) {
+      setCityId(items[0]?.id);
+    }
+  }, [cityEnabled, citiesQuery.data, cityId]);
 
   const listQuery = useQuery({
     queryKey: ['ai', 'advice', page, pageSize, filters],
@@ -162,6 +216,44 @@ export default function AiAdvicePage() {
   const invalidateAll = async () => {
     await queryClient.invalidateQueries({ queryKey: ['ai', 'advice'] });
     await queryClient.invalidateQueries({ queryKey: ['ai', 'status'] });
+  };
+
+  const handleCityGenerate = async () => {
+    if (cityGenerating) return;
+    setCityError(undefined);
+    setCityPendingNote('');
+    if (!cityId) {
+      setCityError(new Error('请先选择城市'));
+      return;
+    }
+    setCityGenerating(true);
+    try {
+      const topic = cityTopic.trim();
+      const accepted = await createAiAdvice({
+        assistant_type: 'city',
+        task_type: cityTask,
+        scope_type: 'city',
+        scope_id: cityId,
+        ...(topic ? { constraints: { topic } } : {}),
+      });
+      const advice = await pollAiAdvice(accepted.job_id);
+      if (advice.status === 'failed') {
+        setCityResult(null);
+        setCityError(new Error('AI 生成失败，请稍后重试'));
+      } else if (advice.status === 'succeeded') {
+        setCityResult(advice);
+        message.success('城市助手建议已生成，请人工审核后使用');
+        await queryClient.invalidateQueries({ queryKey: ['ai', 'advice'] });
+      } else {
+        setCityResult(null);
+        setCityPendingNote('生成仍在处理中，请稍后刷新 AI 建议列表查看结果。');
+      }
+    } catch (error) {
+      setCityResult(null);
+      setCityError(error);
+    } finally {
+      setCityGenerating(false);
+    }
   };
 
   const handleApprove = async () => {
@@ -235,6 +327,11 @@ export default function AiAdvicePage() {
                 </Tag>
               ) : null}
             </Space>
+            {evidence.degraded ? (
+              <Typography.Text type="warning" data-testid={`ai-degraded-notice-${record.id}`}>
+                {evidence.notice ?? AI_DEGRADED_NOTICE}
+              </Typography.Text>
+            ) : null}
             <Typography.Text type="secondary">
               {record.summary || '（无摘要）'}
             </Typography.Text>
@@ -309,31 +406,31 @@ export default function AiAdvicePage() {
           <Button size="small" onClick={() => setDetailId(record.id)}>
             详情
           </Button>
-          {record.approval_status !== 'approved' && record.approval_status !== 'rejected' ? (
-            <Button
-              type="primary"
-              size="small"
-              data-testid={`ai-advice-approve-${record.id}`}
-              onClick={() => {
-                setActionError(undefined);
-                setApproveTarget(record);
-              }}
-            >
-              通过
-            </Button>
-          ) : null}
-          {record.approval_status !== 'rejected' ? (
-            <Button
-              danger
-              size="small"
-              data-testid={`ai-advice-reject-${record.id}`}
-              onClick={() => {
-                setActionError(undefined);
-                setRejectTarget(record);
-              }}
-            >
-              驳回
-            </Button>
+          {record.approval_status === 'pending' ? (
+            <>
+              <Button
+                type="primary"
+                size="small"
+                data-testid={`ai-advice-approve-${record.id}`}
+                onClick={() => {
+                  setActionError(undefined);
+                  setApproveTarget(record);
+                }}
+              >
+                通过
+              </Button>
+              <Button
+                danger
+                size="small"
+                data-testid={`ai-advice-reject-${record.id}`}
+                onClick={() => {
+                  setActionError(undefined);
+                  setRejectTarget(record);
+                }}
+              >
+                驳回
+              </Button>
+            </>
           ) : null}
           <Button
             size="small"
@@ -355,6 +452,11 @@ export default function AiAdvicePage() {
     () => (detailData ? readAiEvidence(detailData) : null),
     [detailData],
   );
+  const cityResultEvidence = useMemo(
+    () => (cityResult ? readAiEvidence(cityResult) : null),
+    [cityResult],
+  );
+  const cityLines = useMemo(() => (cityResult ? cityAdviceLines(cityResult) : []), [cityResult]);
 
   return (
     <Space direction="vertical" size="large" style={{ width: '100%' }} data-testid="ai-advice-page">
@@ -387,7 +489,9 @@ export default function AiAdvicePage() {
                 }
                 description={
                   statusInfo.message ||
-                  '未配置模型服务商时使用降级模板并明确提示；AI 降级不阻断下单、核销、退款等核心交易。'
+                  (statusInfo.status === 'degraded'
+                    ? AI_DEGRADED_NOTICE
+                    : '未配置模型服务商时使用降级模板并明确提示；AI 降级不阻断下单、核销、退款等核心交易。')
                 }
               />
             ) : null}
@@ -404,6 +508,155 @@ export default function AiAdvicePage() {
           </Space>
         ) : null}
       </Card>
+
+      {cityEnabled ? (
+        <Card
+          title="城市助手与内容计划"
+          data-testid="city-assistant-card"
+          extra={<Typography.Text type="secondary">仅生成建议草稿，不自动发布</Typography.Text>}
+        >
+          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+            <Alert
+              type="info"
+              showIcon
+              message="城市运营助手"
+              description="选择城市与任务类型，生成城市推荐草稿、内容计划或培训任务建议；结果展示证据窗口、样本量、不确定性与降级标记，须人工审核后使用，不自动发布内容。"
+            />
+            <CapabilityNotice
+              error={citiesQuery.error}
+              onRetry={() => void citiesQuery.refetch()}
+              notImplementedTitle="城市列表接口尚未接入"
+            />
+            <Space wrap align="end" size="middle">
+              <Space direction="vertical" size={4}>
+                <Typography.Text>城市</Typography.Text>
+                <Select
+                  aria-label="城市"
+                  data-testid="city-assistant-city"
+                  style={{ width: 240 }}
+                  placeholder="选择城市"
+                  loading={citiesQuery.isLoading}
+                  value={cityId}
+                  onChange={(value: string) => setCityId(value)}
+                  options={(citiesQuery.data?.items ?? []).map((city) => ({
+                    value: city.id,
+                    label: `${city.name}（${city.code}）`,
+                  }))}
+                  notFoundContent={citiesQuery.isLoading ? '加载中…' : '暂无可用城市'}
+                />
+              </Space>
+              <Space direction="vertical" size={4}>
+                <Typography.Text>任务类型</Typography.Text>
+                <Select
+                  aria-label="任务类型"
+                  data-testid="city-assistant-task"
+                  style={{ width: 290 }}
+                  value={cityTask}
+                  onChange={(value: string) => setCityTask(value)}
+                  options={CITY_TASK_OPTIONS}
+                />
+              </Space>
+              <Space direction="vertical" size={4}>
+                <Typography.Text>主题/方向（可选）</Typography.Text>
+                <Input
+                  aria-label="主题/方向（可选）"
+                  data-testid="city-assistant-topic"
+                  style={{ width: 230 }}
+                  value={cityTopic}
+                  onChange={(event) => setCityTopic(event.target.value)}
+                  placeholder="如：周末夜宵活动"
+                />
+              </Space>
+              <Button
+                type="primary"
+                data-testid="city-assistant-generate"
+                loading={cityGenerating}
+                disabled={!cityId || cityGenerating}
+                onClick={() => void handleCityGenerate()}
+              >
+                生成城市建议
+              </Button>
+            </Space>
+            {cityPendingNote ? (
+              <Alert data-testid="city-assistant-pending" type="info" showIcon message={cityPendingNote} />
+            ) : null}
+            {cityError ? <CapabilityNotice error={cityError} /> : null}
+            {cityResult ? (
+              <Card size="small" title="生成结果" data-testid="city-assistant-result">
+                <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+                  {cityResultEvidence?.degraded ? (
+                    <Alert
+                      data-testid="city-assistant-degraded"
+                      type="warning"
+                      showIcon
+                      message="降级输出"
+                      description={
+                        <span data-testid="city-assistant-degraded-notice">
+                          {cityResultEvidence.notice ?? AI_DEGRADED_NOTICE}
+                        </span>
+                      }
+                    />
+                  ) : null}
+                  <Descriptions
+                    size="small"
+                    column={2}
+                    items={[
+                      { key: 'task', label: '任务类型', children: cityResult.task_type },
+                      {
+                        key: 'status',
+                        label: '生成状态',
+                        children: AI_RUN_STATUS_LABELS[cityResult.status] ?? cityResult.status,
+                      },
+                      {
+                        key: 'evidence_window',
+                        label: '证据窗口',
+                        children: cityResultEvidence?.windowText ?? '未提供证据窗口',
+                        span: 2,
+                      },
+                      {
+                        key: 'sample_size',
+                        label: '样本量',
+                        children: cityResultEvidence?.sampleSizeText ?? '未提供',
+                      },
+                      {
+                        key: 'confidence',
+                        label: '置信度',
+                        children: cityResult.confidence
+                          ? AI_CONFIDENCE_LABELS[cityResult.confidence] ?? cityResult.confidence
+                          : '—',
+                      },
+                      {
+                        key: 'uncertainty',
+                        label: '不确定性说明',
+                        children: cityResultEvidence?.uncertaintyText ?? '未提供不确定性说明',
+                        span: 2,
+                      },
+                    ]}
+                  />
+                  {cityResult.title || cityResult.summary ? (
+                    <Typography.Paragraph style={{ marginBottom: 0 }}>
+                      {cityResult.title ? (
+                        <Typography.Text strong>{cityResult.title}：</Typography.Text>
+                      ) : null}
+                      {cityResult.summary || ''}
+                    </Typography.Paragraph>
+                  ) : null}
+                  {cityLines.length > 0 ? (
+                    <Space direction="vertical" size={2} data-testid="city-assistant-lines">
+                      {cityLines.map((line, index) => (
+                        <Typography.Text key={`${index}-${line}`}>{line}</Typography.Text>
+                      ))}
+                    </Space>
+                  ) : null}
+                  <Card size="small" title="结构化建议内容（content_json）">
+                    <JsonBlock value={cityResult.content_json ?? {}} maxHeight={260} />
+                  </Card>
+                </Space>
+              </Card>
+            ) : null}
+          </Space>
+        </Card>
+      ) : null}
 
       <Card
         title="AI 建议复核"
@@ -514,8 +767,17 @@ export default function AiAdvicePage() {
                 showIcon
                 message="降级输出"
                 description={
-                  detailEvidence.degradedReason ||
-                  'AI 提供方未配置或不可用，当前输出为降级模板，未调用真实模型。'
+                  <Space direction="vertical" size={2}>
+                    <span data-testid="ai-detail-degraded-notice">
+                      {detailEvidence.notice ?? AI_DEGRADED_NOTICE}
+                    </span>
+                    {detailEvidence.degradedReason ? (
+                      <Space size={4}>
+                        <Typography.Text type="secondary">降级原因：</Typography.Text>
+                        <Typography.Text type="secondary">{detailEvidence.degradedReason}</Typography.Text>
+                      </Space>
+                    ) : null}
+                  </Space>
                 }
               />
             ) : null}

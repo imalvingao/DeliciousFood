@@ -1,6 +1,6 @@
 import { View, Text, Navigator } from '@tarojs/components';
 import type { MiniappRoute } from '../config/routes';
-import { HOME_ROUTE_PATH } from '../config/routes';
+import { HOME_ROUTE_PATH, MERCHANT_DASHBOARD_ROUTE_PATH } from '../config/routes';
 import './RoutePlaceholder.css';
 
 interface RoutePlaceholderProps {
@@ -24,8 +24,11 @@ export default function RoutePlaceholder({ route, note }: RoutePlaceholderProps)
       <Text className="route-placeholder__path">{route.path}</Text>
       {note ? <Text className="route-placeholder__note">{note}</Text> : null}
       <Text className="route-placeholder__hint">页面骨架已就绪（T03），业务功能由后续任务交付。</Text>
-      <Navigator className="route-placeholder__link" url={`/${HOME_ROUTE_PATH}`}>
-        返回首页
+      <Navigator
+        className="route-placeholder__link"
+        url={`/${route.section === 'merchant' ? MERCHANT_DASHBOARD_ROUTE_PATH : HOME_ROUTE_PATH}`}
+      >
+        {route.section === 'merchant' ? '返回商户工作台' : '返回首页'}
       </Navigator>
     </View>
   );

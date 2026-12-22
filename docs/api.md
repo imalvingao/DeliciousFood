@@ -1,6 +1,6 @@
 # 接口说明（API 契约与统一约定）
 
-> 版本：T02 契约骨架（I74-80，2026-12-21）；T05 增补权限链、功能开关、白名单与审计（I74-83，2026-12-22）；T09 交易场次（I74-87，2026-12-22）；T10 预订支付退款核销与 Worker（I74-88，2026-12-22）；T15 营业日计费、账单与代理收益账本（I74-93，2026-12-22）；T11 内容、共创、评价、举报申诉与分享归因（I74-89，2026-12-22）
+> 版本：T02 契约骨架（I74-80，2026-12-21）；T05 增补权限链、功能开关、白名单与审计（I74-83，2026-12-22）；T06 增补登录、会话与跨平台身份绑定（I74-84，2026-12-22）；T09 交易场次（I74-87，2026-12-22）；T10 预订支付退款核销与 Worker（I74-88，2026-12-22）；T15 营业日计费、账单与代理收益账本（I74-93，2026-12-22）；T11 内容、共创、评价、举报申诉与分享归因（I74-89，2026-12-22）
 > 契约唯一源：`services/api/openapi/openapi.yaml`（OpenAPI 3.0.3）
 > 依据：系统架构设计 v0.1 §3（权限链与功能开关）、§5（API 设计规范）与 §8（工程规范）
 
@@ -63,7 +63,8 @@
 | `RULE_VIOLATION` | 422 | 不满足业务规则 |
 | `RATE_LIMITED` | 429 | 触发限流 |
 | `INTERNAL_ERROR` | 500 | 服务内部错误（含 panic 兜底、非预期错误归一化） |
-| `DEPENDENCY_UNAVAILABLE` | 503 | 依赖不可用（如 `/readyz` 数据库检查失败） |
+| `DEPENDENCY_UNAVAILABLE` | 503 | 依赖不可用（如 `/readyz` 数据库检查失败、渠道服务返回异常/不可用） |
+| `CHANNEL_UNAUTHORIZED` | 503 | 渠道未授权/缺少配置（如微信 `WECHAT_APP_ID`/`WECHAT_APP_SECRET` 未配置或 `code2session` 授权无效） |
 | `NOT_IMPLEMENTED` | 501 | T02 契约骨架占位接口统一返回 |
 
 错误码常量定义于 `services/api/internal/platform/apperr`（`apperr.Codes()` 与契约测试双向校验，保持与 OpenAPI 一致）。
@@ -83,6 +84,38 @@
   - 角色取自 `role_grant` 活跃授权（去重），末尾追加 `customer`，写入 `Session{UserID, Roles, TokenID}`。
 - 会话上下文：`Session{UserID, Roles, TokenID}`，通过 `SessionFrom(c)` 获取；角色守卫 `RequireRoles(...)` / `RequireRole(...)`：无会话 401 `UNAUTHENTICATED`，角色不匹配 403 `FORBIDDEN`。
 - 日志中 `user_id` 仅输出 `HashUserID`（SHA-256 前 12 位十六进制），不记录令牌原文。
+
+### 3.0 登录、会话与身份绑定（T06，架构 §3.1 / §4.7）
+
+实现：`services/api/internal/user/login.go`（`Login` / `ExchangeLoginCode` / `HashSessionToken`）、`services/api/internal/user/ratelimit.go`、`services/api/internal/user/service.go`（`BindIdentity` / `UnbindIdentity` / `ListIdentities` / `Logout` / `FreezeUser` / `UnfreezeUser`）、`services/api/internal/user/handlers.go`。
+
+- 登录 `POST /v1/auth/login`（公开，`security: []`）：
+  - `provider=password`：`username` + `password`；账号来自 `user_identity(provider='password', app_id='', external_subject=username)`，`credential_json` 为 `{"algo":"bcrypt","cost":12,"password_hash":"$2a$12$..."}`，bcrypt cost 12 校验（>72 字节密码直接失败）；成功/失败均不区分「账号不存在」与「密码错误」，统一 401 `账号或密码错误`。密码身份仅用于平台/商户/员工账号（由种子或管理流程写入，无自助注册接口）。
+  - `provider=wechat_miniapp`（别名 `wechat_mini` 等价，存储规范为 `wechat_miniapp`）：必填 `app_id`（≤64）与 `code`；经 `ChannelAdapter.Login`（`internal/channel/adapters/wechat`）调用 `jscode2session` 换取 `openid`/`unionid`。缺少 `WECHAT_APP_ID`/`WECHAT_APP_SECRET`、`code2session` 返回 `errcode` 或空 `openid` → 503 `CHANNEL_UNAUTHORIZED`（`身份验证失败` / `渠道未返回有效身份标识`）；微信服务网络错误/非 2xx → 503 `DEPENDENCY_UNAVAILABLE`（`微信登录服务不可用`）；返回体非 JSON → 503 `DEPENDENCY_UNAVAILABLE`（`微信登录服务返回异常`）；`app_id` 与配置不一致 → 400 `VALIDATION_FAILED`。
+  - `provider=wechat_oa`：同 `wechat_miniapp`（公众号场景，共用 `ChannelAdapter`）。
+  - `provider=mock`：必填 `code`；经 mock 适配器将 `(app_id, code)` 确定性映射为 `external_subject`（`mock_<sha256 前缀>`），仅用于联调/测试。
+  - 未知 provider（含 `douyin`/`kuaishou`/`meituan`）→ 400 `VALIDATION_FAILED`（`不支持的登录方式`，`details.fields[].field=provider`）；非内置 provider 同时受 `channel.external` 开关约束（关闭时 403 `FEATURE_DISABLED`）。空 `provider` → 400 `VALIDATION_FAILED`（`provider 不能为空`，且不消耗 IP 限流配额）。
+  - 首次渠道登录：按 `(provider, app_id, external_subject)` 查 `user_identity`，不存在则在同一事务内创建 `user`（`status=active`，`display_name` 取适配器返回昵称）与 `user_identity`，并写 `auth.register` 审计；**同一 `(provider, app_id, external_subject)` 重复登录复用同一用户，不重复建用户/身份**；**不同 provider 的相同昵称/头像绝不自动合并**，各自创建独立 `user`（AC-12）。
+  - 冻结或非 `active` 用户（含渠道首次登录命中的已冻结身份）→ 401 `登录状态已失效`，不签发会话、不写登录审计。
+  - 成功响应 200 `LoginResponse`：`access_token`（随机 256 bit，32 字节 → 64 位十六进制明文，仅此一次返回）、`expires_at`（RFC3339 UTC，签发时间 + 30 天）、`roles`、`user`（`UserSummary`，`phone_masked` 掩码）、`merchant_context`。
+- 会话 `auth_session`：
+  - 服务端仅存 `token_hash = SHA-256 hex(token)`（`CHAR(64)`，`UNIQUE`），**令牌明文不落库**；`client_type` 按角色取 `admin`（`platform_admin`/`city_operator`/`city_agent`）/`merchant`（`merchant_owner`/`merchant_staff`）/`customer`。
+  - 解析（T05 `app.SessionResolver.Resolve`）：`token_hash` 匹配、`revoked_at IS NULL`、`expires_at > now` 且用户 `status=active`；**滑动续期**：每次成功解析将 `last_seen_at = now`、`expires_at = now + 30 天`（`TouchSession`）。因此**无独立 `/v1/auth/refresh` 接口**——持续使用的会话自动顺延，停止使用 30 天后过期（契约 `openapi.yaml` 未定义刷新路由，本任务未新增路由）。
+  - 登出 `POST /v1/auth/logout`（需会话）：将当前会话 `revoked_at = now`（幂等），返回 204 无响应体；之后携带该令牌访问任意受保护接口均 401 `令牌无效或已过期`。其他设备/会话不受影响。
+  - 冻结用户 `POST /v1/admin/users/{id}/freeze`：同一事务内将 `user.status` 置 `frozen` 并撤销该用户全部未吊销会话（`revoked_at = now`），令旧令牌即时 401；`reason` 必填（≤255，空白视为空）→ 400 `VALIDATION_FAILED`（`冻结原因必填`）；用户不存在 404；已冻结 409 `用户已处于冻结状态`；需 `platform_admin` + `agent.grant`（`RouteAuthorizer`）。解冻 `POST /v1/admin/users/{id}/unfreeze`：恢复 `active`，**不恢复**已撤销的会话，需重新登录；未冻结 409 `用户未被冻结`；用户不存在 404。冻结/解冻均写 `user.freeze` / `user.unfreeze` 审计（`scope=platform`，`target_type=user`；冻结 `after` 含 `revoked_sessions` 数量）。
+- 当前用户 `GET /v1/auth/me`（需会话）：返回 `id`、`status`、`nickname`、`avatar_url`、`phone_masked`、`roles`、`merchant_context` 等（不返回凭据、原始手机号、外部身份标识）。
+- 身份列表 `GET /v1/auth/identities`（需会话）：返回当前用户的 `UserIdentity[]`（裸数组，`created_at ASC, id ASC`），字段 `id`、`user_id`、`provider`、`provider_uid`、可选 `app_id`、`bound_at`、`created_at`、`updated_at`；`provider_uid` 为渠道外部标识（phone 为原始手机号，仅本人可见）。
+- 显式绑定 `POST /v1/auth/bind`（需会话）：`provider` + 对应凭据 + **`confirm_merge: true`**（缺失或为 false → 400 `绑定身份需用户显式确认`，`details.fields[].field=confirm_merge`，不写任何数据/审计）：
+  - `provider=phone`：`phone` 必填（去空白非空）→ 直接创建/绑定手机号身份（`app_id=''`, `external_subject=phone`）；`app_id` 不用于 phone。
+  - `provider=wechat_miniapp|wechat_oa`：`app_id`、`code` 必填（缺失 → 400 `绑定参数不完整`），经 `ChannelAdapter.Login` 换取 `openid`（失败映射同登录，绑定路径用 `身份验证失败`）。
+  - 其他 provider → 400 `不支持的身份提供方`。
+  - 冲突：同一用户已存在同一身份 → 409 `该登录方式已绑定到当前账号`；该身份已属于其他用户 → 409 `该身份已绑定到其他账号，不会自动合并；请由用户显式操作`（**不自动合并**，需用户显式操作；本接口只会在当前登录用户名下新增身份，不会把其他用户的身份/数据并入或并入其他用户）。
+  - 成功 200 `UserIdentity`；写 `auth.identity.bind` 审计（`target_type=user_identity`，`target_id=新身份 ID`，`after.external_subject` 脱敏：phone 为 `139****678` 形式，其他为 `sha256:<前 12 位>`，并带 `external_subject_redacted:true`；**审计不存原始手机号/openid**）。
+- 解绑 `DELETE /v1/auth/identities/{id}`（需会话）：仅能解绑当前用户名下的身份（不存在或不属于当前用户统一 404 `登录身份不存在`，不泄露归属）；**至少保留一种登录方式**（否则 409 `至少需要保留一种登录方式`）；物理删除 `user_identity` 行，成功 204；写 `auth.identity.unbind` 审计（`before` 为脱敏身份快照，`after` 为空）；不吊销当前会话。
+- 限流（进程内滑动窗口，`internal/user/ratelimit.go`，时钟可注入；多实例部署需替换为共享存储）：
+  - 单 IP：所有合法 `provider` 的登录尝试 10 次/分钟；第 11 次起 429 `RATE_LIMITED`（`message=操作过于频繁，请稍后再试`，`details.retry_after_seconds` 为最早记录滑出窗口的向上取整秒数，响应头 `Retry-After` 同值），不签发会话、不建用户、不写审计；
+  - 同账号（`provider=password`，键为 `password:<username 小写>`）：连续失败 5 次/5 分钟；达到后即使密码正确也 429 `RATE_LIMITED`（`retry_after_seconds=300`）；成功登录清零失败计数；不存在的账号同样计数（不泄露账号存在性）。
+- 敏感信息：登录/权限判定链的失败原因不泄露具体字段；日志（`http_request`）仅含 `user_id` 的 SHA-256 前 12 位短哈希，不记录令牌、密码、手机号、openid/unionid/session_key、AppSecret；审计快照对 `external_subject` 脱敏；`auth_session.token_hash` 仅为明文令牌的 SHA-256。
 
 ### 3.1 细粒度授权 `Authz.Require(permission, scope)`
 
@@ -181,7 +214,12 @@
 | `pilot_whitelist.auto_add` | 分享 token 入口自动加入用户白名单 | `target_type="pilot_whitelist"`，`target_id=user_id`，`after={scope_type:"user", scope_id, note:"share_token_entry"}` |
 | `pilot_whitelist.upsert` / `pilot_whitelist.remove` | 管理端添加/移除白名单 | `target_type="pilot_whitelist"`，`target_id=白名单记录 ID` |
 | `feature_flag.update` / `feature_flag.kill` / `feature_flag.rollback` | 开关写入/紧急关闭/回滚 | `target_type="feature_flag"`，`target_id=开关 ID`，`before_json/after_json` 为开关状态对象（kill 为 `platform` 作用域） |
-| `user.freeze` | 冻结用户（撤销全部活跃 session） | `target_type="user"`，`target_id=用户 ID` |
+| `user.freeze` | 冻结用户（撤销全部活跃 session） | `scope_type="platform"`，`target_type="user"`，`target_id=用户 ID`，`before={status}`，`after={status:"frozen", revoked_sessions, reason}` |
+| `user.unfreeze` | 解冻用户（不恢复旧会话） | `scope_type="platform"`，`target_type="user"`，`target_id=用户 ID`，`before={status:"frozen"}`，`after={status:"active"}` |
+| `auth.login` | 登录成功（密码/渠道/mock；登录失败不写） | `actor_id=actor_role` 为用户及主角色，`target_type="user"`，`target_id=用户 ID`，`after={provider, client_type, session_id}`，含 `request_id`/`ip`；不含令牌明文 |
+| `auth.register` | 渠道首次登录创建用户与身份 | `actor_id=新用户 ID`，`actor_role="customer"`，`target_type="user"`，`target_id=用户 ID`，`after={provider, identity_id, created_by_login:true}`；不含 openid/unionid |
+| `auth.identity.bind` | 显式绑定身份（`POST /v1/auth/bind`） | `actor_role` 为当前会话主角色，`scope_type="user"`，`scope_id=用户 ID`，`target_type="user_identity"`，`target_id=身份 ID`，`after` 为脱敏身份快照（`external_subject` 掩码/`sha256:`+`external_subject_redacted:true`） |
+| `auth.identity.unbind` | 解绑身份（`DELETE /v1/auth/identities/{id}`） | `scope_type="user"`，`scope_id=用户 ID`，`target_type="user_identity"`，`target_id=身份 ID`，`before` 为脱敏身份快照，`after` 为空 |
 | `role_grant.grant` / `role_grant.revoke` | 授予/撤销角色授权 | `scope_type/scope_id` 为授权范围（platform 时 `scope_id` 为空），`target_type="role_grant"`，`target_id=授权 ID` |
 
 - 审计查询：`GET /v1/admin/audit-logs`（仅 `platform_admin`），参数 `page`、`page_size`、`scope_type`、`scope_id`、`action`、`from`、`to`（RFC3339），返回 `PageOfAuditLog`。
@@ -215,7 +253,7 @@
 - 未匹配路由（`NoRoute`）：404 `NOT_FOUND`（`接口不存在`）。
 - 参数绑定错误（路径/查询/请求头）：oapi-codegen `ErrorHandler` 转为 400 `VALIDATION_FAILED` 并填充 `details.fields`；非 400 状态归一化为 500 `INTERNAL_ERROR`，不泄露底层细节。
 - `/healthz` 返回 200 `{"status":"ok"}`；`/readyz` 数据库可用返回 200 `{"status":"ok","checks":{"db":"ok"}}`，不可用返回 503 `DEPENDENCY_UNAVAILABLE`。
-- T02 契约骨架阶段其余业务操作由 `Unimplemented` 占位实现返回 501 `NOT_IMPLEMENTED`（`接口尚未实现`）；T04 已实现 org/user 模块处理器，T05 已实现功能开关/白名单/审计管理接口，T09 已实现交易场次/菜单/库存/时段及公开查询/顾客确认与退款触发接口（见 §9）；T14 已实现城市运营与代理业务模块（线索、入驻转化、运营模板、培训任务、巡检记录、服务工单、代理看板，见 §10）；T10 已实现预订、支付（mock + 微信骨架）、超时释放、迟到回调对账、取消、退款、核销与 Worker（见 §11）；其余数据面处理器随后续任务实现。
+- T02 契约骨架阶段其余业务操作由 `Unimplemented` 占位实现返回 501 `NOT_IMPLEMENTED`（`接口尚未实现`）；T04 已实现 org/user 模块处理器，T05 已实现功能开关/白名单/审计管理接口，T06 已实现 `/v1/auth/*` 登录/登出/当前用户/绑定/身份列表/解绑与 `/v1/admin/users/{id}/freeze|unfreeze`；T09 已实现交易场次/菜单/库存/时段及公开查询/顾客确认与退款触发接口（见 §9）；T14 已实现城市运营与代理业务模块（线索、入驻转化、运营模板、培训任务、巡检记录、服务工单、代理看板，见 §10）；T10 已实现预订、支付（mock + 微信骨架）、超时释放、迟到回调对账、取消、退款、核销与 Worker（见 §11）；T15/T11 已实现营业日计费、账单、代理收益账本与内容/共创/评价/举报申诉/分享归因；其余数据面处理器随后续任务实现。
 - 请求体解析：`BindJSON(c, dst)` 失败返回 400 `VALIDATION_FAILED`；时间区间：`ParseTimeRange(c)` 解析 `from`/`to`（RFC3339，UTC），非法或 `from > to` 返回 400。
 - 分页辅助：`NormalizePage` / `NewPage`（来自生成参数 `*int`）/ `ParsePage`（查询串）/ `NewPageResponse`，默认 `page=1, page_size=20`，上限 100，越界返回 400 `VALIDATION_FAILED`；`items` 为 nil 时输出 `[]`。
 
@@ -274,6 +312,8 @@ make lint-openapi
 
 ## 8. 已知限制与后续任务
 
+- `placeholderTokenResolver` 与内存幂等存储为 T02 骨架；T05 已接入 `app.SessionResolver`（`auth_session` 实时查询）与 `RoleGrant` 实时授权；T06 已接入登录/会话签发与吊销（`internal/user/login.go`，滑动续期 30 天，无独立刷新接口）。登录限流为进程内实现，多实例部署需替换为共享存储（如 Redis）。
+- 业务数据面处理器（下单、内容发布、场次管理等）按后续任务推进，当前到达 handler 的已授权请求返回 501 `NOT_IMPLEMENTED`；每次实现需保持与契约一致并补充对应测试。
 - `placeholderTokenResolver` 与内存幂等存储为 T02 骨架；T05 已接入 `app.SessionResolver`（`auth_session` 实时查询）与 `RoleGrant` 实时授权，生产令牌生命周期与登录流程仍由 T06（认证）完成。
 - 业务数据面处理器（下单、内容发布、账单等）按后续任务推进，当前到达 handler 的已授权请求返回 501 `NOT_IMPLEMENTED`；每次实现需保持与契约一致并补充对应测试。
 - T09 已落地 `internal/trade`（菜品库、营业场次、场次菜单项/库存、时段、备菜汇总、公开场次查询、订单变更确认与退款触发）；`booking`/`booking_item`/`payment`/`refund`/`outbox_task`/`event_log` 由 T10/T11 迁移建立，trade 模块对这些表按“表存在性守卫 + 原始 SQL”访问，缺表时安全降级（返回空/0，不报错）；T10 落地后取消营业/地点变更/确认/退款触发的跨表联动自动生效。

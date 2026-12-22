@@ -8,6 +8,7 @@
  */
 
 import {
+  ApiError,
   createApiClient,
   type ApiClient,
   type ApiClientOptions,
@@ -78,3 +79,89 @@ export function createMiniappApi(options: CreateMiniappApiOptions): MiniappApiBu
 }
 
 export type { HealthResponse, ReadyResponse };
+
+/** 字节传输适配（所有底层 fetch / Taro.request 调用集中在此，业务页不得直接调用）。 */
+
+export async function fetchLocalBytes(url: string): Promise<Uint8Array> {
+  if (typeof globalThis.fetch === 'function') {
+    let response: Response;
+    try {
+      response = await globalThis.fetch(url);
+    } catch (error) {
+      throw new ApiError({
+        code: 'UPLOAD_FAILED',
+        status: 0,
+        message: error instanceof Error ? error.message : '读取本地文件失败',
+      });
+    }
+    if (!response.ok) {
+      throw new ApiError({ code: 'UPLOAD_FAILED', status: response.status, message: '读取本地文件失败' });
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  const Taro = (await import('@tarojs/taro')).default;
+  const fsManager = (Taro as unknown as {
+    getFileSystemManager?: () => {
+      readFileSync?: (path: string, encoding?: string) => string | ArrayBuffer;
+    };
+  }).getFileSystemManager?.();
+  if (!fsManager || typeof fsManager.readFileSync !== 'function') {
+    throw new ApiError({ code: 'UPLOAD_FAILED', status: 0, message: '当前环境不支持读取本地文件' });
+  }
+  try {
+    const data = fsManager.readFileSync(url, 'base64');
+    if (typeof data !== 'string') {
+      return new Uint8Array(data);
+    }
+    const binary = atob(data);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      out[i] = binary.charCodeAt(i);
+    }
+    return out;
+  } catch (error) {
+    throw new ApiError({
+      code: 'UPLOAD_FAILED',
+      status: 0,
+      message: error instanceof Error ? error.message : '读取本地文件失败',
+    });
+  }
+}
+
+export async function putPresignedBytes(
+  url: string,
+  method: string,
+  headers: Record<string, string>,
+  bytes: Uint8Array,
+): Promise<void> {
+  if (typeof globalThis.fetch === 'function') {
+    let response: Response;
+    try {
+      response = await globalThis.fetch(url, {
+        method,
+        headers,
+        body: bytes as unknown as BodyInit,
+      });
+    } catch (error) {
+      throw new ApiError({
+        code: 'NETWORK_ERROR',
+        status: 0,
+        message: error instanceof Error ? error.message : '素材上传失败',
+      });
+    }
+    if (!response.ok) {
+      throw new ApiError({ code: 'UPLOAD_FAILED', status: response.status, message: '素材上传失败' });
+    }
+    return;
+  }
+  const Taro = (await import('@tarojs/taro')).default;
+  const res = await Taro.request({
+    url,
+    method: method as never,
+    header: headers,
+    data: bytes.buffer as never,
+  });
+  if (res.statusCode < 200 || res.statusCode >= 300) {
+    throw new ApiError({ code: 'UPLOAD_FAILED', status: res.statusCode, message: '素材上传失败' });
+  }
+}

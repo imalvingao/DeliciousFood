@@ -61,11 +61,52 @@ import {
   listDistributionTasks,
   getDistributionTask,
   getDistributionTaskAttribution,
+  listAiAdvice,
   listModerationCases,
   listReconcileCases,
   resolveModerationCase,
   resolveReconcileCase,
   reviewAdminContent,
+  createAiAdvice,
+  getAiAdvice,
+  approveAiAdvice,
+  rejectAiAdvice,
+  feedbackAiAdvice,
+  listAdminKnowledgeEntries,
+  createKnowledgeEntry,
+  reviewKnowledgeEntry,
+  publishKnowledgeEntry,
+  archiveKnowledgeEntry,
+  adjustAdminBill,
+  advanceAgentLeadStage,
+  archiveOperatingTemplate,
+  bindMerchantAgent,
+  confirmAdminAgentLedgerEntry,
+  confirmAdminBill,
+  convertAgentLead,
+  createAdminTariff,
+  createAgentInspection,
+  createAgentLead,
+  createAgentServiceTicket,
+  createAgentTrainingTask,
+  createOperatingTemplate,
+  fetchAgentDashboard,
+  listAdminAgentLedger,
+  listAdminBills,
+  listAdminTariffs,
+  listAgentCities,
+  listAgentInspections,
+  listAgentLeads,
+  listAgentServiceTickets,
+  listAgentTrainingTasks,
+  listOperatingTemplates,
+  markAdminBillPaid,
+  patchAgentServiceTicket,
+  patchAgentTrainingTask,
+  publishOperatingTemplate,
+  settleAdminAgentLedgerEntry,
+  updateAgentLead,
+  waiveAdminBill,
 } from '@/lib/api';
 import { clearAdminToken, getAdminToken, setAdminToken } from '@/lib/auth';
 
@@ -797,6 +838,877 @@ describe('admin-web 真实后端 T17 集成（审核 / 申诉 / 对账 / 降级�
   });
 });
 
+// ---- T21：AI 助手界面（AI 建议复核 / 城市助手与内容计划 / 知识条目生命周期） ----
+
+async function t21PollAdvice(jobId: string): Promise<Awaited<ReturnType<typeof getAiAdvice>>> {
+  let latest = await getAiAdvice(jobId);
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (latest.status === 'succeeded' || latest.status === 'failed') return latest;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    latest = await getAiAdvice(jobId);
+  }
+  return latest;
+}
+
+describe('admin-web 真实后端 T21 集成（AI 建议 / 城市助手 / 知识条目，真实 Go API + MySQL + worker）', () => {
+  afterEach(() => {
+    cleanup();
+    clearAdminToken();
+  });
+
+  it('AI 建议接口全链路：生成（异步任务轮询）→ 证据窗口/样本量/不确定性/降级标记 → 审批/驳回/反馈', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+
+    const status = await fetchAiStatus();
+    expect(['ok', 'degraded', 'disabled']).toContain(status.status);
+    expect(status.assistants?.city).toBe(true);
+    const providerDegraded = status.status === 'degraded' || status.status === 'disabled';
+
+    const cities = await listCities({ page: 1, pageSize: 100 });
+    const city = cities.items[0];
+    expect(city?.id).toBeTruthy();
+    const suffix = t17Suffix();
+
+    // 生成城市助手内容计划：POST 202 → 轮询 GET /v1/ai/advice/{job_id}
+    const accepted = await createAiAdvice({
+      assistant_type: 'city',
+      task_type: 'city.content_plan',
+      scope_type: 'city',
+      scope_id: city?.id as string,
+      constraints: { topic: `T21集成测试主题-${suffix}` },
+    });
+    expect(accepted.job_id).toBeTruthy();
+    expect(['queued', 'running']).toContain(accepted.status);
+    const advice = await t21PollAdvice(accepted.job_id);
+    expect(advice.status).toBe('succeeded');
+    expect(advice.id).not.toBe(accepted.job_id);
+    expect(advice.task_type).toBe('city.content_plan');
+    expect(advice.scope_type).toBe('city');
+    expect(advice.scope_id).toBe(city?.id);
+
+    const content = advice.content_json as Record<string, unknown>;
+    expect(Array.isArray(content.days)).toBe(true);
+    expect((content.days as unknown[]).length).toBe(7);
+    const evidence = content.evidence as { window_start?: string; window_end?: string; sample_size?: number } | undefined;
+    expect(evidence?.window_start).toBeTruthy();
+    expect(evidence?.window_end).toBeTruthy();
+    expect(typeof evidence?.sample_size).toBe('number');
+    expect(advice.evidence_window).toBeTruthy();
+    expect(typeof advice.sample_size).toBe('number');
+    expect(advice.uncertainty_note).toBeTruthy();
+    if (providerDegraded) {
+      expect(advice.degraded).toBe(true);
+      expect(content.notice).toBe('AI 模型未配置，以下为模板化结果');
+    } else {
+      expect(advice.degraded).toBe(false);
+      expect(content.notice ?? '').toBe('');
+    }
+
+    // 列表筛选（assistant_type=city + scope_id）可查到刚生成的建议
+    const list = await listAiAdvice({
+      page: 1,
+      pageSize: 50,
+      assistantType: 'city',
+      scopeType: 'city',
+      scopeId: city?.id,
+    });
+    expect(list.items.some((item) => item.id === advice.id)).toBe(true);
+
+    // 审批通过（仅 generated → approved）
+    const approved = await approveAiAdvice(advice.id, 'T21 集成测试审批通过');
+    expect(approved.approval_status).toBe('approved');
+    expect(approved.approved_by).toBeTruthy();
+
+    // 重复审批返回 409
+    await expectApiError(approveAiAdvice(advice.id, '重复审批'), {
+      code: 'INVALID_STATE_TRANSITION',
+      status: 409,
+    });
+
+    // 反馈：记录 adopted / effect_note，不改变审批状态
+    const feedback = await feedbackAiAdvice(advice.id, {
+      adopted: true,
+      effect_note: 'T21 集成测试：按建议排期后内容互动提升',
+      rating: 4,
+    });
+    expect(feedback.feedback).toMatchObject({
+      adopted: true,
+      effect_note: 'T21 集成测试：按建议排期后内容互动提升',
+      rating: 4,
+    });
+    expect(feedback.approval_status).toBe('approved');
+    const reRead = await getAiAdvice(advice.id);
+    expect(reRead.feedback).toMatchObject({ adopted: true, rating: 4 });
+
+    // 驳回：理由必填，成功写入 rejected
+    const acceptedReject = await createAiAdvice({
+      assistant_type: 'city',
+      task_type: 'city.training_task',
+      scope_type: 'city',
+      scope_id: city?.id as string,
+    });
+    const rejectTarget = await t21PollAdvice(acceptedReject.job_id);
+    expect(rejectTarget.status).toBe('succeeded');
+    await expectApiError(rejectAiAdvice(rejectTarget.id, '   '), {
+      code: 'VALIDATION_FAILED',
+      status: 400,
+    });
+    const rejected = await rejectAiAdvice(rejectTarget.id, `T21 集成测试驳回-${suffix}`);
+    expect(rejected.approval_status).toBe('rejected');
+  });
+
+  it('知识条目接口全链路：新建草稿 → 提交审核 → 发布 → 归档，及驳回退回草稿与状态冲突', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+    const suffix = t17Suffix();
+
+    const draft = await createKnowledgeEntry({
+      category: 'T21运营规范',
+      title: `T21集成测试知识-${suffix}`,
+      content: 'T21 集成测试知识正文：证据窗口与不确定性必须随建议展示。',
+      tags: ['T21', 'AI'],
+    });
+    expect(draft.status).toBe('draft');
+    expect(draft.version).toBe(1);
+    expect(draft.title).toBe(`T21集成测试知识-${suffix}`);
+
+    const listDraft = await listAdminKnowledgeEntries({ status: 'draft', page: 1, pageSize: 100 });
+    expect(listDraft.items.some((item) => item.id === draft.id)).toBe(true);
+
+    // 草稿 → 提交审核（approve resolution → in_review）
+    const inReview = await reviewKnowledgeEntry(draft.id, {
+      resolution: 'approve',
+      note: 'T21 集成测试提交审核',
+    });
+    expect(inReview.status).toBe('in_review');
+
+    // 待审核 → 发布会递增版本并写入 published_at
+    const published = await publishKnowledgeEntry(draft.id);
+    expect(published.status).toBe('published');
+    expect(published.version).toBe(2);
+    expect(published.published_at).toBeTruthy();
+
+    // 已发布 → 归档
+    const archived = await archiveKnowledgeEntry(draft.id);
+    expect(archived.status).toBe('archived');
+
+    // 归档状态再次发布/归档 → 409
+    await expectApiError(publishKnowledgeEntry(draft.id), {
+      code: 'INVALID_STATE_TRANSITION',
+      status: 409,
+    });
+    await expectApiError(archiveKnowledgeEntry(draft.id), {
+      code: 'INVALID_STATE_TRANSITION',
+      status: 409,
+    });
+
+    // 驳回流程：新建 → 提交审核 → 驳回退回草稿
+    const draft2 = await createKnowledgeEntry({
+      category: 'T21运营规范',
+      title: `T21集成测试驳回知识-${suffix}`,
+      content: 'T21 驳回流程测试正文。',
+    });
+    const inReview2 = await reviewKnowledgeEntry(draft2.id, { resolution: 'approve' });
+    expect(inReview2.status).toBe('in_review');
+    const rejected = await reviewKnowledgeEntry(draft2.id, {
+      resolution: 'reject',
+      note: `T21 集成测试驳回原因-${suffix}`,
+    });
+    expect(rejected.status).toBe('draft');
+  });
+
+  it('界面端到端：/ai-advice 城市助手生成内容计划（证据窗口/样本量/不确定性/降级提示），ai.city 关闭时入口隐藏', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+    const status = await fetchAiStatus();
+    const degraded = status.status === 'degraded' || status.status === 'disabled';
+
+    const flagsBefore = await listFeatureFlags();
+    const cityFlagBefore =
+      flagsBefore.find((flag) => flag.feature_key === 'ai.city' && flag.scope_type === 'global')?.enabled ??
+      true;
+
+    try {
+      await t17SetFlag('ai.city', true, 'T21 集成测试开启城市助手');
+      renderApp('/ai-advice');
+      await screen.findByTestId('ai-advice-page', {}, { timeout: 8000 });
+      expect(await screen.findByTestId('city-assistant-card', {}, { timeout: 8000 })).toBeTruthy();
+      const generateButton = await screen.findByTestId('city-assistant-generate');
+      await waitFor(
+        () => {
+          expect((generateButton as HTMLButtonElement).disabled).toBe(false);
+        },
+        { timeout: 8000 },
+      );
+      fireEvent.change(screen.getByTestId('city-assistant-topic'), {
+        target: { value: `T21界面测试主题-${t17Suffix()}` },
+      });
+      fireEvent.click(generateButton);
+      const result = await screen.findByTestId('city-assistant-result', {}, { timeout: 15000 });
+      expect(result.textContent ?? '').toContain('证据窗口');
+      expect(result.textContent ?? '').toContain('样本量');
+      expect(result.textContent ?? '').toContain('不确定性');
+      if (degraded) {
+        expect(screen.getByTestId('city-assistant-degraded-notice').textContent).toBe(
+          'AI 模型未配置，以下为模板化结果',
+        );
+        expect(screen.getByTestId('ai-degraded-banner').textContent ?? '').toContain(
+          'AI 模型未配置，以下为模板化结果',
+        );
+      } else {
+        expect(screen.queryByTestId('city-assistant-degraded')).toBeNull();
+      }
+      expect((result.textContent ?? '').length).toBeGreaterThan(30);
+    } finally {
+      cleanup();
+      await t17RestoreFlags([{ key: 'ai.city', enabled: cityFlagBefore }]);
+    }
+
+    // ai.city 关闭：城市助手入口隐藏
+    try {
+      await t17SetFlag('ai.city', false, 'T21 集成测试关闭城市助手');
+      cleanup();
+      renderApp('/ai-advice');
+      await screen.findByTestId('ai-advice-page', {}, { timeout: 8000 });
+      await waitFor(async () => {
+        const s = await fetchAiStatus();
+        expect(s.assistants?.city).toBe(false);
+      });
+      await waitFor(() => expect(screen.queryByTestId('city-assistant-card')).toBeNull());
+    } finally {
+      cleanup();
+      await t17RestoreFlags([{ key: 'ai.city', enabled: cityFlagBefore }]);
+    }
+  });
+
+  it('界面端到端：/ai-advice 列表展示证据/降级并完成通过、驳回、反馈操作（真实 API）', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+    const status = await fetchAiStatus();
+    const degraded = status.status === 'degraded' || status.status === 'disabled';
+
+    const merchants = await listMerchants({ page: 1, pageSize: 100 });
+    const merchant = merchants.items[0];
+    expect(merchant?.id).toBeTruthy();
+
+    const makeAdvice = async (taskType: 'business.prep_forecast' | 'business.publish_timing' | 'business.trial_suggestion') => {
+      const accepted = await createAiAdvice({
+        assistant_type: 'business',
+        task_type: taskType,
+        scope_type: 'merchant',
+        scope_id: merchant?.id as string,
+        constraints: { topic: `T21界面-${t17Suffix()}` },
+      });
+      const advice = await t21PollAdvice(accepted.job_id);
+      expect(advice.status).toBe('succeeded');
+      return advice;
+    };
+    const approveTarget = await makeAdvice('business.prep_forecast');
+    const rejectTarget = await makeAdvice('business.publish_timing');
+    const feedbackTarget = await makeAdvice('business.trial_suggestion');
+
+    renderApp('/ai-advice');
+    await screen.findByTestId('ai-advice-page', {}, { timeout: 8000 });
+    const approveBtn = await screen.findByTestId(
+      `ai-advice-approve-${approveTarget.id}`,
+      {},
+      { timeout: 8000 },
+    );
+    expect(
+      screen.getByTestId(`ai-advice-evidence-${approveTarget.id}`).textContent ?? '',
+    ).toContain('证据窗口');
+    expect(
+      screen.getByTestId(`ai-advice-evidence-${approveTarget.id}`).textContent ?? '',
+    ).not.toContain('未提供证据窗口');
+    if (degraded) {
+      expect(screen.getByTestId(`ai-degraded-notice-${approveTarget.id}`).textContent).toBe(
+        'AI 模型未配置，以下为模板化结果',
+      );
+    }
+
+    // 审批通过
+    fireEvent.click(approveBtn);
+    await screen.findByText(`审批通过 AI 建议 · ${approveTarget.id}`);
+    fireEvent.change(screen.getByLabelText('审批说明（可选）'), {
+      target: { value: 'T21 UI 集成测试通过' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '确认通过' }));
+    await waitFor(
+      async () => {
+        const detail = await getAiAdvice(approveTarget.id);
+        expect(detail.approval_status).toBe('approved');
+      },
+      { timeout: 10000 },
+    );
+
+    // 驳回
+    const rejectBtn = await screen.findByTestId(`ai-advice-reject-${rejectTarget.id}`, {}, { timeout: 8000 });
+    fireEvent.click(rejectBtn);
+    await screen.findByText(`驳回 AI 建议 · ${rejectTarget.id}`);
+    fireEvent.change(screen.getByLabelText('驳回理由'), {
+      target: { value: 'T21 UI 集成测试证据不足' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '确认驳回' }));
+    await waitFor(
+      async () => {
+        const detail = await getAiAdvice(rejectTarget.id);
+        expect(detail.approval_status).toBe('rejected');
+      },
+      { timeout: 10000 },
+    );
+
+    // 反馈
+    const feedbackBtn = await screen.findByTestId(
+      `ai-advice-feedback-${feedbackTarget.id}`,
+      {},
+      { timeout: 8000 },
+    );
+    fireEvent.click(feedbackBtn);
+    await screen.findByText(`反馈 AI 建议 · ${feedbackTarget.id}`);
+    fireEvent.click(screen.getByText('未采纳'));
+    fireEvent.change(screen.getByLabelText('实际效果说明（可选）'), {
+      target: { value: 'T21 UI 集成测试活动效果不明显' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '提交反馈' }));
+    await waitFor(
+      async () => {
+        const detail = await getAiAdvice(feedbackTarget.id);
+        expect(detail.feedback).toMatchObject({
+          adopted: false,
+          effect_note: 'T21 UI 集成测试活动效果不明显',
+        });
+      },
+      { timeout: 10000 },
+    );
+  });
+
+  it('界面端到端：/knowledge 新建知识条目并完成 提交审核 → 发布 → 归档 生命周期（真实 API）', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+    const suffix = t17Suffix();
+    const title = `T21界面知识条目-${suffix}`;
+
+    renderApp('/knowledge');
+    await screen.findByTestId('knowledge-page', {}, { timeout: 8000 });
+    fireEvent.click(screen.getByTestId('knowledge-create-open'));
+    await screen.findByLabelText('标题');
+    fireEvent.change(screen.getByLabelText('分类'), { target: { value: 'T21界面测试' } });
+    fireEvent.change(screen.getByLabelText('标题'), { target: { value: title } });
+    fireEvent.change(screen.getByLabelText('内容'), {
+      target: { value: 'T21 界面端到端知识条目正文：AI 建议需人工审核后使用。' },
+    });
+    fireEvent.change(screen.getByLabelText('标签（可选，逗号分隔）'), {
+      target: { value: `T21, 界面-${suffix}` },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '创建条目' }));
+
+    let entryId = '';
+    await waitFor(
+      async () => {
+        const list = await listAdminKnowledgeEntries({ status: 'draft', page: 1, pageSize: 100 });
+        const matched = list.items.find((item) => item.title === title);
+        expect(matched).toBeTruthy();
+        entryId = matched?.id ?? '';
+      },
+      { timeout: 10000 },
+    );
+    expect(entryId).toBeTruthy();
+
+    // 提交审核
+    fireEvent.click(await screen.findByTestId(`knowledge-submit-${entryId}`, {}, { timeout: 8000 }));
+    await screen.findByText(`提交审核 · ${title}`);
+    fireEvent.change(screen.getByLabelText('审核说明（可选）'), {
+      target: { value: 'T21 UI 集成测试提交审核' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '确认提交审核' }));
+    await waitFor(
+      async () => {
+        const list = await listAdminKnowledgeEntries({ status: 'in_review', page: 1, pageSize: 100 });
+        expect(list.items.some((item) => item.id === entryId)).toBe(true);
+      },
+      { timeout: 10000 },
+    );
+
+    // 发布
+    fireEvent.click(await screen.findByTestId(`knowledge-publish-${entryId}`, {}, { timeout: 8000 }));
+    await screen.findByText(`发布知识条目 · ${title}`);
+    fireEvent.click(screen.getByRole('button', { name: '确认发布' }));
+    await waitFor(
+      async () => {
+        const list = await listAdminKnowledgeEntries({ status: 'published', page: 1, pageSize: 100 });
+        const matched = list.items.find((item) => item.id === entryId);
+        expect(matched?.status).toBe('published');
+        expect(matched?.version).toBe(2);
+      },
+      { timeout: 10000 },
+    );
+
+    // 归档
+    fireEvent.click(await screen.findByTestId(`knowledge-archive-${entryId}`, {}, { timeout: 8000 }));
+    await screen.findByText(`归档知识条目 · ${title}`);
+    fireEvent.click(screen.getByRole('button', { name: '确认归档' }));
+    await waitFor(
+      async () => {
+        const list = await listAdminKnowledgeEntries({ status: 'archived', page: 1, pageSize: 100 });
+        expect(list.items.some((item) => item.id === entryId)).toBe(true);
+      },
+      { timeout: 10000 },
+    );
+  });
+});
+
+describe('admin-web 真实后端 T16 城市运营与计费账本集成（隔离 MySQL 库）', () => {
+  let adminToken = '';
+  let adminUserId = '';
+  let testCityId = '';
+  let seededMerchantId = '';
+  let createdLead: Awaited<ReturnType<typeof createAgentLead>>;
+  let createdMerchantId = '';
+  let createdMerchantName = '';
+  let trainingFeedbackNote = '';
+  let createdTemplate: Awaited<ReturnType<typeof createOperatingTemplate>>;
+  let createdTraining: Awaited<ReturnType<typeof createAgentTrainingTask>>;
+  let createdTicket: Awaited<ReturnType<typeof createAgentServiceTicket>>;
+  let createdTariff: Awaited<ReturnType<typeof createAdminTariff>>;
+  let createdLedger: Awaited<ReturnType<typeof settleAdminAgentLedgerEntry>>;
+  const originalFlags: Record<string, boolean> = {};
+  const FLAG_KEYS = ['city_agent.enabled', 'billing.saas_fee', 'agent_revenue.enabled'] as const;
+
+  beforeAll(async () => {
+    expect(requiredEnv('VITE_API_BASE_URL')).toBeTruthy();
+    expect(API_BASE_URL.startsWith('http://127.0.0.1')).toBe(true);
+    clearAdminToken();
+    const login = await loginWithPassword({ username: platformUsername(), password: platformPassword() });
+    adminToken = login.access_token;
+    setAdminToken(adminToken);
+    const me = await fetchAuthMe();
+    adminUserId = me.user.id;
+
+    const flags = await listFeatureFlags({ scopeType: 'global' });
+    for (const key of FLAG_KEYS) {
+      originalFlags[key] = flags.find((flag) => flag.feature_key === key)?.enabled ?? false;
+    }
+    for (const key of FLAG_KEYS) {
+      const flag = flags.find((item) => item.feature_key === key);
+      if (flag) {
+        // 平台级紧急关闭（killed=true）优先级最高，普通 PUT 不会清除；先回滚到未被 kill 的历史快照。
+        const history = await listFeatureFlagHistory({ featureKey: key, page: 1, pageSize: 100 });
+        const sorted = [...history.items].sort((a, b) => b.version - a.version);
+        const latest = sorted[0];
+        const latestKilled = (latest?.new_value as { killed?: boolean } | undefined)?.killed === true;
+        if (latestKilled) {
+          const target = sorted.find(
+            (entry) => (entry.old_value as { killed?: boolean } | undefined)?.killed === false,
+          );
+          if (target) {
+            await rollbackFeatureFlag(flag.id, target.version, 'T16 集成测试解除紧急关闭');
+          }
+        }
+      }
+      await putFeatureFlag({
+        feature_key: key,
+        scope_type: 'global',
+        enabled: true,
+        reason: 'T16 集成测试开启',
+      });
+    }
+
+    const cities = await listAgentCities();
+    const testCity = cities.find((city) => city.code === 'TEST_CITY');
+    if (!testCity) {
+      throw new Error('缺少 TEST_CITY（请先执行 cmd/seed --test）');
+    }
+    testCityId = testCity.id;
+    const merchants = await listMerchants({ page: 1, pageSize: 100 });
+    const seededMerchant = merchants.items.find((merchant) => merchant.name === 'TEST_MERCHANT');
+    if (!seededMerchant) {
+      throw new Error('缺少 TEST_MERCHANT（请先执行 cmd/seed --test）');
+    }
+    seededMerchantId = seededMerchant.id;
+  });
+
+  afterAll(async () => {
+    try {
+      setAdminToken(adminToken);
+      const current = await listFeatureFlags({ scopeType: 'global' });
+      for (const key of FLAG_KEYS) {
+        const nowEnabled = current.find((flag) => flag.feature_key === key)?.enabled ?? false;
+        if (nowEnabled !== originalFlags[key]) {
+          await putFeatureFlag({
+            feature_key: key,
+            scope_type: 'global',
+            enabled: originalFlags[key] ?? false,
+            reason: 'T16 集成测试恢复',
+          });
+        }
+      }
+      await logoutSession();
+    } finally {
+      clearAdminToken();
+    }
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('T14 城市运营真实接口：看板、线索全阶段→转化商户、模板发布归档、培训反馈、巡检与工单流转', async () => {
+    setAdminToken(adminToken);
+    const dashboard = await fetchAgentDashboard();
+    expect(dashboard.agent.name).toBe('平台运营');
+    expect(dashboard.cities?.some((city) => city.id === testCityId)).toBe(true);
+    expect(dashboard.merchant_count).toBeGreaterThanOrEqual(1);
+
+    const suffix = `${Date.now().toString(36).toUpperCase()}`;
+    const lead = await createAgentLead({
+      city_id: testCityId,
+      merchant_name: `T16线索商户${suffix}`,
+      contact_name: 'T16联系人',
+      address: 'T16 测试路 1 号',
+      source: 'T16 集成',
+      notes: 'T16 初始备注',
+    });
+    createdLead = lead;
+    expect(lead.stage).toBe('lead');
+
+    const leadList = await listAgentLeads({ page: 1, pageSize: 100, stage: 'lead' });
+    expect(leadList.items.some((item) => item.id === lead.id)).toBe(true);
+    const updatedLead = await updateAgentLead(lead.id, {
+      notes: 'T16 更新备注',
+      source: 'T16 更新来源',
+    });
+    expect(updatedLead.notes).toBe('T16 更新备注');
+    expect(updatedLead.source).toBe('T16 更新来源');
+
+    for (const stage of ['contacted', 'visited', 'onboarding']) {
+      const advanced = await advanceAgentLeadStage(lead.id, { stage, note: `T16 推进 ${stage}` });
+      expect(advanced.stage).toBe(stage);
+    }
+    await expectApiError(advanceAgentLeadStage(lead.id, { stage: 'active' }), {
+      code: 'INVALID_STATE_TRANSITION',
+      status: 409,
+    });
+
+    const merchantName = `T16转化商户${suffix}`;
+    const converted = await convertAgentLead(lead.id, {
+      merchant_name: merchantName,
+      category: '烧烤',
+      description: 'T16 线索转化商户',
+      address: 'T16 测试路 1 号',
+    });
+    expect(converted.converted_merchant_id).toBeTruthy();
+    createdMerchantId = converted.converted_merchant_id ?? '';
+    createdMerchantName = merchantName;
+    const merchantList = await listMerchants({ page: 1, pageSize: 100 });
+    const convertedMerchant = merchantList.items.find((item) => item.id === createdMerchantId);
+    expect(convertedMerchant?.name).toBe(merchantName);
+    expect(convertedMerchant?.status).toBe('active');
+
+    const template = await createOperatingTemplate({
+      title: `T16运营模板${suffix}`,
+      category: 'menu_publish',
+      content: '# T16 模板内容\n按步骤执行',
+      scope_type: 'platform',
+      status: 'draft',
+    });
+    createdTemplate = template;
+    expect(template.status).toBe('draft');
+    const draftTemplates = await listOperatingTemplates({
+      page: 1,
+      pageSize: 100,
+      status: 'draft',
+      scopeType: 'platform',
+    });
+    expect(draftTemplates.items.some((item) => item.id === template.id)).toBe(true);
+    const publishedTemplate = await publishOperatingTemplate(template.id);
+    expect(publishedTemplate.status).toBe('published');
+    expect(publishedTemplate.published_at).toBeTruthy();
+    const archivedTemplate = await archiveOperatingTemplate(template.id);
+    expect(archivedTemplate.status).toBe('archived');
+
+    const task = await createAgentTrainingTask({
+      title: `T16培训任务${suffix}`,
+      description: 'T16 培训说明',
+      owner_type: 'merchant',
+      owner_id: createdMerchantId,
+    });
+    expect(task.status).toBe('pending');
+    expect(task.owner_type).toBe('merchant');
+    const pendingTasks = await listAgentTrainingTasks({ page: 1, pageSize: 100, status: 'pending' });
+    expect(pendingTasks.items.some((item) => item.id === task.id)).toBe(true);
+    const inProgressTask = await patchAgentTrainingTask(task.id, { status: 'in_progress' });
+    expect(inProgressTask.status).toBe('in_progress');
+    const feedbackNote = `T16 完成反馈 ${suffix}`;
+    trainingFeedbackNote = feedbackNote;
+    const completedTask = await patchAgentTrainingTask(task.id, {
+      feedback: { note: feedbackNote },
+    });
+    expect(completedTask.status).toBe('completed');
+    expect(completedTask.completed_at).toBeTruthy();
+    expect(completedTask.feedback).toMatchObject({ note: feedbackNote });
+    createdTraining = completedTask;
+
+    const inspection = await createAgentInspection({
+      merchant_id: createdMerchantId,
+      score: 88,
+      note: 'T16 巡检备注',
+      findings: [
+        { item: '证照公示', passed: true },
+        { item: '明码标价', passed: false, note: '待更换价签' },
+      ],
+      media_urls: ['https://example.com/t16-inspection.jpg'],
+      status: 'submitted',
+    });
+    expect(inspection.result).toBe('rectify');
+    expect(inspection.score).toBe(88);
+    expect(inspection.status).toBe('submitted');
+    expect(inspection.findings?.length).toBe(2);
+    const inspections = await listAgentInspections({ page: 1, pageSize: 100 });
+    expect(inspections.items.some((item) => item.id === inspection.id && item.result === 'rectify')).toBe(true);
+
+    const ticket = await createAgentServiceTicket({
+      merchant_id: createdMerchantId,
+      type: 'complaint',
+      priority: 'high',
+      title: `T16工单${suffix}`,
+      description: 'T16 工单描述',
+    });
+    expect(ticket.ticket_no.startsWith('ST-')).toBe(true);
+    expect(ticket.status).toBe('open');
+    const openTickets = await listAgentServiceTickets({ page: 1, pageSize: 100, status: 'open' });
+    expect(openTickets.items.some((item) => item.id === ticket.id)).toBe(true);
+    const workingTicket = await patchAgentServiceTicket(ticket.id, {
+      status: 'in_progress',
+      priority: 'urgent',
+      assignee_user_id: adminUserId,
+    });
+    expect(workingTicket.status).toBe('in_progress');
+    expect(workingTicket.priority).toBe('urgent');
+    expect(workingTicket.assignee_user_id).toBe(adminUserId);
+    const resolvedTicket = await patchAgentServiceTicket(ticket.id, {
+      status: 'resolved',
+      resolution: 'T16 已处理完成',
+    });
+    expect(resolvedTicket.status).toBe('resolved');
+    expect(resolvedTicket.resolution).toBe('T16 已处理完成');
+    expect(resolvedTicket.resolved_at).toBeTruthy();
+    createdTicket = resolvedTicket;
+  });
+
+  it('T15 计费与账本真实接口：费率版本、账单调整/确认/标记支付/豁免、支付后收益入账与确认结算', async () => {
+    setAdminToken(adminToken);
+    const tariff = await createAdminTariff({
+      fee_type: 'saas_day_fee',
+      amount_fen: 660,
+      ratio_bp: 2000,
+      status: 'active',
+    });
+    createdTariff = tariff;
+    expect(tariff.amount_fen).toBe(660);
+    expect(tariff.version).toBeGreaterThanOrEqual(1);
+    expect(tariff.status).toBe('active');
+    const tariffs = await listAdminTariffs();
+    const activeTariffs = tariffs.filter((item) => item.status === 'active');
+    expect(activeTariffs).toHaveLength(1);
+    expect(activeTariffs[0]?.id).toBe(tariff.id);
+
+    const billsForDay = async (day: string) =>
+      (await listAdminBills({ businessDay: day, page: 1, pageSize: 100 })).items;
+
+    const adjustBill = (await billsForDay('2025-01-01')).find(
+      (bill) => bill.bill_no === 'T16-INT-BILL-ADJ',
+    );
+    const payBill = (await billsForDay('2025-01-02')).find(
+      (bill) => bill.bill_no === 'T16-INT-BILL-PAY',
+    );
+    const waiveBill = (await billsForDay('2025-01-03')).find(
+      (bill) => bill.bill_no === 'T16-INT-BILL-WAIVE',
+    );
+    if (!adjustBill || !payBill || !waiveBill) {
+      throw new Error(
+        '缺少 T16 账单夹具，请先将 apps/admin-web/src/integration/fixtures/t16-billing.sql 导入隔离测试库',
+      );
+    }
+    expect(adjustBill.amount_fen).toBe(660);
+    expect(adjustBill.payable_fen).toBe(660);
+    expect(adjustBill.status).toBe('pending');
+    expect(adjustBill.fee_type).toBe('saas_day_fee');
+
+    const adjusted = await adjustAdminBill(adjustBill.id, -50, 'T16 集成调整');
+    expect(adjusted.adjustment_fen).toBe(-50);
+    expect(adjusted.payable_fen).toBe(610);
+    expect(adjusted.status).toBe('pending');
+    await expectApiError(adjustAdminBill(adjustBill.id, -1000, 'T16 过度调整'), {
+      code: 'VALIDATION_FAILED',
+      status: 400,
+    });
+
+    const agentList = await listAgents({ page: 1, pageSize: 100 });
+    const agent = agentList.items.find((item) => item.name === 'T16-INT-AGENT');
+    if (!agent) {
+      throw new Error(
+        '缺少 T16-INT-AGENT（请先将 apps/admin-web/src/integration/fixtures/t16-billing.sql 导入隔离测试库）',
+      );
+    }
+    const granted = await grantAgentCity(agent.id, testCityId);
+    expect(granted.city_ids ?? []).toContain(testCityId);
+    const bound = await bindMerchantAgent(seededMerchantId, agent.id, 'T16 集成测试绑定');
+    expect(bound.agent_id).toBe(agent.id);
+
+    const confirmed = await confirmAdminBill(payBill.id);
+    expect(confirmed.status).toBe('confirmed');
+    expect(confirmed.confirmed_at).toBeTruthy();
+    const paid = await markAdminBillPaid(payBill.id);
+    expect(paid.status).toBe('paid');
+    expect(paid.paid_at).toBeTruthy();
+
+    const ledgerPage = await listAdminAgentLedger({ agentId: agent.id, page: 1, pageSize: 100 });
+    const accrual = ledgerPage.items.find((entry) => entry.source_id === payBill.id);
+    if (!accrual) {
+      throw new Error('账单标记已支付后未生成代理收益账本条目');
+    }
+    expect(accrual.source_type).toBe('saas_fee_share');
+    expect(accrual.amount_fen).toBe(132);
+    expect(accrual.status).toBe('pending');
+    expect(accrual.business_day ?? '').toContain('2025-01-02');
+    const confirmedLedger = await confirmAdminAgentLedgerEntry(accrual.id);
+    expect(confirmedLedger.status).toBe('confirmed');
+    expect(confirmedLedger.confirmed_at).toBeTruthy();
+    const settledLedger = await settleAdminAgentLedgerEntry(accrual.id);
+    expect(settledLedger.status).toBe('settled');
+    expect(settledLedger.settled_at).toBeTruthy();
+    createdLedger = settledLedger;
+
+    const waived = await waiveAdminBill(waiveBill.id, 'T16 集成豁免');
+    expect(waived.status).toBe('waived');
+    expect(waived.payable_fen).toBe(0);
+    expect(waived.waive_reason).toBe('T16 集成豁免');
+  });
+
+  it('T16 权限边界：商户管理员访问城市运营与计费账本接口返回 FORBIDDEN', async () => {
+    clearAdminToken();
+    const login = await loginWithPassword({ username: merchantUsername(), password: merchantPassword() });
+    setAdminToken(login.access_token);
+    await expectApiError(listAgentLeads(), { code: 'FORBIDDEN', status: 403 });
+    await expectApiError(listAdminBills(), { code: 'FORBIDDEN', status: 403 });
+    await expectApiError(listAdminTariffs(), { code: 'FORBIDDEN', status: 403 });
+    await expectApiError(listAdminAgentLedger(), { code: 'FORBIDDEN', status: 403 });
+    await logoutSession();
+    clearAdminToken();
+  });
+
+  it('T16 界面端到端：线索看板/模板/培训/巡检/工单展示真实后端数据', async () => {
+    setAdminToken(adminToken);
+
+    renderApp('/leads');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByTestId('leads-kanban', {}, { timeout: 8000 })).toBeTruthy();
+    expect(await screen.findByTestId(`lead-card-${createdLead.id}`)).toBeTruthy();
+    expect(screen.getByTestId(`lead-converted-${createdLead.id}`)).toBeTruthy();
+    cleanup();
+
+    renderApp('/templates');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText(createdTemplate.title, {}, { timeout: 8000 })).toBeTruthy();
+    expect(screen.getAllByText('已归档').length).toBeGreaterThan(0);
+    cleanup();
+
+    renderApp('/training');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText(createdTraining.title, {}, { timeout: 8000 })).toBeTruthy();
+    const trainingRow = screen.getByText(createdTraining.title).closest('tr');
+    expect(trainingRow).toBeTruthy();
+    expect(within(trainingRow as HTMLElement).getByText('已完成')).toBeTruthy();
+    expect(within(trainingRow as HTMLElement).getByText(trainingFeedbackNote)).toBeTruthy();
+    cleanup();
+
+    renderApp('/inspections');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText(createdMerchantName, {}, { timeout: 8000 })).toBeTruthy();
+    const inspectionRow = screen.getByText(createdMerchantName).closest('tr');
+    expect(inspectionRow).toBeTruthy();
+    expect(within(inspectionRow as HTMLElement).getByText('88')).toBeTruthy();
+    expect(within(inspectionRow as HTMLElement).getByText('待整改')).toBeTruthy();
+    expect(within(inspectionRow as HTMLElement).getByText('2 项（1 项未通过）')).toBeTruthy();
+    cleanup();
+
+    renderApp('/tickets');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText(createdTicket.ticket_no, {}, { timeout: 8000 })).toBeTruthy();
+    expect(screen.getByText(createdTicket.title)).toBeTruthy();
+    expect(screen.getAllByText('已解决').length).toBeGreaterThan(0);
+  });
+
+  it('T16 界面端到端：账单（660 分=6.60 元）、费率版本与代理收益账本展示真实后端数据', async () => {
+    setAdminToken(adminToken);
+
+    renderApp('/bills');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText('T16-INT-BILL-PAY', {}, { timeout: 8000 })).toBeTruthy();
+    expect(screen.getAllByText('6.60 元').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('660 分').length).toBeGreaterThan(0);
+    const billRow = screen.getByText('T16-INT-BILL-PAY').closest('tr');
+    expect(billRow).toBeTruthy();
+    fireEvent.click(within(billRow as HTMLElement).getByRole('button', { name: '查看' }));
+    expect(await screen.findByText('账单详情 · T16-INT-BILL-PAY')).toBeTruthy();
+    expect(screen.getAllByText('6.60 元（660 分）').length).toBeGreaterThan(0);
+    cleanup();
+
+    renderApp('/tariffs');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText(`v${createdTariff.version}`, {}, { timeout: 8000 })).toBeTruthy();
+    const tariffRow = screen.getByText(`v${createdTariff.version}`).closest('tr');
+    expect(tariffRow).toBeTruthy();
+    expect(within(tariffRow as HTMLElement).getByText('6.60 元')).toBeTruthy();
+    expect(within(tariffRow as HTMLElement).getByText('660 分')).toBeTruthy();
+    expect(within(tariffRow as HTMLElement).getByText('2000 bp（20.00%）')).toBeTruthy();
+    cleanup();
+
+    renderApp('/agent-ledger');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByText(createdLedger.source_id ?? '', {}, { timeout: 8000 })).toBeTruthy();
+    const ledgerRow = screen.getByText(createdLedger.source_id ?? '').closest('tr');
+    expect(ledgerRow).toBeTruthy();
+    expect(within(ledgerRow as HTMLElement).getByText('已结算')).toBeTruthy();
+    expect(within(ledgerRow as HTMLElement).getByText('1.32 元')).toBeTruthy();
+    expect(within(ledgerRow as HTMLElement).getByText('132 分')).toBeTruthy();
+  });
+
+  it('T16 功能开关关闭：平台管理员菜单按开关隐藏且 /v1/agent 接口返回 FEATURE_DISABLED', async () => {
+    setAdminToken(adminToken);
+    await putFeatureFlag({
+      feature_key: 'city_agent.enabled',
+      scope_type: 'global',
+      enabled: false,
+      reason: 'T16 集成测试关闭代理菜单',
+    });
+    await putFeatureFlag({
+      feature_key: 'agent_revenue.enabled',
+      scope_type: 'global',
+      enabled: false,
+      reason: 'T16 集成测试关闭账本菜单',
+    });
+
+    renderApp('/dashboard');
+    await screen.findByTestId('admin-layout', {}, { timeout: 8000 });
+    expect(await screen.findByTestId('agent-dashboard-disabled', {}, { timeout: 8000 })).toBeTruthy();
+    expect(screen.queryByTestId('nav-leads')).toBeNull();
+    expect(screen.queryByTestId('nav-training')).toBeNull();
+    expect(screen.queryByTestId('nav-inspections')).toBeNull();
+    expect(screen.queryByTestId('nav-tickets')).toBeNull();
+    expect(screen.queryByTestId('nav-agent-ledger')).toBeNull();
+    expect(screen.getByTestId('nav-bills')).toBeTruthy();
+    expect(screen.getByTestId('nav-templates')).toBeTruthy();
+    await expectApiError(listAgentLeads(), { code: 'FEATURE_DISABLED', status: 403 });
+  });
+});
+
 // ---- T19：渠道能力矩阵 / 渠道账号 / 内容池与授权 / 分发任务人工发布全流程 ----
 
 describe('admin-web 真实后端 T19 集成（渠道矩阵 / 渠道账号 / 内容池授权 / 分发任务人工发布全流程）', () => {
@@ -852,9 +1764,15 @@ describe('admin-web 真实后端 T19 集成（渠道矩阵 / 渠道账号 / 内�
       const merchantId = pending.merchant_id;
       expect(merchantId).toBeTruthy();
 
-      // 城市内容池授权：city_operator 授权到有效城市，内容进入内容池
+      // 城市内容池授权：授权到内容所属的有效城市，内容进入该城市内容池
+      // （同时存在生产种子城市与 TEST_CITY，必须按商户归属城市选择，避免误选其他城市）
       const cities = await listCities({ page: 1, pageSize: 100 });
-      const city = cities.items.find((item) => item.status === 'active');
+      const merchantListForCity = await listMerchants({ page: 1, pageSize: 100 });
+      const contentMerchant = merchantListForCity.items.find((item) => item.id === merchantId);
+      expect(contentMerchant?.city_id).toBeTruthy();
+      const city = cities.items.find(
+        (item) => item.id === contentMerchant?.city_id && item.status === 'active',
+      );
       expect(city).toBeTruthy();
       const cityId = city?.id as string;
       const poolLicense = await createContentLicense(pending.id, {

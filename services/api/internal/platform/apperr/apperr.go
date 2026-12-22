@@ -29,6 +29,8 @@ const (
 	CodeRateLimited            = "RATE_LIMITED"
 	CodeInternalError          = "INTERNAL_ERROR"
 	CodeDependencyUnavailable  = "DEPENDENCY_UNAVAILABLE"
+	// CodeChannelUnauthorized 渠道未授权或配置缺失（架构 §4.7 / §8.1 T06：ChannelAdapter 缺少授权配置时返回）。
+	CodeChannelUnauthorized = "CHANNEL_UNAUTHORIZED"
 	// CodeNotImplemented 仅用于 T02 契约骨架阶段的 501 占位接口。
 	CodeNotImplemented = "NOT_IMPLEMENTED"
 )
@@ -55,6 +57,7 @@ var codeStatus = map[string]int{
 	CodeRateLimited:            http.StatusTooManyRequests,
 	CodeInternalError:          http.StatusInternalServerError,
 	CodeDependencyUnavailable:  http.StatusServiceUnavailable,
+	CodeChannelUnauthorized:    http.StatusServiceUnavailable,
 	CodeNotImplemented:         http.StatusNotImplemented,
 }
 
@@ -90,6 +93,7 @@ func Codes() []string {
 		CodeRateLimited,
 		CodeInternalError,
 		CodeDependencyUnavailable,
+		CodeChannelUnauthorized,
 		CodeNotImplemented,
 	}
 }
@@ -229,6 +233,14 @@ func DependencyUnavailable(message string) *E {
 		message = "依赖服务不可用"
 	}
 	return New(CodeDependencyUnavailable, http.StatusServiceUnavailable, message)
+}
+
+// ChannelUnauthorized 构造 CHANNEL_UNAUTHORIZED（渠道未授权或配置缺失，HTTP 503）。
+func ChannelUnauthorized(message string) *E {
+	if message == "" {
+		message = "渠道未授权或配置缺失"
+	}
+	return New(CodeChannelUnauthorized, http.StatusServiceUnavailable, message)
 }
 
 // NotImplemented 构造 NOT_IMPLEMENTED（T02 占位接口统一 501）。

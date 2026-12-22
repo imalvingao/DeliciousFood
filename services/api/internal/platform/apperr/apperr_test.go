@@ -74,6 +74,7 @@ func TestStatusMapMatchesSpec(t *testing.T) {
 		"RATE_LIMITED":             429,
 		"INTERNAL_ERROR":           500,
 		"DEPENDENCY_UNAVAILABLE":   503,
+		"CHANNEL_UNAUTHORIZED":     503,
 		"NOT_IMPLEMENTED":          501,
 	}
 	if len(Codes()) != len(want) {
@@ -125,6 +126,7 @@ func TestConstructorsMapToSpecStatuses(t *testing.T) {
 		{"rate", RateLimited(30, ""), CodeRateLimited, 429},
 		{"internal", Internal(""), CodeInternalError, 500},
 		{"dep", DependencyUnavailable(""), CodeDependencyUnavailable, 503},
+		{"channel", ChannelUnauthorized(""), CodeChannelUnauthorized, 503},
 		{"notimpl", NotImplemented(""), CodeNotImplemented, 501},
 	}
 	for _, tc := range cases {

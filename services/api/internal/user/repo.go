@@ -155,6 +155,18 @@ func (r *Repo) DeleteIdentity(ctx context.Context, id string) error {
 
 // ---- auth_session ----
 
+// CreateSession 插入认证会话（仅存令牌 SHA-256 摘要，不存明文）。
+func (r *Repo) CreateSession(ctx context.Context, s *AuthSession) error {
+	return r.conn(ctx).Create(s).Error
+}
+
+// TouchSession 滑动续期：更新 last_seen_at 与 expires_at（仅未吊销会话）。
+func (r *Repo) TouchSession(ctx context.Context, sessionID string, now, expiresAt time.Time) error {
+	return r.conn(ctx).Model(&AuthSession{}).
+		Where("id = ? AND revoked_at IS NULL", sessionID).
+		Updates(map[string]any{"last_seen_at": now, "expires_at": expiresAt, "updated_at": now}).Error
+}
+
 // RevokeSessionByID 吊销指定用户的指定会话；返回受影响行数（已吊销/不存在为 0）。
 func (r *Repo) RevokeSessionByID(ctx context.Context, sessionID, userID string, now time.Time) (int64, error) {
 	res := r.conn(ctx).Model(&AuthSession{}).

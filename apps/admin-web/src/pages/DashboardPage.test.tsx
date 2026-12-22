@@ -15,6 +15,7 @@ const apiMocks = vi.hoisted(() => ({
   fetchHealth: vi.fn(),
   fetchReadyz: vi.fn(),
   listCities: vi.fn(),
+  listFeatureFlags: vi.fn(),
 }));
 
 const authMock = vi.hoisted(() => ({
@@ -47,6 +48,7 @@ describe('Dashboard 运营总览（按角色看板 / 指标口径 / 未接入降
     authMock.roles = ['platform_admin'];
     apiMocks.fetchHealth.mockResolvedValue({ status: 'ok' });
     apiMocks.fetchReadyz.mockResolvedValue({ status: 'ok' });
+    apiMocks.listFeatureFlags.mockResolvedValue([]);
     apiMocks.listCities.mockResolvedValue({
       items: [{ id: 'c-1', name: '测试城市', code: 'CITY001' }],
       page: 1,
@@ -140,8 +142,8 @@ describe('Dashboard 运营总览（按角色看板 / 指标口径 / 未接入降
     authMock.roles = ['city_operator'];
     renderPage();
     expect(await screen.findByTestId('agent-dashboard')).toBeTruthy();
-    expect(await screen.findByText('示例代理')).toBeTruthy();
-    expect(screen.getByText('测试城市')).toBeTruthy();
+    expect(await screen.findByText(/示例代理/)).toBeTruthy();
+    expect(screen.getByText(/测试城市/)).toBeTruthy();
     const agentPanel = screen.getByTestId('agent-dashboard');
     expect(agentPanel.textContent).toContain('12.34');
     expect(agentPanel.textContent).toContain('56.78');

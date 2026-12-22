@@ -32,6 +32,9 @@ export const BACKOFFICE_ROLES: readonly string[] = [
 /** T07 平台管理类页面（/v1/admin/*）仅允许平台管理员。 */
 export const PLATFORM_ADMIN_ONLY: readonly string[] = [ROLE_PLATFORM_ADMIN];
 
+/** T16 城市运营/代理业务页面（/v1/agent/*）：平台管理员可代管，城市运营与城市代理按授权城市/代理隔离。 */
+export const OPS_ROLES: readonly string[] = [ROLE_PLATFORM_ADMIN, ROLE_CITY_OPERATOR, ROLE_CITY_AGENT];
+
 export const ROLE_LABELS: Record<string, string> = {
   platform_admin: '平台管理员',
   city_operator: '城市运营',

@@ -75,6 +75,7 @@ x-error-code-status:
   RATE_LIMITED: 429
   INTERNAL_ERROR: 500
   DEPENDENCY_UNAVAILABLE: 503
+  CHANNEL_UNAUTHORIZED: 503
   NOT_IMPLEMENTED: 501
 paths:
   /healthz:
@@ -129,6 +130,8 @@ paths:
                 $ref: "#/components/schemas/LoginResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
@@ -143,6 +146,8 @@ paths:
           $ref: "#/components/responses/InternalError"
         "501":
           $ref: "#/components/responses/NotImplemented"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /v1/auth/logout:
     post:
       operationId: postAuthLogout
@@ -9118,6 +9123,7 @@ components:
             - RATE_LIMITED
             - INTERNAL_ERROR
             - DEPENDENCY_UNAVAILABLE
+            - CHANNEL_UNAUTHORIZED
             - NOT_IMPLEMENTED
           description: 业务错误码；NOT_IMPLEMENTED 仅用于 T02 阶段 501 占位接口
         message:

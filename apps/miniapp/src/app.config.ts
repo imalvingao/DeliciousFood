@@ -17,6 +17,8 @@ export default defineAppConfig({
     'pages/merchant/ideas/index',
     'pages/merchant/reviews/index',
     'pages/merchant/bills/index',
+    'pages/merchant/ai-material/index',
+    'pages/merchant/ai-business/index',
   ],
   window: {
     backgroundTextStyle: 'light',

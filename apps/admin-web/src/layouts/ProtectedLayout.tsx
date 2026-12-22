@@ -2,8 +2,10 @@
 
 import { useMemo, useState } from 'react';
 import { Button, Card, Layout, Menu, Space, Spin, Tag, Typography, type MenuProps } from 'antd';
+import { useQuery } from '@tanstack/react-query';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import ApiErrorAlert from '@/components/ApiErrorAlert';
+import { listFeatureFlags } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { ROLE_LABELS } from '@/lib/permissions';
 import { resolveProductName } from '@/lib/product';
@@ -19,7 +21,33 @@ export default function ProtectedLayout() {
   const [loggingOut, setLoggingOut] = useState(false);
   const productName = resolveProductName(import.meta.env.VITE_PRODUCT_NAME);
 
-  const accessibleRoutes = useMemo(() => filterRoutesByRoles(ADMIN_ROUTES, roles), [roles]);
+  const isPlatformAdmin = roles.includes('platform_admin');
+  const flagsQuery = useQuery({
+    queryKey: ['feature-flags', 'global'],
+    queryFn: () => listFeatureFlags({ scopeType: 'global' }),
+    enabled: isPlatformAdmin,
+    staleTime: 30000,
+    retry: false,
+  });
+
+  const accessibleRoutes = useMemo(() => {
+    const roleAllowed = filterRoutesByRoles(ADMIN_ROUTES, roles);
+    if (!isPlatformAdmin) return roleAllowed;
+    const flagsKnown = flagsQuery.isSuccess || flagsQuery.isError;
+    const flagMap: Record<string, boolean> = {};
+    for (const flag of flagsQuery.data ?? []) {
+      if (flag.scope_type === 'global') {
+        flagMap[flag.feature_key] = flag.enabled;
+      }
+    }
+    return roleAllowed.filter((route) => {
+      if (!route.requiresFlags || route.requiresFlags.length === 0) return true;
+      // 旗标未知（加载中）先隐藏开关类菜单；加载失败时保守放行，页面内统一展示错误态。
+      if (!flagsKnown) return false;
+      if (flagsQuery.isError) return true;
+      return route.requiresFlags.every((key) => flagMap[key] !== false);
+    });
+  }, [roles, isPlatformAdmin, flagsQuery.data, flagsQuery.isError, flagsQuery.isSuccess]);
 
   const menuItems = useMemo<MenuProps['items']>(
     () =>
