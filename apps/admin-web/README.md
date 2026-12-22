@@ -1,0 +1,121 @@
+# apps/admin-web 运营管理后台（T07 + T17）
+
+React 18 + TypeScript + Vite 6 + Ant Design 5 + React Router 6 + TanStack Query 5。
+所有请求统一经 `packages/api-client` 发出，页面内禁止直接 `fetch` 或硬编码 API 路径。
+
+## 已交付功能（T07 / T17）
+
+| 模块 | 路由 | 说明 |
+|---|---|---|
+| 登录与会话 | `/login` | 账号/密码登录（`POST /v1/auth/login` provider=password），`GET /v1/auth/me` 恢复角色上下文；令牌存 `localStorage`（`df_admin_token`）；退出调用 `POST /v1/auth/logout` 并清令牌 |
+| 运营总览 | `/dashboard` | 按角色展示平台/城市/商户看板：平台管理员经 `GET /v1/admin/dashboard` 查看平台/城市指标与时间/城市筛选；城市运营/代理经 `GET /v1/agent/dashboard`；商户经 `GET /v1/merchant/dashboard`。分母为 0 的指标显示“—”、说明原因且不出现 NaN。保留产品名、6.60 元/有效营业日口径、`/healthz` 与 `/readyz` 探针；接口返回 501/功能开关关闭时展示能力提示与空数据 |
+| 城市运营 | `/cities` | 列表/分页、新建、编辑（编码/名称/时区/状态，表单校验与二次确认） |
+| 商户管理 | `/merchants` | 列表/筛选、新建、编辑、绑定代理、转移城市（原因必填） |
+| 代理管理 | `/agents` | 列表、新建、编辑、城市授权/收回 |
+| 角色授权 | `/role-grants` | 列表/筛选、授予角色（范围/platform/city/merchant/agent）、撤销（原因必填） |
+| 用户管理 | `/users` | 用户检索、冻结/解冻、授予角色 |
+| 功能开关 | `/feature-flags` | 平台/城市/商户作用域列表与编辑、切换（确认 + 原因必填）、killed 紧急关闭、版本历史与回滚、试点白名单 `pilot_whitelist` 新增/移除、统一错误提示 |
+| 审计日志 | `/audit-logs` | 按范围/动作/时间分页查询，详情抽屉展示 before/after JSON、actor、request_id |
+| 内容审核与申诉 | `/moderation` | 审核工单（举报/申诉）列表与状态/对象类型筛选、处理弹窗（`uphold`/`reject`/`hide`/`restore`）与申诉裁决（`restore`/`hide`/`reject_content`/`uphold`/`reject`）；通过审计日志 `moderation.case.appeal`（`after_json.appeal_case_id`）与 `moderation.case.create` 关联申诉原单；内容审核队列（待审/已通过/已驳回/已隐藏）支持通过/驳回并必填审核理由；成功/失败均留痕提示 |
+| 异常对账 | `/reconcile` | 对账异常列表（默认 `open`，可按 `resolved`/`ignored` 筛选），覆盖 `late_callback`/`amount_mismatch`/`orphan_callback`/`refund_failed` 本地类型筛选与金额汇总；处理弹窗选择 `resolved`/`ignored` 并必填处理说明（≤512 字），写入 `reconcile_case` 与 `audit_log` |
+| 数据统计 | `/analytics` | 平台数据分析总览 `GET /v1/admin/analytics/overview`：指标卡、维度数据 JSON 展示；分母为 0 显示“—”与说明，空维度/接口未实现/开关关闭均优雅降级 |
+| AI 建议复核 | `/ai-advice` | AI 服务状态卡、降级/关闭横幅；AI 建议列表筛选（范围/助手/状态）、证据窗口/样本量/不确定性说明与“降级输出”标记；详情抽屉；通过（可选说明）、驳回（理由必填 ≤255 字）、反馈（是否采纳/评分/效果说明）；接口未就绪（T20）或开关关闭时提示且不伪造建议 |
+| 分发任务复核 | `/distribution-tasks` | 分发任务列表（默认待审核 `pending_review`）、状态筛选与状态机提示；审核通过（说明可选）/驳回（理由必填 ≤512 字）与留痕提示；接口未就绪（T18）或 `content.publish` 关闭时提示且不伪造任务 |
+| 其他路由 | 其余 7 条 | 保持占位页（bills / tariffs / agent-ledger / templates / knowledge / training / tickets，由后续任务交付） |
+
+### 权限与路由保护
+
+- `src/lib/permissions.ts` 定义角色及访问规则：
+  - `/dashboard`：`BACKOFFICE_ROLES`（platform_admin / city_operator / city_agent / merchant_owner / merchant_staff）
+  - 其余 19 条管理路由：仅 `platform_admin`
+- `ProtectedLayout`：未登录重定向 `/login` 并记录来源；`AuthProvider` 恢复会话失败（401/403）清除令牌；顶栏提供退出登录。
+- 菜单按可访问角色过滤；`RequireRouteAccess` 对无权路由直接渲染 403 `ForbiddenPage`（显示 `FORBIDDEN` 与当前路径），不发起受保护 API 请求。服务端仍按 `role_grant` 强制校验。
+- 敏感操作（开关切换/killed/回滚、角色授予/撤销、商户绑定/转移、用户冻结、白名单移除）均有二次确认与成功/失败结果反馈。
+
+### 统一错误提示
+
+`src/lib/errors.ts` 将 `ApiError.code` 映射为统一中文提示：`FEATURE_DISABLED`、`WHITELIST_REQUIRED`、`FORBIDDEN` 等；`ApiErrorAlert` 展示错误码、中文提示、字段错误、原始 `request_id` 与重试按钮。
+
+## 环境变量
+
+见 `apps/admin-web/.env.example`：
+
+- `VITE_PRODUCT_NAME`：产品名称占位（默认“夜宵共创”）
+- `VITE_API_BASE_URL`：API 根地址，默认 `/api`（devServer 经代理转发）
+- `VITE_API_PROXY_TARGET`：开发代理目标，默认 `http://localhost:8080`
+
+## 构建与单元/组件测试
+
+```bash
+pnpm --filter admin-web typecheck
+pnpm --filter admin-web test      # Vitest：单元测试 + jsdom 组件/路由集成测试（mock API）
+pnpm --filter admin-web build
+pnpm lint                         # 根目录 ESLint
+```
+
+- 单元测试：`src/lib/{permissions,errors,product,auth,api,admin-api,metrics,adminDomain,t17-api}.test.ts`、`src/router/routes.test.ts`、`src/lib/no-raw-fetch.test.ts`。
+- 组件/路由集成测试（jsdom + Testing Library，API 通过 `vi.mock('@/lib/api')` 隔离）：`src/router/permission-routing.test.tsx`、`src/pages/FeatureFlagsPage.test.tsx`、`src/pages/AdminPages.test.tsx`（城市/商户/代理/角色撤销/用户冻结与授权/审计详情）、`src/pages/ModerationPage.test.tsx`、`src/pages/ReconcilePage.test.tsx`、`src/pages/DashboardPage.test.tsx`、`src/pages/AnalyticsPage.test.tsx`、`src/pages/AiAdvicePage.test.tsx`、`src/pages/DistributionTasksPage.test.tsx`。
+- `vitest.config`（`vite.config.ts` 的 `test` 段）默认环境为 `node`；需要 DOM 的测试文件顶部标注 `// @vitest-environment jsdom`，`src/test/setup.ts` 补齐 `localStorage`/`matchMedia`/`ResizeObserver`/`scrollTo` 等 jsdom 能力。
+
+## 真实后端集成测试
+
+`src/integration/real-backend.integration.tsx` 使用真实 Go API、隔离 MySQL 库与真实 `packages/api-client` 请求链路，覆盖：
+
+1. 平台管理员登录与 `/v1/auth/me` 会话、健康探针；
+2. 城市/商户/代理创建、查询、更新、城市授权/收回；
+3. 角色授权创建、查询、撤销；
+4. 功能开关切换、版本历史、回滚、killed 紧急关闭；
+5. 试点白名单新增/查询/移除；
+6. 审计日志查询；
+7. 商户管理员登录成功但访问后台管理接口返回 403 `FORBIDDEN`；
+8. 未登录访问返回 401 `UNAUTHENTICATED`；
+9. 界面端到端（jsdom 渲染真实 `AppRoutes`）：平台运营经登录页登录 → 总览探针 → 功能开关带原因确认切换；商户管理员菜单隐藏、直接访问 `/feature-flags` 显示 `FORBIDDEN`。
+10. T17（真实 API + 隔离库）：内容待审 → 平台审核通过 → 举报 `open` 工单 → `uphold` 处理 → 商户申诉 → 审计日志关联 `appeal_case_id` → 申诉裁决 `restore`；mock 支付回调（HMAC 验签）生成 `orphan_callback` → 对账列表筛选 → 处理为 `ignored` → 审计与重复处理 409；
+11. T17 界面端到端：`/moderation` 内容审核队列通过真实待审内容；`/reconcile` 通过界面弹窗处理真实孤儿回调工单；
+12. T17 降级验证：`/v1/admin/dashboard`、`/v1/admin/analytics/overview`、`/v1/merchant/dashboard`、`/v1/ai/*`、`/v1/admin/distribution-tasks*` 当前返回 501 `NOT_IMPLEMENTED` 时，相关页面显示“尚未接入”提示且不崩溃、不展示伪造数据。
+
+> T17 真实后端依赖 T06（登录会话）、T07（组织/角色/开关/审计）、T10（支付/对账）、T11（内容/举报/申诉）与 T14（代理看板）。本次验证使用包含上述后端的集成分支构建 API（隔离 MySQL 库），前端使用当前分支代码；后端仅做联调依赖，未在本次提交中修改服务端实现。
+
+准备隔离环境（示例，勿使用共享/生产库，勿把口令写入仓库）：
+
+```bash
+# 1) 准备隔离库并迁移（以本地 docker MySQL 为例）
+docker exec <mysql容器> mysql -uroot -p<root密码> -e \
+  "CREATE DATABASE deliciousfood_i7485_e2e CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; \
+   GRANT ALL PRIVILEGES ON deliciousfood_i7485_e2e.* TO 'deliciousfood'@'%'; FLUSH PRIVILEGES;"
+
+export DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:3306)/deliciousfood_i7485_e2e?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true'
+export JWT_SECRET='<仅本地测试随机值>'
+export SESSION_SECRET='<仅本地测试随机值>'
+export APP_ENV=test
+export HTTP_ADDR=127.0.0.1:18085
+export MOCK_PAYMENT_SECRET='<仅本地测试随机值，须与 E2E_MOCK_PAYMENT_SECRET 一致>'
+(cd services/api && go run ./cmd/migrate up)
+
+# 2) 写入生产种子（含 6 个首期平台级开关）与测试种子（TEST_ 账号）
+(cd services/api && SEED_PLATFORM_ADMIN_PASSWORD='<本地口令>' SEED_MERCHANT_ADMIN_PASSWORD='<本地口令>' go run ./cmd/seed --prod)
+(cd services/api && SEED_PLATFORM_ADMIN_PASSWORD='<本地口令>' SEED_MERCHANT_ADMIN_PASSWORD='<本地口令>' go run ./cmd/seed --test)
+
+# 3) 启动 API（另开终端或使用脚本管理进程，测试完成后务必停止）
+(cd services/api && go run ./cmd/api)
+
+# 4) 运行集成测试（凭据仅通过环境变量注入）
+VITE_API_BASE_URL='http://127.0.0.1:18085' \
+E2E_PLATFORM_USERNAME='platform_admin' \
+E2E_PLATFORM_PASSWORD='<本地口令>' \
+E2E_MERCHANT_USERNAME='merchant_owner' \
+E2E_MERCHANT_PASSWORD='<本地口令>' \
+E2E_MOCK_PAYMENT_SECRET='<与 API 启动时 MOCK_PAYMENT_SECRET 一致的本地测试值>' \
+pnpm --filter admin-web test:integration
+```
+
+- T07/T17 测试数据均带 `T07`/`T17` 前缀与时间戳唯一编码，白名单、角色授权与临时修改的开关（`pilot.whitelist_only`、`moderation.auto_approve`）在用例内恢复；重复执行不依赖历史数据（登录令牌在 T17 用例内缓存，避免触发登录限流）。
+- 测试账号口令不写入仓库任何文件；禁止在 CI 日志中输出凭据。
+
+## 已知限制（T17）
+
+- 后端 `/v1/admin/dashboard`、`/v1/admin/analytics/overview`、`/v1/merchant/dashboard`、`/v1/ai/*`、`/v1/admin/distribution-tasks*` 仍由 `Unimplemented` 返回 501 `NOT_IMPLEMENTED`（待 T18/T19/T20 交付）；页面以“接口尚未接入”能力提示与空数据降级，不伪造指标或建议。
+- 契约差异（前端侧兼容，未修改服务端）：`ReconcileCase` OpenAPI 枚举仍为旧集合（`payment_mismatch/...`），服务端实际返回 `late_callback/amount_mismatch/orphan_callback/refund_failed`，前端按 `string` 兼容并展示中文标签；`ModerationCase` DTO 暂未返回 `appeal_of`，前端通过 `GET /v1/admin/audit-logs?action=moderation.case.appeal` 的 `after_json.appeal_case_id` 与 `moderation.case.create` 的 `after_json.appeal_of` 建立申诉关联；`MetricCard.value` 契约声明为 `number`，前端兼容 `null`（分母为 0 时经 `formatMetric` 展示“— + 原因”，不出现 NaN）。
+- 后端 `FeatureFlag` DTO 暂未返回 `killed` 字段，列表无法直接展示 killed 状态；前端在紧急关闭成功后展示结果提示，并通过版本历史与审计日志追溯。待服务端补充字段后可在列表中直接标记。
+- 未内置 Playwright 浏览器端到端用例；真实浏览器验收由 T23 验收套件执行。本目录的真实后端测试在 jsdom 中渲染真实页面并通过真实 HTTP 请求验证。
+- 其余 7 条业务路由仍为占位页，不在 T07/T17 范围。
