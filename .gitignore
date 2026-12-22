@@ -43,6 +43,7 @@ test-results/
 playwright-report/
 blob-report/
 services/api/blobs/
+apps/miniapp/e2e/.merchant-id
 
 # ---- Multica / 运行期托管文件（不得提交） ----
 .multica/

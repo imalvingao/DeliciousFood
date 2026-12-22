@@ -2,8 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 /**
  * T12 小程序 H5 Playwright E2E 配置。
- * 默认连接已启动的 H5 静态服务（http://127.0.0.1:4173，/api 代理到 Go API）。
- * 运行 `node apps/miniapp/e2e/start-stack.mjs` 可一并启动 Go API、重置 T12 夹具并托管 H5。
+ * 运行 `pnpm exec playwright test` 时由 globalSetup 自动导入 T12 夹具、解析 TEST_MERCHANT 商户 ID、
+ * 启动 Go API，并托管 dist/h5 静态服务（http://127.0.0.1:4173，/api 代理到 Go API）。
  */
 export default defineConfig({
   testDir: './apps/miniapp/e2e',

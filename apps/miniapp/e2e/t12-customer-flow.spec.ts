@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { expect, request as playwrightRequest, test, type APIRequestContext, type APIResponse, type Locator, type Page } from '@playwright/test';
 
 /**
  * T12 顾客端全流程 Playwright E2E（H5 构建产物 + 真实 Go API + MySQL 隔离测试库）。
  *
- * 前置由 global-setup.mjs 完成：导入 t12-customer-flow.sql、启动 Go API、托管 dist/h5 并代理 /api。
+ * 前置由 global-setup.mjs 完成：导入 t12-customer-flow.sql、从数据库解析 TEST_MERCHANT 商户 ID
+ * （T12_E2E_MERCHANT_ID 可覆盖）、启动 Go API、托管 dist/h5 并代理 /api。
  * 覆盖：分享卡落地未登录浏览与登录引导 → 规则确认/支付/订单/核销/评价全链路 → 地点变更通知确认知悉/申请退款
  *      → SLOT_FULL / STOCK_INSUFFICIENT 错误提示 → 共创提议提交/投票/评论/分享卡。
  */
@@ -13,7 +16,31 @@ test.describe.configure({ mode: 'serial' });
 const API_BASE =
   process.env.T12_E2E_API_TARGET ?? `http://127.0.0.1:${process.env.T12_E2E_API_PORT ?? 18086}`;
 
-const MERCHANT_ID = '01MAF23T2K52EE2575WNPDN5QX';
+function resolveMerchantId(): string {
+  const override = process.env.T12_E2E_MERCHANT_ID?.trim();
+  if (override) {
+    return override;
+  }
+  const candidates = [
+    path.resolve(process.cwd(), 'apps/miniapp/e2e/.merchant-id'),
+    path.resolve(process.cwd(), '.merchant-id'),
+  ];
+  for (const file of candidates) {
+    try {
+      const value = readFileSync(file, 'utf8').trim();
+      if (value) {
+        return value;
+      }
+    } catch {
+      // 尝试下一个候选路径
+    }
+  }
+  throw new Error(
+    '未找到 TEST_MERCHANT 商户 ID：请通过 Playwright globalSetup 运行（自动查询并写入 apps/miniapp/e2e/.merchant-id），或设置 T12_E2E_MERCHANT_ID',
+  );
+}
+
+const MERCHANT_ID = resolveMerchantId();
 const MAIN_SESSION_ID = '01JT12MAINSESS000000000000';
 const CHANGE_SESSION_ID = '01JT12CHGSESS0000000000000';
 const MAIN_SLOT_ID = '01JT12SLOTMAIN100000000000';

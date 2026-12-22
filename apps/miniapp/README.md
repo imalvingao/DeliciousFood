@@ -168,7 +168,7 @@ T23 验收套件位于远程分支 `feat/i74-101-acceptance-tests` 的 `e2e/`；
 
 仓库根目录 `playwright.config.ts` + `apps/miniapp/e2e/` 提供真实 Chromium（`channel: 'chromium'` 新 headless 模式）+ 真实 Go API + MySQL 隔离库 + `dist/h5` 静态构建的端到端测试：
 
-- `e2e/global-setup.mjs`：导入 `t12-customer-flow.sql`，启动 Go API（`T12_E2E_API_BIN` 指定已编译二进制，否则 `go run ./cmd/api`），启动 `e2e/serve-h5.mjs` 托管 `dist/h5` 并将 `/api/*` 代理到 API；测试结束后按进程组终止本次启动的精确子进程。
+- `e2e/global-setup.mjs`：导入 `t12-customer-flow.sql`，用 `T12_E2E_MYSQL_BIN` 查询 `SELECT id FROM merchant WHERE name='TEST_MERCHANT' ORDER BY created_at ASC LIMIT 1` 取得当前种子商户 ID 并写入 `e2e/.merchant-id` 供 spec 读取（`seed --test` 每次生成新 ULID，不硬编码；可用 `T12_E2E_MERCHANT_ID` 显式覆盖，文件已加入 `.gitignore` 并在测试结束清理），启动 Go API（`T12_E2E_API_BIN` 指定已编译二进制，否则 `go run ./cmd/api`），启动 `e2e/serve-h5.mjs` 托管 `dist/h5` 并将 `/api/*` 代理到 API；测试结束后按进程组终止本次启动的精确子进程。
 - `e2e/serve-h5.mjs`：静态文件服务 + SPA fallback（无扩展名的 GET/HEAD 回退 `index.html`）+ `/api` 代理。
 - `e2e/t12-customer-flow.spec.ts`（5 条串行用例）：
   1. 分享卡落地未登录浏览商户主页、登录引导、登录后关注/分享、进入预约页并验证售罄/满时段禁用；
@@ -177,16 +177,33 @@ T23 验收套件位于远程分支 `feat/i74-101-acceptance-tests` 的 `e2e/`；
   4. 下单错误提示：API 抢占时段后前端提交展示 `SLOT_FULL`；API 抢占库存后前端提交展示 `STOCK_INSUFFICIENT`；
   5. 共创提议：提交提议、投票、评论并展示计数/进度。
 
-执行前置：已构建 `apps/miniapp/dist/h5`、MySQL 可连通且 `deliciousfood_t12_test` 已迁移并写入 `TEST_MERCHANT`/`TEST_customer` 夹具（`global-setup.mjs` 会导入 T12 夹具），并确保 MySQL `tmpdir` 目录存在。
+执行前置：
+
+1. 已按上节「T12 顾客端集成测试环境」完成隔离库建库、`migrate up`、`seed --test`（生成 `TEST_MERCHANT` 与商户管理员 `TEST_merchant_owner`）及 `test-customer.sql`（生成 `TEST_customer`）；`global-setup.mjs` 每次运行会重新导入 `t12-customer-flow.sql`，但不会创建 `TEST_MERCHANT`/`TEST_customer` 账号。
+2. E2E 默认测试账号与口令要求：
+   - 商户：`T12_MERCHANT_USERNAME` 默认 `TEST_merchant_owner`，`T12_MERCHANT_PASSWORD` 默认 `TEST_Merchant#Passw0rd`（需与迁移后 `seed --test` 使用的 `SEED_MERCHANT_ADMIN_PASSWORD` 一致，可按需用环境变量覆盖两者）；
+   - 顾客：`T12_CUSTOMER_USERNAME` 默认 `TEST_customer`，`T12_CUSTOMER_PASSWORD` 默认 `TEST_Customer#Passw0rd`（由 `test-customer.sql` 创建，可通过同名环境变量覆盖）。
+3. 已构建 `apps/miniapp/dist/h5`、MySQL 可连通且 `deliciousfood_t12_test` 已迁移；确保 MySQL `tmpdir` 目录存在；`T12_E2E_MYSQL_BIN` 指向可用的 `mysql` 客户端。
+
+全新隔离库可直接按以下顺序执行（所有数据均为 `TEST_` 前缀、仅用于隔离库）：
 
 ```bash
+MYSQL="$HOME/.local/share/toolchains/mysql80/mysql-8.0.40-macos14-arm64/bin/mysql"
+export DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:13306)/deliciousfood_t12_test?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true'
+
+$MYSQL -h127.0.0.1 -P13306 -uroot -e "CREATE DATABASE IF NOT EXISTS deliciousfood_t12_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+  GRANT ALL PRIVILEGES ON deliciousfood_t12_test.* TO 'deliciousfood'@'%'; FLUSH PRIVILEGES;"
+(cd services/api && go run ./cmd/migrate up)
+(cd services/api && SEED_PLATFORM_ADMIN_PASSWORD='TEST_PlatformAdmin#Passw0rd' SEED_MERCHANT_ADMIN_PASSWORD='TEST_Merchant#Passw0rd' go run ./cmd/seed --test)
+$MYSQL -h127.0.0.1 -P13306 -uroot --default-character-set=utf8mb4 deliciousfood_t12_test < apps/miniapp/tests/integration/fixtures/test-customer.sql
+
 pnpm --filter miniapp build:h5
 T12_E2E_API_BIN=/path/to/df-api \
-T12_E2E_MYSQL_BIN="$HOME/.local/share/toolchains/mysql80/mysql-8.0.40-macos14-arm64/bin/mysql" \
+T12_E2E_MYSQL_BIN="$MYSQL" \
 pnpm exec playwright test
 ```
 
-可用环境变量：`T12_E2E_DATABASE_URL`、`T12_E2E_DB_HOST`、`T12_E2E_DB_PORT`、`T12_E2E_DB_USER`、`T12_E2E_DB_PASSWORD`、`T12_E2E_DB_NAME`、`T12_E2E_MYSQL_BIN`、`T12_E2E_API_BIN`、`T12_E2E_API_PORT`（默认 18086）、`T12_E2E_WEB_PORT`（默认 4173）、`T12_E2E_BASE_URL`、`T12_E2E_SKIP_FIXTURE=1`。未安装 chromium-headless-shell 时配置已改用完整 Chromium（需先执行 `pnpm exec playwright install chromium`）。
+可用环境变量：`T12_E2E_DATABASE_URL`、`T12_E2E_DB_HOST`、`T12_E2E_DB_PORT`、`T12_E2E_DB_USER`、`T12_E2E_DB_PASSWORD`、`T12_E2E_DB_NAME`、`T12_E2E_MYSQL_BIN`、`T12_E2E_API_BIN`、`T12_E2E_API_PORT`（默认 18086）、`T12_E2E_WEB_PORT`（默认 4173）、`T12_E2E_BASE_URL`、`T12_E2E_MERCHANT_ID`（覆盖自动解析的 `TEST_MERCHANT` ID）、`T12_MERCHANT_USERNAME/PASSWORD`、`T12_CUSTOMER_USERNAME/PASSWORD`、`T12_E2E_SKIP_FIXTURE=1`。未安装 chromium-headless-shell 时配置已改用完整 Chromium（需先执行 `pnpm exec playwright install chromium`）。
 
 ## 已知限制与上游缺口
 
