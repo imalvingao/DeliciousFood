@@ -1,63 +1,123 @@
-import { useMemo } from 'react';
-import { Button, Layout, Menu, Space, Tag, Typography, type MenuProps } from 'antd';
+// 受保护布局：会话恢复中/未登录/异常处理 + 按角色过滤菜单 + 顶栏用户信息与退出登录。
+
+import { useMemo, useState } from 'react';
+import { Button, Card, Layout, Menu, Space, Spin, Tag, Typography, type MenuProps } from 'antd';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { clearAdminToken, isAdminAuthenticated } from '@/lib/auth';
+import ApiErrorAlert from '@/components/ApiErrorAlert';
+import { useAuth } from '@/lib/auth-context';
+import { ROLE_LABELS } from '@/lib/permissions';
 import { resolveProductName } from '@/lib/product';
-import { LOGIN_PATH, findAdminRoute, groupAdminRoutes } from '@/router/routes';
+import { filterRoutesByRoles } from '@/lib/permissions';
+import { ADMIN_ROUTES, LOGIN_PATH, findAdminRoute, groupAdminRoutes } from '@/router/routes';
 
 const { Header, Sider, Content } = Layout;
 
-/**
- * 受保护布局骨架（T03）：
- * - 未登录（无令牌）访问任意受保护路由时重定向到 /login，并记录来源路径；
- * - 左侧菜单由架构 §8.2 路由清单分组生成；
- * - 菜单/按钮按 role_grant 权限隐藏由后续认证任务接入（服务端仍会校验权限）。
- */
 export default function ProtectedLayout() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { status, me, roles, error, reload, logout } = useAuth();
+  const [loggingOut, setLoggingOut] = useState(false);
   const productName = resolveProductName(import.meta.env.VITE_PRODUCT_NAME);
-  const authenticated = isAdminAuthenticated();
+
+  const accessibleRoutes = useMemo(() => filterRoutesByRoles(ADMIN_ROUTES, roles), [roles]);
 
   const menuItems = useMemo<MenuProps['items']>(
     () =>
-      groupAdminRoutes().map((group) => ({
+      groupAdminRoutes(accessibleRoutes).map((group) => ({
         type: 'group' as const,
         key: `group:${group.title}`,
         label: group.title,
         children: group.routes.map((route) => ({
           key: route.path,
-          label: route.label,
+          label: <span data-testid={`nav-${route.path.slice(1)}`}>{route.label}</span>,
         })),
       })),
-    [],
+    [accessibleRoutes],
   );
 
-  if (!authenticated) {
+  if (status === 'checking') {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 12,
+        }}
+      >
+        <Spin size="large" />
+        <Typography.Text type="secondary">正在恢复登录态…</Typography.Text>
+      </div>
+    );
+  }
+
+  if (status === 'unauthenticated') {
     return <Navigate to={LOGIN_PATH} replace state={{ from: location.pathname }} />;
+  }
+
+  if (status === 'error') {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+        <Card style={{ width: 560, maxWidth: '100%' }}>
+          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+            <Typography.Title level={4} style={{ margin: 0 }}>
+              无法恢复登录态
+            </Typography.Title>
+            <ApiErrorAlert error={error} />
+            <Space>
+              <Button type="primary" onClick={() => void reload()}>
+                重试
+              </Button>
+              <Button
+                onClick={() => {
+                  void logout().then(() => navigate(LOGIN_PATH, { replace: true }));
+                }}
+              >
+                重新登录
+              </Button>
+            </Space>
+          </Space>
+        </Card>
+      </div>
+    );
   }
 
   const currentRoute = findAdminRoute(location.pathname);
   const selectedKeys = [currentRoute?.path ?? location.pathname];
+  const nickname = me?.user.nickname?.trim();
+  const userLabel = nickname || me?.user.id || '未知用户';
 
-  const handleLogout = () => {
-    clearAdminToken();
-    navigate(LOGIN_PATH, { replace: true });
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logout();
+      navigate(LOGIN_PATH, { replace: true });
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Sider width={232} theme="light" style={{ borderRight: '1px solid #f0f0f0' }}>
+    <Layout data-testid="admin-layout" style={{ minHeight: '100vh' }}>
+      <Sider width={240} theme="light" style={{ borderRight: '1px solid #f0f0f0' }}>
         <div style={{ padding: '16px 20px', fontSize: 16, fontWeight: 600 }}>
           {productName} · 运营后台
         </div>
-        <Menu
-          mode="inline"
-          selectedKeys={selectedKeys}
-          items={menuItems}
-          onClick={({ key }) => navigate(key)}
-          style={{ borderInlineEnd: 'none' }}
-        />
+        {menuItems && menuItems.length > 0 ? (
+          <Menu
+            mode="inline"
+            selectedKeys={selectedKeys}
+            items={menuItems}
+            onClick={({ key }) => navigate(key)}
+            style={{ borderInlineEnd: 'none' }}
+          />
+        ) : (
+          <div style={{ padding: '0 20px' }}>
+            <Typography.Text type="secondary">当前账号没有可用的后台菜单</Typography.Text>
+          </div>
+        )}
       </Sider>
       <Layout>
         <Header
@@ -72,11 +132,19 @@ export default function ProtectedLayout() {
         >
           <Space>
             <Typography.Text strong>{currentRoute?.label ?? '运营后台'}</Typography.Text>
-            <Tag>路由骨架</Tag>
           </Space>
-          <Space>
-            <Typography.Text type="secondary">占位登录（待 T06 接入真实认证）</Typography.Text>
-            <Button onClick={handleLogout}>退出登录</Button>
+          <Space size="middle">
+            <Space size={4}>
+              <Typography.Text>{userLabel}</Typography.Text>
+              {roles.map((role) => (
+                <Tag key={role} color={role === 'platform_admin' ? 'blue' : 'default'}>
+                  {ROLE_LABELS[role] ?? role}
+                </Tag>
+              ))}
+            </Space>
+            <Button onClick={() => void handleLogout()} loading={loggingOut}>
+              退出登录
+            </Button>
           </Space>
         </Header>
         <Content style={{ padding: 24 }}>

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BACKOFFICE_ROLES, ROLE_PLATFORM_ADMIN } from '@/lib/permissions';
 import {
   ADMIN_ROUTES,
   DEFAULT_AUTHENTICATED_PATH,
@@ -85,5 +86,16 @@ describe('admin-web 路由清单', () => {
       }
     }
     expect(new Set(groups.map((group) => group.title)).size).toBe(groups.length);
+  });
+
+  it('每条路由声明角色权限：总览允许后台角色，其余管理路由仅平台管理员', () => {
+    for (const route of ADMIN_ROUTES) {
+      expect(route.roles.length).toBeGreaterThan(0);
+      if (route.path === '/dashboard') {
+        expect(route.roles).toEqual([...BACKOFFICE_ROLES]);
+      } else {
+        expect(route.roles).toEqual([ROLE_PLATFORM_ADMIN]);
+      }
+    }
   });
 });

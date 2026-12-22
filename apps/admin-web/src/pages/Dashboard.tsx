@@ -71,22 +71,27 @@ export default function DashboardPage() {
           {productName} · 运营总览
         </Title>
         <Paragraph type="secondary">
-          运营管理后台运行骨架（T03）。所有接口请求统一经 packages/api-client 发出，错误按 ApiError.code 统一映射为中文提示。
+          运营管理后台。所有接口请求统一经 packages/api-client 发出，错误按 ApiError.code 统一映射为中文提示。
         </Paragraph>
       </div>
 
       <Alert
         type="info"
         showIcon
-        message="当前为 T03 工程脚手架"
-        description="路由骨架已按架构 §8.2 预置 20 个业务页面；登录与功能开关、商户、账单等业务页面由后续任务交付。"
+        message="运营后台已接入登录与权限路由"
+        description="已交付城市、商户、代理、角色授权、用户、功能开关（历史/回滚/紧急关闭/白名单）与审计日志页面；其余页面按后续任务逐步补齐。"
       />
 
       <Row gutter={[16, 16]}>
         <Col xs={24} md={8}>
           <Card>
-            <Statistic title="首期 SaaS 日费（元/有效营业日）" value={formatFenAsYuan(SAAS_DAY_FEE_FEN)} precision={2} />
-            <Text type="secondary">fee_type=saas_day_fee；仅有效营业日计费</Text>
+            <Statistic
+              title="首期 SaaS 日费"
+              value={formatFenAsYuan(SAAS_DAY_FEE_FEN)}
+              precision={2}
+              suffix="元 / 有效营业日"
+            />
+            <Text type="secondary">fee_type=saas_day_fee；仅有效营业日计费（660 分 = 6.60 元）</Text>
           </Card>
         </Col>
         <Col xs={24} md={8}>

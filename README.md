@@ -241,14 +241,14 @@ pnpm build              # admin-web dist + miniapp weapp + miniapp h5
 
 ### 6.3 apps/admin-web（React 18 + TS + Vite 6 + AntD 5 + React Router 6 + TanStack Query 5）
 
-- 路由骨架（`src/router/routes.ts`，依据架构 §8.2 共 20 条受保护路由）：
-  `/dashboard`（运营总览，调用 `/healthz` 与 `/readyz`）、`/cities`、`/merchants`、`/agents`、`/role-grants`、`/users`、`/feature-flags`、`/moderation`、`/reconcile`、`/templates`、`/training`、`/tickets`、`/bills`、`/tariffs`、`/agent-ledger`、`/knowledge`、`/ai-advice`、`/distribution-tasks`、`/audit-logs`、`/analytics`；另有 `/login` 登录占位页（`src/pages/Login.tsx`）。根路径与未匹配路径重定向到 `/dashboard`。
-- 受保护布局：`src/layouts/ProtectedLayout.tsx` —— 未登录（`localStorage` 键 `df_admin_token` 无令牌）访问受保护路由时重定向 `/login` 并记录来源；左侧菜单按路由分组生成；顶栏提供退出登录。菜单/按钮按 `role_grant` 隐藏为后续任务接入（服务端仍校验）。
-- 占位登录：提交后写入占位令牌并跳转，不校验账号密码、不调用真实认证接口；真实登录（`POST /v1/auth/login`，provider=password）由 T06 接入后替换。
-- API 访问层：`src/lib/api.ts`（`api` 单例、`API_BASE_URL`、`fetchHealth()`、`fetchReadyz()`）；令牌存取 `src/lib/auth.ts`（`createAuthStore`、`getAdminToken`、`setAdminToken`、`clearAdminToken`、`isAdminAuthenticated`）；页面内禁止直接 `fetch` 与硬编码接口路径（`src/lib/no-raw-fetch.test.ts` 静态检查）。
+- 路由清单（`src/router/routes.ts`，依据架构 §8.2 共 20 条受保护路由）：
+  `/dashboard`（运营总览，调用 `/healthz` 与 `/readyz`）、`/cities`、`/merchants`、`/agents`、`/role-grants`、`/users`、`/feature-flags`、`/moderation`、`/reconcile`、`/templates`、`/training`、`/tickets`、`/bills`、`/tariffs`、`/agent-ledger`、`/knowledge`、`/ai-advice`、`/distribution-tasks`、`/audit-logs`、`/analytics`；另有 `/login` 登录页。根路径与未匹配路径重定向到 `/dashboard`（未登录时再转 `/login`）。
+- T07 已交付真实登录/会话保持与权限路由：`POST /v1/auth/login`（provider=password）→ 令牌写入 `localStorage`（`df_admin_token`）→ `GET /v1/auth/me` 恢复用户/角色/商户上下文；退出调用 `POST /v1/auth/logout` 并清令牌。`/dashboard` 对所有后台角色（platform_admin / city_operator / city_agent / merchant_owner / merchant_staff）可见，其余 19 条管理路由仅 `platform_admin`；`ProtectedLayout` 按角色过滤菜单，`RequireRouteAccess` 对无权路由渲染 403 `FORBIDDEN` 页面且不发起受保护请求。
+- T07 业务页面：城市、商户（含绑定代理/转移城市）、代理（含城市授权/收回）、角色授权、用户（冻结/解冻/授予角色）、功能开关（列表/按作用域编辑/切换确认与原因/killed 紧急关闭/版本历史与回滚/试点白名单）、审计日志（查询与详情）；其余 12 条路由保持占位页。
+- API 访问层：`src/lib/api.ts` 集中封装认证与后台接口（`api` 单例、`API_BASE_URL`、`fetchHealth()`、`fetchReadyz()` 等）；`src/lib/errors.ts` 统一映射 `FEATURE_DISABLED` / `WHITELIST_REQUIRED` / `FORBIDDEN` 等错误码提示；令牌存取见 `src/lib/auth.ts`；页面内禁止直接 `fetch` 与硬编码接口路径（`src/lib/no-raw-fetch.test.ts` 静态检查）。
 - 环境变量（`apps/admin-web/.env.example`）：`VITE_PRODUCT_NAME`、`VITE_API_BASE_URL`（默认 `/api`）、`VITE_API_PROXY_TARGET`（devServer `/api` 代理目标，默认 `http://localhost:8080`）。
-- 测试：`pnpm --filter admin-web test`（Vitest，node 环境；覆盖 product 工具、路由清单、令牌存储、api 客户端错误映射/鉴权头、禁止页面直连 fetch）。
-- 页面交付状态：T03 仅交付工程脚手架、路由骨架与占位页；完整业务页面由后续任务按架构 §8.2 / §11 交付。
+- 测试：`pnpm --filter admin-web test`（Vitest 单元 + jsdom 组件/路由集成，API mock 隔离）；真实后端集成测试 `pnpm --filter admin-web test:integration`（需先启动本地 API 并注入 `VITE_API_BASE_URL` 与 `E2E_*` 凭据，步骤见 `apps/admin-web/README.md`）。
+- 详细页面说明、权限矩阵、测试与已知限制见 `apps/admin-web/README.md`。
 
 ### 6.4 工程检查
 
@@ -297,6 +297,6 @@ pnpm build              # admin-web dist + miniapp weapp + miniapp h5
 | `openapi.yaml` + `openapi.gen.go` + 中间件 | T02 已补齐 169 路径 / 206 操作契约骨架、oapi-codegen 流水线、统一错误/认证/幂等/分页/校验中间件；除 `/healthz`、`/readyz` 外处理器统一返回 501 `NOT_IMPLEMENTED` | 各业务任务按 OpenAPI 契约替换占位实现；T05/T06 接入鉴权与令牌解析、幂等持久化存储 |
 | `packages/api-client` | 统一客户端、错误映射、健康检查方法；类型来自 T02 完整契约 `schema.d.ts`（169 路径 / 206 操作） | 各业务任务在 `src/client.ts` 按模块补充类型化方法 |
 | `apps/miniapp` | T03 工程脚手架：16 个路由的占位页；首页经 api-client 调用 `/healthz`；weapp/h5 均可构建 | 业务页面与登录流程按任务补齐；weapp 真机/开发者工具联调需外部环境 |
-| `apps/admin-web` | T03 工程脚手架：占位登录 + 受保护布局 + 20 条业务路由骨架；`/dashboard` 经 api-client 调用 `/healthz`、`/readyz` | 真实认证（T06+）、`role_grant` 菜单/按钮权限与业务页面 |
+| `apps/admin-web` | T03 工程脚手架 + T07 真实登录/会话保持、权限菜单/路由、城市/商户/代理/角色授权/用户/功能开关/审计日志页面；`/dashboard` 经 api-client 调用 `/healthz`、`/readyz` | 其余 12 条业务路由页面按任务补齐；后端 `FeatureFlag` DTO 补充 `killed` 字段后可在列表直接展示 killed 状态 |
 | 微信小程序真机运行 | 已验证 weapp 产物包含 openapi-fetch 构建期 polyfill 替换；真机/微信开发者工具运行需外部环境 | 有开发者工具环境时做真机连通性验收 |
 | `infra/docker-compose.prod.yml`、Dockerfile、备份脚本 | 未包含（T01 范围仅 dev 依赖） | 部署任务（T22） |

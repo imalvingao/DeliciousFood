@@ -1,23 +1,23 @@
+// 运营后台登录页：账号密码登录（POST /v1/auth/login provider=password），成功后经 /v1/auth/me 恢复角色上下文。
+
 import { useState } from 'react';
-import { Alert, Button, Card, Form, Input, Typography } from 'antd';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { setAdminToken } from '@/lib/auth';
+import { App, Button, Card, Form, Input, Typography } from 'antd';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import ApiErrorAlert from '@/components/ApiErrorAlert';
+import { useAuth } from '@/lib/auth-context';
 import { resolveProductName } from '@/lib/product';
 import { DEFAULT_AUTHENTICATED_PATH, LOGIN_PATH } from '@/router/routes';
 
 const { Title, Paragraph, Text } = Typography;
 
 interface LoginFormValues {
-  username?: string;
-  password?: string;
+  username: string;
+  password: string;
 }
 
 interface LoginLocationState {
   from?: string;
 }
-
-/** 占位登录令牌（非真实凭据；真实登录由 T06 认证接口接入后替换）。 */
-const PLACEHOLDER_ADMIN_TOKEN = 'placeholder-admin-token';
 
 function resolveRedirectTarget(state: LoginLocationState | null): string {
   const from = state?.from;
@@ -27,22 +27,32 @@ function resolveRedirectTarget(state: LoginLocationState | null): string {
   return DEFAULT_AUTHENTICATED_PATH;
 }
 
-/**
- * 管理后台登录页占位（T03）。
- * 不发起真实认证请求：提交后写入占位令牌并跳转到目标页面；
- * 真实账号密码登录（POST /v1/auth/login provider=password）由 T06 接入。
- */
 export default function LoginPage() {
+  const { message } = App.useApp();
+  const { status, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const productName = resolveProductName(import.meta.env.VITE_PRODUCT_NAME);
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<unknown>(undefined);
+  const redirectTarget = resolveRedirectTarget(location.state as LoginLocationState | null);
 
-  const handleFinish = (_values: LoginFormValues) => {
+  if (status === 'authenticated') {
+    return <Navigate to={redirectTarget} replace />;
+  }
+
+  const handleFinish = async (values: LoginFormValues) => {
     setSubmitting(true);
-    setAdminToken(PLACEHOLDER_ADMIN_TOKEN);
-    setSubmitting(false);
-    navigate(resolveRedirectTarget(location.state as LoginLocationState | null), { replace: true });
+    setError(undefined);
+    try {
+      await login(values.username.trim(), values.password);
+      message.success('登录成功');
+      navigate(redirectTarget, { replace: true });
+    } catch (err) {
+      setError(err);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -55,36 +65,45 @@ export default function LoginPage() {
         padding: 24,
       }}
     >
-      <Card style={{ width: 400, maxWidth: '100%' }}>
+      <Card style={{ width: 420, maxWidth: '100%' }}>
         <Title level={3} style={{ marginTop: 0 }}>
           {productName} · 运营后台
         </Title>
-        <Paragraph type="secondary">登录页占位（T03 骨架），真实认证由后续任务接入。</Paragraph>
-        <Alert
-          type="info"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message="占位登录"
-          description="点击“进入运营后台”将写入占位令牌并进入受保护布局，不会校验账号密码。"
-        />
+        <Paragraph type="secondary">请使用平台运营账号或已授权账号登录。</Paragraph>
+        <Paragraph type="secondary" style={{ marginBottom: 16 }}>
+          首期 SaaS 日费 6.60 元 / 有效营业日（fee_type=saas_day_fee）。
+        </Paragraph>
+        {error ? <ApiErrorAlert error={error} style={{ marginBottom: 16 }} /> : null}
         <Form<LoginFormValues>
+          name="loginForm"
           layout="vertical"
-          onFinish={handleFinish}
-          initialValues={{ username: 'admin' }}
+          onFinish={(values) => void handleFinish(values)}
+          initialValues={{ username: '' }}
           requiredMark={false}
         >
-          <Form.Item label="账号" name="username">
-            <Input autoComplete="username" placeholder="平台管理员账号" />
+          <Form.Item
+            label="账号"
+            name="username"
+            rules={[
+              { required: true, message: '请输入账号' },
+              { whitespace: true, message: '账号不能为空' },
+            ]}
+          >
+            <Input autoComplete="username" placeholder="请输入账号" />
           </Form.Item>
-          <Form.Item label="密码" name="password">
-            <Input.Password autoComplete="current-password" placeholder="占位阶段无需填写" />
+          <Form.Item
+            label="密码"
+            name="password"
+            rules={[{ required: true, message: '请输入密码' }]}
+          >
+            <Input.Password autoComplete="current-password" placeholder="请输入密码" />
           </Form.Item>
           <Button type="primary" htmlType="submit" block loading={submitting}>
-            进入运营后台
+            登录
           </Button>
         </Form>
         <Paragraph type="secondary" style={{ marginTop: 16, marginBottom: 0 }}>
-          <Text type="secondary">真实登录接口：POST /v1/auth/login（provider=password），令牌经 api-client 自动附加 Authorization。</Text>
+          <Text type="secondary">登录令牌仅用于当前浏览器会话保持，所有请求经 packages/api-client 自动附加 Authorization。</Text>
         </Paragraph>
       </Card>
     </main>
