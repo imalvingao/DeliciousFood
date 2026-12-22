@@ -54,9 +54,9 @@ T14 起 transfer-city 以“审批记录 + 审计 + 快照”实现（无独立�
 
 ## 5. 种子数据（`cmd/seed`）
 
-生产种子（默认）：1 平台（名称取配置项 `PRODUCT_NAME`，当前占位“夜宵共创”）、1 城市（`SEED_CITY_CODE`，默认 `CITY001`）、1 商户（老板为商户管理员用户）、`platform_admin` 与 `merchant_owner` 授权各 1、`user_identity(provider=password)`、首期功能开关（`city_agent.enabled=false`、`channel.external=false`、`city_official_account.enabled=false`、`agent_revenue.enabled=false`、`pilot.whitelist_only=true`、`billing.saas_fee=true`）；不创建任何 agent。
+生产种子（默认）：1 平台（名称取配置项 `PRODUCT_NAME`，当前占位“夜宵共创”）、1 城市（`SEED_CITY_CODE`，默认 `CITY001`）、1 商户（老板为商户管理员用户）、`platform_admin` 与 `merchant_owner` 授权各 1、`user_identity(provider=password)`、首期功能开关（`city_agent.enabled=false`、`channel.external=false`、`city_official_account.enabled=false`、`agent_revenue.enabled=false`、`pilot.whitelist_only=true`、`billing.saas_fee=true`）、1 条 `tariff_version`（`fee_type=saas_day_fee`、`version=1`、`amount_fen=660`、`ratio_bp=0`、`status=active`）、2 条 `pilot_whitelist`（首期城市与首期商户各 1 条 `active/enabled`，不预置 user 级）；不创建任何 agent。首次执行共新建 18 条记录，重复执行按自然键幂等（新建 0 / 已存在 18）。
 
-测试种子（`--env=test` / `SEED_MODE=test`）：仅创建 `TEST_CITY`、`TEST_MERCHANT`（`TEST_` 前缀），不写生产种子。
+测试种子（`--env=test` / `SEED_MODE=test`）：仅创建 `TEST_CITY`、`TEST_MERCHANT`（`TEST_` 前缀，共 9 条），不写生产种子，不创建首期开关/费率/白名单。
 
 管理员初始密码经 `SEED_PLATFORM_ADMIN_PASSWORD` / `SEED_MERCHANT_ADMIN_PASSWORD` 注入，仅存 bcrypt（cost 12）摘要；留空时拒绝创建身份，不打印明文。
 

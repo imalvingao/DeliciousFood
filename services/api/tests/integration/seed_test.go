@@ -43,7 +43,8 @@ func countRows(t *testing.T, gdb *gorm.DB, table string, where string, args ...a
 }
 
 // TestSeedProdIdempotentAndExactCounts 验证生产种子幂等（重复执行结果一致）且恰为：
-// 1 平台 1 城市 1 商户 0 代理 1 平台管理员 1 商户管理员 + 6 首期开关。
+// 1 平台 1 城市 1 商户 0 代理 1 平台管理员 1 商户管理员 + 6 首期开关
+// + 1 条首期费率（660 分/有效营业日） + 2 条试点白名单（城市/商户）。
 func TestSeedProdIdempotentAndExactCounts(t *testing.T) {
 	resetSchema(t)
 	gdb := openDB(t)
@@ -60,7 +61,8 @@ func TestSeedProdIdempotentAndExactCounts(t *testing.T) {
 	wantCreated := map[string]int{
 		seed.EntityPlatform: 1, seed.EntityCity: 1, seed.EntityMerchant: 1,
 		seed.EntityUser: 2, seed.EntityUserIdentity: 2, seed.EntityRoleGrant: 2,
-		seed.EntityFeatureFlag: 6, seed.EntityAgent: 0,
+		seed.EntityFeatureFlag: 6, seed.EntityTariffVersion: 1, seed.EntityPilotWhitelist: 2,
+		seed.EntityAgent: 0,
 	}
 	for entity, want := range wantCreated {
 		got := first.Entities[entity].Created
@@ -71,8 +73,8 @@ func TestSeedProdIdempotentAndExactCounts(t *testing.T) {
 			t.Errorf("首次 seed 实体 %s 已存在 = %d，期望 0", entity, first.Entities[entity].Existing)
 		}
 	}
-	if first.CreatedTotal() != 15 {
-		t.Fatalf("首次 seed 新建总数 = %d，期望 15", first.CreatedTotal())
+	if first.CreatedTotal() != 18 {
+		t.Fatalf("首次 seed 新建总数 = %d，期望 18", first.CreatedTotal())
 	}
 	if !first.AuditWritten {
 		t.Fatalf("首次 seed 应写入审计日志")
@@ -219,6 +221,45 @@ func TestSeedProdIdempotentAndExactCounts(t *testing.T) {
 		t.Fatalf("首期开关默认值不符合已确认口径: %+v", flags)
 	}
 
+	// 首期费率：恰 1 条 active v1 saas_day_fee 660 分，归属生产平台。
+	if countRows(t, gdb, "tariff_version", "") != 1 {
+		t.Fatalf("生产种子应恰有 1 条 tariff_version，实际 %d", countRows(t, gdb, "tariff_version", ""))
+	}
+	var tPlatformID, tFeeType, tStatus string
+	var tVersion, tAmount, tRatioBp int
+	var tEffectiveFrom string
+	var tEffectiveTo *string
+	if err := gdb.Raw(
+		"SELECT platform_id, fee_type, version, amount_fen, ratio_bp, DATE_FORMAT(effective_from, '%Y-%m-%d %H:%i:%s'), DATE_FORMAT(effective_to, '%Y-%m-%d %H:%i:%s'), status FROM tariff_version",
+	).Row().Scan(&tPlatformID, &tFeeType, &tVersion, &tAmount, &tRatioBp, &tEffectiveFrom, &tEffectiveTo, &tStatus); err != nil {
+		t.Fatalf("读取 tariff_version 失败: %v", err)
+	}
+	if tPlatformID != first.PlatformID || tFeeType != seed.FeeTypeSaaSDayFee || tVersion != seed.DefaultTariffVersion ||
+		tAmount != seed.DefaultSaaSDayFeeFen || tRatioBp != 0 || tStatus != "active" || tEffectiveTo != nil {
+		t.Fatalf("tariff_version = (platform=%s,%q,v%d,%d分,bp=%d,%s,to=%v,%q)，期望首期活跃 v1 660 分",
+			tPlatformID, tFeeType, tVersion, tAmount, tRatioBp, tEffectiveFrom, tEffectiveTo, tStatus)
+	}
+	if seed.DefaultSaaSDayFeeFen != 660 {
+		t.Fatalf("DefaultSaaSDayFeeFen = %d，期望 660（6.6 元/有效营业日）", seed.DefaultSaaSDayFeeFen)
+	}
+	if tEffectiveFrom != "2026-06-01 02:00:00" {
+		t.Fatalf("tariff_version.effective_from = %q，期望种子时间 2026-06-01 02:00:00", tEffectiveFrom)
+	}
+
+	// 首期试点白名单：恰 2 条（city + merchant），均为 active/enabled 且不过期。
+	if countRows(t, gdb, "pilot_whitelist", "") != 2 {
+		t.Fatalf("生产种子应恰有 2 条 pilot_whitelist，实际 %d", countRows(t, gdb, "pilot_whitelist", ""))
+	}
+	if countRows(t, gdb, "pilot_whitelist", "scope_type = 'city' AND scope_id = ? AND status = 'active' AND enabled = 1 AND expires_at IS NULL", first.CityID) != 1 {
+		t.Fatalf("缺少首期城市试点白名单条目")
+	}
+	if countRows(t, gdb, "pilot_whitelist", "scope_type = 'merchant' AND scope_id = ? AND status = 'active' AND enabled = 1 AND expires_at IS NULL", first.MerchantID) != 1 {
+		t.Fatalf("缺少首期商户试点白名单条目")
+	}
+	if countRows(t, gdb, "pilot_whitelist", "scope_type = 'user'") != 0 {
+		t.Fatalf("生产种子不应预置用户级白名单")
+	}
+
 	// 首次执行写入 1 条 seed.apply 审计（system）。
 	if countRows(t, gdb, "audit_log", "action = 'seed.apply'") != 1 {
 		t.Fatalf("首次 seed 应写入 1 条 seed.apply 审计")
@@ -243,8 +284,8 @@ func TestSeedProdIdempotentAndExactCounts(t *testing.T) {
 	if second.CreatedTotal() != 0 {
 		t.Fatalf("二次 seed 新建总数 = %d，期望 0", second.CreatedTotal())
 	}
-	if second.ExistingTotal() != 15 {
-		t.Fatalf("二次 seed 已存在总数 = %d，期望 15", second.ExistingTotal())
+	if second.ExistingTotal() != 18 {
+		t.Fatalf("二次 seed 已存在总数 = %d，期望 18", second.ExistingTotal())
 	}
 	if second.AuditWritten {
 		t.Fatalf("二次 seed 无新建时不应写审计")
@@ -252,7 +293,7 @@ func TestSeedProdIdempotentAndExactCounts(t *testing.T) {
 	if second.PlatformID != first.PlatformID || second.CityID != first.CityID || second.MerchantID != first.MerchantID {
 		t.Fatalf("二次 seed 返回的 ID 与首次不一致: %+v vs %+v", second, first)
 	}
-	for _, table := range []string{"platform", "city", "merchant", "user", "user_identity", "role_grant", "feature_flag", "agent"} {
+	for _, table := range []string{"platform", "city", "merchant", "user", "user_identity", "role_grant", "feature_flag", "tariff_version", "pilot_whitelist", "agent"} {
 		var want int64
 		switch table {
 		case "platform", "city", "merchant":
@@ -261,8 +302,10 @@ func TestSeedProdIdempotentAndExactCounts(t *testing.T) {
 			want = 2
 		case "feature_flag":
 			want = 6
-		case "agent":
-			want = 0
+		case "tariff_version":
+			want = 1
+		case "pilot_whitelist":
+			want = 2
 		}
 		if got := countRows(t, gdb, table, ""); got != want {
 			t.Fatalf("二次 seed 后 %s 行数 = %d，期望 %d", table, got, want)
@@ -288,7 +331,7 @@ func TestSeedMissingPasswordRollsBack(t *testing.T) {
 		t.Fatalf("错误信息应提示环境变量 %s，实际: %v", seed.EnvMerchantAdminPassword, err)
 	}
 	// 整个事务回滚：平台/城市/用户/身份均不得残留。
-	for _, table := range []string{"platform", "city", "merchant", "user", "user_identity", "role_grant", "feature_flag", "audit_log"} {
+	for _, table := range []string{"platform", "city", "merchant", "user", "user_identity", "role_grant", "feature_flag", "tariff_version", "pilot_whitelist", "audit_log"} {
 		if n := countRows(t, gdb, table, ""); n != 0 {
 			t.Fatalf("失败后 %s 应回滚为空，实际 %d 行", table, n)
 		}
@@ -340,6 +383,9 @@ func TestSeedTestModeIsolated(t *testing.T) {
 	if testRes.Entities[seed.EntityAgent].Created != 0 {
 		t.Fatalf("测试种子不得创建 agent")
 	}
+	if testRes.Entities[seed.EntityTariffVersion].Created != 0 || testRes.Entities[seed.EntityPilotWhitelist].Created != 0 {
+		t.Fatalf("测试种子不得创建 tariff_version / pilot_whitelist")
+	}
 
 	// 生产数据保持原样，且仍恰为 1 条。
 	if countRows(t, gdb, "platform", "name = ?", "夜宵共创") != 1 {
@@ -350,6 +396,9 @@ func TestSeedTestModeIsolated(t *testing.T) {
 	}
 	if countRows(t, gdb, "feature_flag", "") != 6 {
 		t.Fatalf("测试种子不应改动生产开关数量")
+	}
+	if countRows(t, gdb, "tariff_version", "") != 1 || countRows(t, gdb, "pilot_whitelist", "") != 2 {
+		t.Fatalf("测试种子不应改动生产费率/白名单数量")
 	}
 	if countRows(t, gdb, "user_identity", "provider = 'password' AND external_subject IN (?, ?)", seed.PlatformAdminUsername, seed.MerchantAdminUsername) != 2 {
 		t.Fatalf("生产管理员身份被破坏")
@@ -402,6 +451,9 @@ func TestSeedTestModeIsolated(t *testing.T) {
 	}
 	if only.Entities[seed.EntityFeatureFlag].Created != 0 {
 		t.Fatalf("测试种子不得创建 feature_flag")
+	}
+	if countRows(t, gdb, "tariff_version", "") != 0 || countRows(t, gdb, "pilot_whitelist", "") != 0 {
+		t.Fatalf("测试种子不得创建 tariff_version / pilot_whitelist")
 	}
 }
 
