@@ -155,7 +155,7 @@ pnpm --filter admin-web test:integration
 - 后端 `FeatureFlag` DTO 暂未返回 `killed` 字段，列表无法直接展示 killed 状态；前端在紧急关闭成功后展示结果提示，并通过版本历史与审计日志追溯。待服务端补充字段后可在列表中直接标记。
 - Playwright 真实浏览器 E2E：T12 顾客端见根目录 `playwright.config.ts` 与 `apps/miniapp/e2e/t12-customer-flow.spec.ts`；T21 admin-web + miniapp H5 冒烟见 `playwright.t21.config.ts`、`e2e/t21/global-setup.mjs`、`apps/admin-web/e2e/t21-admin.spec.ts`、`apps/miniapp/e2e/t21-miniapp.spec.ts`（真实 Go API + worker、隔离库 0009、`TEST_` 账号、`dist` 静态产物，支持 `T21_E2E_AI_PROVIDER=mock|degraded`）。本目录的真实后端集成测试同样在 jsdom 中渲染真实页面并通过真实 HTTP 请求验证。
 - T21 测试基线（合并 T12/T16/T17/T19 后实测）：`pnpm --filter admin-web test` 全量 26 个测试文件 / 210 条用例连续 3 次通过；真实后端集成 `real-backend.integration.tsx` 在 `AI_PROVIDER=mock` 与 `AI_PROVIDER` 留空降级两种模式各 23/23 通过（覆盖 T07/T16/T17/T19/T21）；Playwright T21 冒烟在 mock 与 degraded 两种模式各 5/5 通过（admin-web 3 条 + miniapp 2 条）。重新运行前需按上节重新导入 `t16-billing.sql` 并重启 API/worker。
-- 校验断言稳定性：`DistributionTasksPage.test.tsx` 与 `ModerationPage.test.tsx` 的必填校验错误文案断言使用显式 `waitFor`（10s、50ms 轮询）等待 AntD Form 异步校验结果，避免慢速 CI runner 下默认 1s `findByText` 超时；断言内容与业务校验强度不变。
+- 校验断言稳定性：admin-web 内所有 AntD Form 必填/格式校验错误文案断言统一使用 `src/test/expectValidationText.ts`（显式 `waitFor`，10s 超时、50ms 轮询）等待异步校验结果，覆盖 T17/T19/T21 页面（`DistributionTasksPage`、`ModerationPage`、`AdminPages`、`BillingPages`、`ReconcilePage`、`AiAdvicePage`、`FeatureFlagsPage`、`KnowledgePage`、`OpsPages` 及登录路由测试），避免慢速 CI runner 下默认 1s `findByText` 超时；断言文案与业务校验强度不变。
 
 ### T21 Playwright 真实浏览器冒烟（admin-web + miniapp H5）
 

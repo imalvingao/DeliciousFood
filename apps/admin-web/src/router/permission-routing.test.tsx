@@ -9,6 +9,7 @@ import { ApiError } from 'api-client';
 import { AuthProvider } from '@/lib/auth-context';
 import { ADMIN_TOKEN_STORAGE_KEY } from '@/lib/auth';
 import AppRoutes from '@/router';
+import { expectValidationText } from '@/test/expectValidationText';
 
 const apiMocks = vi.hoisted(() => ({
   API_BASE_URL: '/api',
@@ -214,8 +215,8 @@ describe('admin-web 登录、会话保持与权限路由（组件集成）', () 
     expect(apiMocks.fetchAuthMe).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: '登录' }));
-    expect(await screen.findByText('请输入账号')).toBeTruthy();
-    expect(await screen.findByText('请输入密码')).toBeTruthy();
+    await expectValidationText('请输入账号');
+    await expectValidationText('请输入密码');
     expect(apiMocks.loginWithPassword).not.toHaveBeenCalled();
   });
 

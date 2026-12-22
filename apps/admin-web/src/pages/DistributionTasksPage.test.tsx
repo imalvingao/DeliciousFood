@@ -5,15 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App as AntdApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { ApiError } from 'api-client';
+import { expectValidationText } from '@/test/expectValidationText';
 import DistributionTasksPage from './DistributionTasksPage';
-
-// AntD Form 校验在点击后异步执行；慢速 CI runner 下默认 1s findByText 超时不稳定，显式放宽并轮询。
-async function expectValidationText(text: string) {
-  await waitFor(() => expect(screen.getByText(text)).toBeTruthy(), {
-    timeout: 10_000,
-    interval: 50,
-  });
-}
 
 const apiMocks = vi.hoisted(() => ({
   listAdminDistributionTasks: vi.fn(),

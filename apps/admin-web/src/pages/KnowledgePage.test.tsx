@@ -6,6 +6,7 @@ import { App as AntdApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { ApiError } from 'api-client';
 import KnowledgePage from './KnowledgePage';
+import { expectValidationText } from '@/test/expectValidationText';
 
 const apiMocks = vi.hoisted(() => ({
   listAdminKnowledgeEntries: vi.fn(),
@@ -137,9 +138,9 @@ describe('KnowledgePage 知识条目管理（草稿→审核→发布→归档�
 
     // 必填校验
     fireEvent.click(screen.getByRole('button', { name: '创建条目' }));
-    expect(await screen.findByText('请填写分类')).toBeTruthy();
-    expect(await screen.findByText('请填写标题')).toBeTruthy();
-    expect(await screen.findByText('请填写内容')).toBeTruthy();
+    await expectValidationText('请填写分类');
+    await expectValidationText('请填写标题');
+    await expectValidationText('请填写内容');
     expect(apiMocks.createKnowledgeEntry).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('分类'), { target: { value: ' 经营技巧 ' } });
@@ -173,7 +174,7 @@ describe('KnowledgePage 知识条目管理（草稿→审核→发布→归档�
       target: { value: 'a'.repeat(33) },
     });
     fireEvent.click(screen.getByRole('button', { name: '创建条目' }));
-    expect(await screen.findByText('单个标签长度不能超过 32')).toBeTruthy();
+    await expectValidationText('单个标签长度不能超过 32');
     expect(apiMocks.createKnowledgeEntry).not.toHaveBeenCalled();
   });
 

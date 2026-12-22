@@ -9,6 +9,7 @@ import TemplatesPage from './TemplatesPage';
 import TrainingPage from './TrainingPage';
 import InspectionsPage from './InspectionsPage';
 import TicketsPage from './TicketsPage';
+import { expectValidationText } from '@/test/expectValidationText';
 
 const authState = vi.hoisted(() => ({ roles: ['city_agent'] as string[] }));
 
@@ -227,7 +228,7 @@ describe('城市运营页面交互（T16）', () => {
     // 等待弹窗挂载及 effect 在单城市场景下自动回填 city_id
     await waitFor(() => expect(screen.getByLabelText('商户名称')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: '创建' }));
-    expect(await screen.findByText('请输入商户名称')).toBeTruthy();
+    await expectValidationText('请输入商户名称');
     expect(apiMocks.createAgentLead).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('商户名称'), { target: { value: '新线索商户' } });

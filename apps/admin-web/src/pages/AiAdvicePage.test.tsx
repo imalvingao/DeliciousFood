@@ -6,6 +6,7 @@ import { App as AntdApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { ApiError } from 'api-client';
 import AiAdvicePage from './AiAdvicePage';
+import { expectValidationText } from '@/test/expectValidationText';
 
 const apiMocks = vi.hoisted(() => ({
   fetchAiStatus: vi.fn(),
@@ -225,7 +226,7 @@ describe('AiAdvicePage AI 建议复核（证据窗口 / 降级 / 审批 / 驳回
     fireEvent.click(screen.getByTestId('ai-advice-reject-ai-normal'));
     expect(await screen.findByText('驳回 AI 建议 · ai-normal')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '确认驳回' }));
-    expect(await screen.findByText('请填写驳回理由')).toBeTruthy();
+    await expectValidationText('请填写驳回理由');
     expect(apiMocks.rejectAiAdvice).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('驳回理由'), {

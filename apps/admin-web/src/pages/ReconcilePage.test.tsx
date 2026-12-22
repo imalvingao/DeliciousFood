@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App as AntdApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import ReconcilePage from './ReconcilePage';
+import { expectValidationText } from '@/test/expectValidationText';
 
 const apiMocks = vi.hoisted(() => ({
   listReconcileCases: vi.fn(),
@@ -167,7 +168,7 @@ describe('ReconcilePage 异常对账（类型 / 金额 / 处理 / 筛选）', ()
     expect(await screen.findByText('处理异常对账 · rc-late')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '确认处理' }));
-    expect(await screen.findByText('请填写处理说明（写入审计留痕）')).toBeTruthy();
+    await expectValidationText('请填写处理说明（写入审计留痕）');
     expect(apiMocks.resolveReconcileCase).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByLabelText('已忽略（ignored）'));

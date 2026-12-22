@@ -6,6 +6,7 @@ import { App as AntdApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { ApiError } from 'api-client';
 import FeatureFlagsPage from './FeatureFlagsPage';
+import { expectValidationText } from '@/test/expectValidationText';
 
 const apiMocks = vi.hoisted(() => ({
   listCities: vi.fn(),
@@ -128,7 +129,7 @@ describe('FeatureFlagsPage 功能开关交互（确认 / 原因校验 / 历史�
     const { reasonInput, confirmButton } = await openReasonModal('flag-toggle-city_agent.enabled', '确认');
 
     fireEvent.click(confirmButton);
-    expect(await screen.findByText('请输入变更原因')).toBeTruthy();
+    await expectValidationText('请输入变更原因');
     expect(apiMocks.putFeatureFlag).not.toHaveBeenCalled();
 
     fireEvent.change(reasonInput, { target: { value: '灰度高开启' } });

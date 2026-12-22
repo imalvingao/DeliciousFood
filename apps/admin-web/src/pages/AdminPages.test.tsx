@@ -10,6 +10,7 @@ import AgentsPage from './AgentsPage';
 import RoleGrantsPage from './RoleGrantsPage';
 import UsersPage from './UsersPage';
 import AuditLogsPage from './AuditLogsPage';
+import { expectValidationText } from '@/test/expectValidationText';
 
 const apiMocks = vi.hoisted(() => ({
   listCities: vi.fn(),
@@ -151,8 +152,8 @@ describe('管理后台组织/授权/审计页面交互', () => {
     await waitFor(() => expect((timezoneInput as HTMLInputElement).value).toBe('Asia/Shanghai'));
 
     fireEvent.click(screen.getByRole('button', { name: '创建' }));
-    expect(await screen.findByText('请输入城市编码')).toBeTruthy();
-    expect(await screen.findByText('请输入城市名称')).toBeTruthy();
+    await expectValidationText('请输入城市编码');
+    await expectValidationText('请输入城市名称');
     expect(apiMocks.createCity).not.toHaveBeenCalled();
 
     fireEvent.change(codeInput, { target: { value: 'CITY002' } });
@@ -174,8 +175,8 @@ describe('管理后台组织/授权/审计页面交互', () => {
     fireEvent.click(screen.getByRole('button', { name: '绑定代理' }));
     expect(await screen.findByText('绑定代理 · 示例商户')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '确认绑定' }));
-    expect(await screen.findByText('请选择代理')).toBeTruthy();
-    expect(await screen.findByText('请输入绑定原因')).toBeTruthy();
+    await expectValidationText('请选择代理');
+    await expectValidationText('请输入绑定原因');
     expect(apiMocks.bindMerchantAgent).not.toHaveBeenCalled();
   });
 
@@ -185,7 +186,7 @@ describe('管理后台组织/授权/审计页面交互', () => {
     fireEvent.click(screen.getByRole('button', { name: '授权城市' }));
     expect(await screen.findByText('授权城市 · 示例代理')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '确认授权' }));
-    expect(await screen.findByText('请选择城市')).toBeTruthy();
+    await expectValidationText('请选择城市');
     expect(apiMocks.grantAgentCity).not.toHaveBeenCalled();
   });
 
@@ -195,7 +196,7 @@ describe('管理后台组织/授权/审计页面交互', () => {
     fireEvent.click(screen.getByRole('button', { name: '撤销授权' }));
     expect(await screen.findByText('确认撤销角色授权')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '确认撤销' }));
-    expect(await screen.findByText('请输入撤销原因')).toBeTruthy();
+    await expectValidationText('请输入撤销原因');
     expect(apiMocks.revokeRoleGrant).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('撤销原因'), { target: { value: '岗位调整' } });
@@ -209,7 +210,7 @@ describe('管理后台组织/授权/审计页面交互', () => {
     fireEvent.click(screen.getByRole('button', { name: '冻结' }));
     expect(await screen.findByText('确认冻结用户')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '确认冻结' }));
-    expect(await screen.findByText('请输入冻结原因')).toBeTruthy();
+    await expectValidationText('请输入冻结原因');
     expect(apiMocks.freezeUser).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('冻结原因'), { target: { value: '违规操作' } });

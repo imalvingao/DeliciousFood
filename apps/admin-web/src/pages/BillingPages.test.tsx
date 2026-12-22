@@ -8,6 +8,7 @@ import { ApiError } from 'api-client';
 import BillsPage from './BillsPage';
 import TariffsPage from './TariffsPage';
 import AgentLedgerPage from './AgentLedgerPage';
+import { expectValidationText } from '@/test/expectValidationText';
 
 const apiMocks = vi.hoisted(() => ({
   listCities: vi.fn(),
@@ -154,7 +155,7 @@ describe('计费与账本页面交互（T16）', () => {
     fireEvent.click(within(row).getByRole('button', { name: '豁免' }));
     expect(await screen.findByText('豁免账单 · BILL-001')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '确认豁免' }));
-    expect(await screen.findByText('请输入豁免原因')).toBeTruthy();
+    await expectValidationText('请输入豁免原因');
     expect(apiMocks.waiveAdminBill).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('豁免原因'), { target: { value: '政策减免' } });
     fireEvent.click(screen.getByRole('button', { name: '确认豁免' }));
