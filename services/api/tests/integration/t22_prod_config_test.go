@@ -37,6 +37,7 @@ func TestT22EmergencyDisableKeepsExistingBookings(t *testing.T) {
 	t09ExpectOK(t, w, http.StatusOK, "关闭开关前确认待核销订单")
 
 	// 紧急关闭（kill）trade.payment / content.publish（平台级最高优先级开关）。
+	killInfo := make(map[string]t05FlagResp, 2)
 	for _, key := range []string{featureflag.TradePayment, featureflag.ContentPublish} {
 		w := f.do(t, "POST", "/v1/admin/feature-flags/kill", admin,
 			fmt.Sprintf(`{"feature_key":%q,"reason":"TEST_T22_紧急关闭"}`, key), nil)
@@ -50,6 +51,7 @@ func TestT22EmergencyDisableKeepsExistingBookings(t *testing.T) {
 		if killed := t09QueryInt(t, gdb, "SELECT killed AS v FROM feature_flag WHERE scope_type = 'platform' AND scope_id = '' AND feature_key = ?", key); killed != 1 {
 			t.Fatalf("紧急关闭 %s 后误未写入 killed=1: got %d", key, killed)
 		}
+		killInfo[key] = flag
 	}
 
 	// ---- (a) 开关确实生效：新下单 / 新发布被 403 FEATURE_DISABLED 拦截 ----
@@ -140,4 +142,21 @@ func TestT22EmergencyDisableKeepsExistingBookings(t *testing.T) {
 	t05ExpectNotFeatureDisabled(t, w, "关闭 content.publish 后查询分发任务")
 	w = f.do(t, "GET", "/v1/admin/distribution-tasks", admin, "", nil)
 	t05ExpectNotFeatureDisabled(t, w, "关闭 content.publish 后平台查询分发任务")
+
+	// ---- (g) 回滚恢复：按 kill 返回的版本回滚，恢复默认启用（killed=false, enabled=true）----
+	for _, key := range []string{featureflag.TradePayment, featureflag.ContentPublish} {
+		info := killInfo[key]
+		w = f.do(t, "POST", "/v1/admin/feature-flags/"+info.ID+"/rollback", admin,
+			fmt.Sprintf(`{"version":%d,"reason":"TEST_T22_恢复"}`, info.Version), nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("回滚 %s version=%d status=%d body=%s", key, info.Version, w.Code, w.Body.String())
+		}
+		flag := t05DecodeFlag(t, w)
+		if flag.FeatureKey != key || !flag.Enabled || flag.Version != info.Version+1 {
+			t.Fatalf("回滚 %s 响应异常: %+v", key, flag)
+		}
+		if killed := t09QueryInt(t, gdb, "SELECT killed AS v FROM feature_flag WHERE scope_type = 'platform' AND scope_id = '' AND feature_key = ?", key); killed != 0 {
+			t.Fatalf("回滚 %s 后 killed 应为 0: got %d", key, killed)
+		}
+	}
 }

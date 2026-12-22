@@ -217,53 +217,90 @@ bash infra/scripts/smoke-prod.sh
 
 ## 4. 紧急开关关闭（AC-16）
 
-### 4.1 原则
+### 4.1 原则与可用入口
 
-- 使用平台管理员（`platform_admin`，具备 `flag.manage` 权限）在 **管理后台功能开关页** 或 **功能开关管理 API** 执行紧急关闭，必须写 `feature_flag_history` 与 `audit_log`（禁止直接改数据库绕过审计与缓存刷新）。
+- **API 路径（当前版本已验证的推荐路径）**：使用平台管理员（`platform_admin`，具备 `flag.manage` 权限）通过 `POST /api/v1/auth/login`（或 `/v1/auth/login`）获取 access token，再调用功能开关管理 API 执行紧急关闭/回滚。所有操作写 `feature_flag_history` 与 `audit_log`（禁止直接改数据库绕过审计与历史）。
+- **管理后台 UI 路径（当前分支不可用，待前端合并）**：T22 分支的 `admin-web` 镜像当前仍构建为占位 Home 页，尚未包含 T07/T17 的登录页与功能开关页面；因此**不要将“登录管理后台 → 功能开关”作为当前镜像的可用操作路径**。前端 T07/T17 合并后，管理后台通过同一套 API（`VITE_API_BASE_URL=/api`）提供登录与开关界面，届时可按 UI 操作；当前请按 §4.2–§4.4 API 步骤执行。
 - 紧急关闭（`killed=true`）在所有作用域中优先级最高，立即对所有租户/城市/商户生效，无需重启服务。
 - 关闭 `trade.payment` / `content.publish` 遵循“**已购权益保留**”：
-  - `trade.payment=false`：暂停新建支付/新下单（未开启无款试预约时 `POST /v1/bookings` 返回 403 `FEATURE_DISABLED`）；但现有订单查询（`GET /v1/bookings`、`GET /v1/bookings/{id}`、商户订单列表/详情）、取消、退款、核销与核销码相关接口**不受影响**（服务端路由标记 `bypass_on_disable`）。
+  - `trade.payment=false`：暂停新建支付/新下单（未开启无款试预约时 `POST /v1/bookings` 返回 403 `FEATURE_DISABLED`）；但现有订单查询（`GET /v1/bookings/{id}`、商户/平台订单列表等）、取消、退款、核销与核销码相关接口**不受影响**（服务端路由标记 `bypass_on_disable`）。
   - `content.publish=false`：暂停新建/提交分发任务（`POST /v1/distribution-tasks`、`POST .../submit` 返回 403 `FEATURE_DISABLED`）；已有任务查看、撤回、人工发布结果登记等权益动作不受影响。
 
-### 4.2 操作步骤
+### 4.2 平台管理员登录（T06 契约）
 
-通过管理后台（推荐）：
+`POST /api/v1/auth/login`（Caddy 剥离 `/api` 前缀后转发 `POST /v1/auth/login`，公开接口）：
 
-1. 使用平台管理员登录管理后台 → 功能开关 → 找到目标开关 → 执行“紧急关闭”并填写原因。
-
-或通过 API（服务器本机经 Caddy；示例先登录取 token）：
+- 请求体（`provider=password`）：
+  ```json
+  {"provider":"password","username":"platform_admin","password":"<平台管理员密码>"}
+  ```
+- 成功响应 200：`access_token`（明文仅返回一次，session 表仅存 SHA-256）、`expires_at`（签发后 30 天，滑动续期）、`roles`（平台管理员含 `platform_admin` 与默认 `customer`）、`user`、`merchant_context`（平台管理员为 `null`）。
+- 密码为首次执行 `seed --prod` 时 `SEED_PLATFORM_ADMIN_PASSWORD` 设置的初始密码（已在首次 seed 后从 env 清空，应由运维妥善保管；登录失败/账号不存在统一 401，连续失败与单 IP 限流见 `docs/api.md` §3.0）。
+- 示例（在仓库根目录、通过 Caddy 容器内 curl；输出仅保存在 shell 变量，不要写入日志/聊天）：
 
 ```bash
-# 1) 登录获取平台管理员 access token（请求体按 /v1/auth/login 契约）
 TOKEN=$(docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod exec -T caddy \
   curl -fsSk --noproxy '*' --resolve localhost:443:127.0.0.1 \
-  -X POST https://localhost/v1/auth/login \
+  -X POST https://localhost/api/v1/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"provider":"password","username":"platform_admin","password":"<平台管理员密码>"}' \
   | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+[ -n "$TOKEN" ] || { echo '登录失败，请检查管理员密码/接口返回'; exit 1; }
+```
 
-# 2) 紧急关闭支付（不删数据、可回滚；reason 记入审计）
+> 若使用正式域名，把 `--resolve localhost:443:127.0.0.1` 与 URL 中的 `localhost` 替换为实际站点主机与端口（如 `SITE_ADDRESS=https://df.example.com`，443 端口）；响应字段以 `docs/api.md` §3.0 与 `/api/v1/auth/login` 实际返回为准。
+
+### 4.3 执行紧急关闭
+
+```bash
+# 紧急关闭支付（不删数据、可回滚；reason 记入审计；保存响应中的 id 与 version 供回滚）
 docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod exec -T caddy \
   curl -fsSk --noproxy '*' --resolve localhost:443:127.0.0.1 \
-  -X POST https://localhost/v1/admin/feature-flags/kill \
+  -X POST https://localhost/api/v1/admin/feature-flags/kill \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"feature_key":"trade.payment","reason":"incident: pause new payments"}'
 
-# 3) 同理紧急关闭内容发布
+# 同理紧急关闭内容发布
 docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod exec -T caddy \
   curl -fsSk --noproxy '*' --resolve localhost:443:127.0.0.1 \
-  -X POST https://localhost/v1/admin/feature-flags/kill \
+  -X POST https://localhost/api/v1/admin/feature-flags/kill \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"feature_key":"content.publish","reason":"incident: pause new publishing"}'
 ```
 
-> 若使用正式域名，把 `--resolve localhost:443:127.0.0.1` 与 URL 中的 `localhost` 替换为实际站点主机与端口（如 `SITE_ADDRESS=https://df.example.com`，443 端口）。token 字段名以 `/v1/auth/login` 实际响应和 `docs/api.md` 为准。
+记下两个响应里的 `id` 与 `version`（用于 §4.4 回滚）。首期种子未创建 `trade.payment`/`content.publish` 开关时，首次 kill 会新建平台级开关（`enabled=false, killed=true, version=1`），并在历史中记录该键默认状态（`enabled=true, killed=false`）作为 `before_json`，因此可直接回滚恢复默认启用。
 
-### 4.3 验证与恢复
+### 4.4 验证与恢复（回滚）
 
-- 验证：查看开关历史/审计日志；用现有已支付订单验证查询/取消/退款/核销接口仍 200；验证新建支付/新建分发任务返回 403 `FEATURE_DISABLED`。
-- 恢复：管理后台对目标开关执行“回滚”到指定历史版本，或调用 `POST /v1/admin/feature-flags/{id}/rollback`（需提供 `version`），并填写原因；再次验证接口恢复。
-- 自动化回归：`TestT22EmergencyDisableKeepsExistingBookings`（`services/api/tests/integration/t22_prod_config_test.go`）覆盖紧急关闭后已有订单查询、取消、退款、核销及既有分发任务查看不受影响。
+1. **验证关闭生效**：
+   - 新动作被拦截：`POST /api/v1/bookings` 返回 403 `FEATURE_DISABLED`（`details.feature_key=trade.payment`）；`POST /api/v1/distribution-tasks` 返回 403 `FEATURE_DISABLED`（`details.feature_key=content.publish`）。
+   - 已有权益仍可用：用已有订单验证 `GET /api/v1/bookings/{id}` 查询、`POST /api/v1/bookings/{id}/cancel`、`POST /api/v1/bookings/{id}/refund`、`POST /api/v1/bookings/{id}/redeem-token` + `POST /api/v1/merchant/redemptions` 均正常返回并完成业务状态（取消/退款由 worker 执行完成后订单为 `refunded`，核销为 `redeemed`）；`GET /api/v1/merchant/orders`、`GET /api/v1/admin/bookings` 列表正常。
+   - 审计与历史：`feature_flag_history` 存在 `action=kill`，`audit_log` 存在 `feature_flag.kill`。
+2. **回滚恢复**（管理后台 UI 合并后同样提供回滚；当前用 API）：
+   - 调用 `POST /api/v1/admin/feature-flags/{id}/rollback`，`version` 传入 **kill 响应返回的 `version`**（例如首次 kill 返回 version=1，则传 1），`reason` 说明恢复原因。
+   - 预期响应 200：`enabled=true`、`version=kill_version+1`；数据库 `feature_flag` 对应行 `killed=0, enabled=1`；`feature_flag_history` 新增 `action=rollback`，`audit_log` 新增 `feature_flag.rollback`。
+   - 示例：
+     ```bash
+     docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod exec -T caddy \
+       curl -fsSk --noproxy '*' --resolve localhost:443:127.0.0.1 \
+       -X POST https://localhost/api/v1/admin/feature-flags/<flag-id>/rollback \
+       -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+       -d '{"version":<kill-version>,"reason":"incident resolved: restore default"}'
+     ```
+   - 恢复后验证：开关行 `enabled=1/killed=0`，新请求不再被 `FEATURE_DISABLED` 拦截（首期 `pilot.whitelist_only=true` 下未入白名单的顾客下单会按契约返回 403 `WHITELIST_REQUIRED`；无 `content.publish` 权限的顾客新建分发任务会返回 403 `FORBIDDEN`，均不再是 `FEATURE_DISABLED`）。
+
+> 注意：`PUT /v1/admin/feature-flags` 用于显式修改开关启用值，但不会清除已有的 `killed=true`；紧急关闭后恢复请使用 rollback（或管理后台的回滚操作），不要用 PUT 尝试解除 kill。
+
+### 4.5 本机生产栈应急演练记录（2026-12-22 返工验证）
+
+在隔离生产 compose 栈（独立项目/卷/端口，临时 env 不入库）按 §4.2–§4.4 实际执行：
+
+- `POST /api/v1/auth/login`（seed 平台管理员真实密码）返回 200，`roles=["platform_admin","customer"]`，取得 `access_token`；商户管理员与顾客密码登录同样 200。
+- 调用 `POST /api/v1/admin/feature-flags/kill` 关闭 `trade.payment` 与 `content.publish`，均返回 200；数据库 `feature_flag`：`trade.payment`、`content.publish` 均 `enabled=0, killed=1, config_version=1`。
+- 关闭状态下：`POST /api/v1/bookings` → 403 `FEATURE_DISABLED`（`trade.payment`）；`POST /api/v1/distribution-tasks` → 403 `FEATURE_DISABLED`（`content.publish`）。
+- 关闭状态下已有订单：顾客订单详情 3 单均 200（`paid`/`paid`/`confirmed`），商户订单列表 total=3、平台订单列表 total=3；取消 → 200 `refund_pending`，worker 完成 → 订单 `refunded`/退款 `success`；商户退款 → 200 `refund_pending`，worker 完成 → 订单 `refunded`/退款 `success`；核销凭证 → 200，商户扫码核销 → 200，订单 `redeemed` 且核销记录 1 条。
+- 回滚：对两开关按 kill 返回 `version=1` 调用 rollback，响应 200 `enabled=true, version=2`；数据库均 `enabled=1, killed=0, config_version=2`；回滚后新建订单/分发任务不再返回 `FEATURE_DISABLED`。`audit_log` 含 `feature_flag.kill`=2、`feature_flag.rollback`=2、`auth.login` 记录。
+- 自动化回归：`TestT06Integration*`（登录/会话/绑定/限流/冻结）、`TestT05IntegrationWhitelistAndExternalLogin` 与 `TestT22EmergencyDisableKeepsExistingBookings`（含 rollback 断言）全部通过。
 
 ## 5. 备份与恢复
 

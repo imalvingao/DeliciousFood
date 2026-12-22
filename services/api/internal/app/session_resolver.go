@@ -53,10 +53,11 @@ func HashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Resolve 将 Bearer 令牌解析为会话。
+// Resolve 将 Bearer 令牌解析为会话；有效会话滑动续期（expires_at = now + 30 天，更新 last_seen_at）。
 func (r *SessionResolver) Resolve(ctx context.Context, token string) (*httpapi.Session, error) {
+	now := r.now()
 	hash := HashToken(token)
-	sess, err := r.repo.GetActiveSessionByTokenHash(ctx, hash, r.now())
+	sess, err := r.repo.GetActiveSessionByTokenHash(ctx, hash, now)
 	if err != nil {
 		return nil, dberr.Map(err, "", "")
 	}
@@ -70,6 +71,12 @@ func (r *SessionResolver) Resolve(ctx context.Context, token string) (*httpapi.S
 	if u == nil || u.Status != user.StatusActive {
 		return nil, apperr.Unauthenticated("登录状态已失效")
 	}
+	// 滑动续期：仅对有效会话与 active 用户执行；冻结/失效用户的会话不续期。
+	if err := r.repo.TouchSession(ctx, sess.ID, now, now.Add(user.SessionTTL)); err != nil {
+		return nil, dberr.Map(err, "", "")
+	}
+	sess.ExpiresAt = now.Add(user.SessionTTL)
+	sess.LastSeenAt = &now
 	grants, err := r.repo.ListActiveRoleGrantsByUser(ctx, sess.UserID)
 	if err != nil {
 		return nil, dberr.Map(err, "", "")

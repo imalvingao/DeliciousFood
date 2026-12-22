@@ -16,7 +16,8 @@
 | 部署校验 | `infra/scripts/verify-seed.sh`、`smoke-prod.sh` | 首期种子/开关/费率/白名单核验与容器+HTTPS 冒烟 |
 | 生产种子扩展 | `services/api/internal/seed/seed.go` | 首期 18 条记录：新增 `tariff_version`（660 分 `saas_day_fee` active v1）与城市/商户 `pilot_whitelist` |
 | 运维/部署文档 | `docs/runbook.md`、`docs/deployment.md` | 首次部署、升级、回滚、备份恢复、紧急开关与故障排查 |
-| 测试 | `services/api/tests/integration/seed_test.go`、`t22_prod_config_test.go` | 种子幂等/首期配置断言；关闭 `trade.payment`/`content.publish` 后既有订单权益回归 |
+| 登录处理器整合 | `services/api/internal/user/login.go`、`ratelimit.go`、`internal/channel/loginadapter/**` | 移植 T06（`2f4b8d5`）密码/WeChat/mock 登录、会话签发与滑动续期、身份绑定、限流与冻结吊销；登录渠道适配器置于隔离包 `internal/channel/loginadapter`，保留 T18 `internal/channel/adapter` 领域适配器与现有模块不动；`/v1/auth/login` 真实登录已由生产栈演练验证 |
+| 测试 | `services/api/tests/integration/seed_test.go`、`t22_prod_config_test.go`、`t06_auth_test.go` | 种子幂等/首期配置断言；关闭 `trade.payment`/`content.publish` 后既有订单权益及 rollback 回归；T06 登录/会话/绑定/限流/冻结回归 |
 
 验收标准对应：
 
@@ -86,6 +87,7 @@
 
 - 构建阶段 `node:22-alpine` + `corepack` 激活 `pnpm@10.28.2`；按 workspace 过滤安装 `admin-web` 依赖（`--frozen-lockfile`），构建参数 `VITE_PRODUCT_NAME`（由 `PRODUCT_NAME` 注入，默认“夜宵共创”）与 `VITE_API_BASE_URL=/api`；执行 `pnpm --filter admin-web build`。
 - 运行阶段 `nginx:1.27-alpine`：拷贝 `infra/nginx.conf` 与 `dist` 到 `/usr/share/nginx/html`；`/healthz` 返回 JSON `{"status":"ok"}`；`/assets/` 长期缓存；其余路径 SPA 回退 `index.html`（no-cache）。
+- 当前仓库 T22 分支的 `apps/admin-web` 仍为占位 Home 页（完整登录/功能开关页面属于前端 T07/T17，尚未合并到该后端基线）；因此本任务应急开关以已验证 API 路径为主，管理后台 UI 操作路径待前端合并后在部署验收中确认。
 
 ### 4.3 `infra/Dockerfile.caddy` 与 `infra/Caddyfile`
 
@@ -181,6 +183,22 @@
 
 > 演练发现并已修复的问题：① compose 构建上下文需以仓库根目录为 `context: ..`；② Go 模块代理需支持 `GOPROXY` 覆盖（默认优先 `goproxy.cn` 并回退 `proxy.golang.org`）；③ MySQL 8.0.46 触发器 dump 结尾分号问题在 `restore.sh` 中兼容处理；④ `api` 与 `worker` 同时声明同一镜像 `build` 在经典构建器/无 buildx 环境会并发打标签报 `AlreadyExists`，已将 worker 改为复用 api 镜像（`pull_policy: never`）；另补充 verify-seed/restore 的 `--default-character-set=utf8mb4` 与 Redis 健康检查鉴权。早期演练还曾因先启动全量服务后迁移导致 worker 短暂输出缺表错误日志；按 runbook §1.4 先迁移后启动的顺序在干净复原演练中 worker 日志 0 错误。
 
+### 8.1 T22 返工演练记录（2026-12-22，T06 登录整合后）
+
+在隔离生产 compose 栈（`df-t22-rework`，独立卷/网络/端口，临时 `.env.prod` 演练后删除）按 runbook §4 执行真实 API：
+
+| 步骤 | 实际结果 |
+|---|---|
+| 平台/商户/顾客密码登录 | `POST /api/v1/auth/login` 均 200，返回 `access_token`/`expires_at`/`roles`/`user`/`merchant_context`；平台管理员角色 `platform_admin,customer`，商户管理员 `merchant_owner,customer`，顾客 `customer` |
+| 紧急关闭 | `POST /api/v1/admin/feature-flags/kill` 关闭 `trade.payment`、`content.publish` 均 200；DB 两行 `enabled=0, killed=1, config_version=1` |
+| 关闭后拦截 | 新下单 `POST /api/v1/bookings` → 403 `FEATURE_DISABLED`（`trade.payment`）；新分发任务 `POST /api/v1/distribution-tasks` → 403 `FEATURE_DISABLED`（`content.publish`） |
+| 关闭后已有订单权益 | 顾客订单详情 3 单 200（paid/paid/confirmed）；商户订单列表 total=3、平台订单列表 total=3；取消 → 200 `refund_pending` → worker 完成 `refunded`/退款 `success`；商户退款 → 200 `refund_pending` → worker 完成 `refunded`/退款 `success`；核销凭证 200 → 商户扫码核销 200 → `redeemed` 且 redemption 1 条 |
+| 回滚恢复 | 按 kill 返回 `version=1` 调 `POST /api/v1/admin/feature-flags/{id}/rollback`，响应 200 `enabled=true, version=2`；DB 均 `enabled=1, killed=0, config_version=2`；回滚后新下单返回 `WHITELIST_REQUIRED`、新分发任务返回 `FORBIDDEN`（均不再 `FEATURE_DISABLED`） |
+| 审计 | `audit_log`：`auth.login`=5、`feature_flag.kill`=2、`feature_flag.rollback`=2 |
+
+> 说明：演练业务数据（顾客、场次/菜品/时段、3 笔 mock 已支付订单）为隔离演练库 SQL 夹具，仅用于验证应急关闭期间既有订单权益；未写入生产种子，不影响 `verify-seed.sh` 首期口径（演练前已通过 `verify-seed.sh` 与 `smoke-prod.sh`）。
+> 修复：`KillFlag` 对首次创建的平台开关记录注册表默认状态作为 `before_json`，使未预置的 `trade.payment`/`content.publish` 也可通过 rollback 恢复默认启用（不再因无 before 快照返回 409）。
+
 ## 9. 限制与注意事项
 
 - 当前生产部署为单机 Docker Compose，无跨主机高可用；MySQL/Redis 数据卷位于本机，需磁盘/快照层面保障与异机备份。
@@ -189,4 +207,4 @@
 - 生产种子管理员初始密码通过环境变量注入，首次执行后建议立即从 env 清空；如需重置密码需走后续密码管理流程（本任务范围外）。
 - 验收测试分支（T23 / `feat/i74-101-acceptance-tests`）中既有种子数量断言基于旧口径（15 条）；本分支按已确认规则扩展到 18 条（新增费率与白名单）。T24 全量验收时需同步更新 T23/验收报告中的种子口径断言（本任务未修改 T23 分支文件）。
 - 备份 `backup.sh` 仅覆盖 MySQL；若使用 `BLOB_STORE=local`，媒体对象存储卷需另行备份或改用 S3。
-- 生产登录处理器属于 T06（`feat/i74-84-auth-login-identity`），当前 T22 基线（基于 T18/T20 分支 `afb5b76`）尚未合并该提交，因此本机生产编排无法通过 `POST /v1/auth/login` 实际取管理员 token（返回 501 `NOT_IMPLEMENTED`）；紧急关闭 API 的业务逻辑与权限链由 `TestT22EmergencyDisableKeepsExistingBookings`（直接注入有效会话令牌，调用 `/v1/admin/feature-flags/kill`）覆盖，管理员登录后经管理后台/API 执行 runbook §4 的步骤待 T06 合并主干后可用。
+- T06 登录处理器已整合到本分支（`internal/user/login.go`、`ratelimit.go`、隔离登录适配器 `internal/channel/loginadapter/**`），生产栈实测 `POST /api/v1/auth/login` → kill → 权益验证 → rollback 全链路通过；管理后台 `admin-web` 镜像当前仍为占位 Home 页（T07/T17 前端页面未合入该后端基线），因此管理后台登录/功能开关 UI 路径不可用，runbook §4 以已验证 API 路径为主，待 T07/T17 合并后补充 UI 验收。
