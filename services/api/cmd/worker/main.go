@@ -62,7 +62,9 @@ func run() error {
 		interval = d
 	}
 
-	gdb, err := db.Open(cfg.DatabaseURL, db.DefaultOptions())
+	dbOpts := db.DefaultOptions()
+	dbOpts.Logger = logger
+	gdb, err := db.Open(cfg.DatabaseURL, dbOpts)
 	if err != nil {
 		return err
 	}

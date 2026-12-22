@@ -406,12 +406,20 @@ docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod ps
 # 结构化 JSON 日志（api / worker 输出到 stdout，slog JSON）
 docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod logs -f --tail=100 api worker
 
+# 逐行校验 JSON（去除 compose 服务名前缀与颜色；任何一行非 JSON 或含 ANSI 即失败）
+docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod logs --no-color --no-log-prefix api | jq -e .
+docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod logs --no-color --no-log-prefix worker | jq -e .
+# 等价的容器原始 stdout/stderr 校验
+docker logs "$(docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod ps -q api)" 2>&1 | jq -e .
+
 # 冒烟（容器运行状态 + Caddy HTTPS 边缘健康检查）
 bash infra/scripts/smoke-prod.sh
 
 # 种子/首期配置巡检
 bash infra/scripts/verify-seed.sh
 ```
+
+- 日志 JSON 约定：`api` / `worker` 的应用日志与 GORM/数据库日志均经 `slog.NewJSONHandler` 输出到 stdout；`internal/platform/db` 使用 `logger.NewSlogLogger`（参数化 SQL，不记录查询参数值；错误/慢查询/`record not found` 均为带 `trace` 字段的 JSON 行），无 ANSI 颜色转义。`docker compose logs` 默认添加的 `api-1  | ` 服务名前缀由 compose 生成，不属于容器日志；逐行 JSON 校验请加 `--no-log-prefix` 或使用 `docker logs`。
 
 - API 容器健康检查：容器内 `GET http://127.0.0.1:8080/healthz`；就绪探针 `/readyz` 校验 MySQL（返回 503 表示依赖异常）。
 - 管理后台容器健康检查：`GET http://127.0.0.1/healthz`（Nginx 返回 `{"status":"ok"}`）。

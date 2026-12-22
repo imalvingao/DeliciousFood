@@ -121,7 +121,7 @@
 | 安全 | `JWT_SECRET` / `SESSION_SECRET` | 强随机密钥；生产配置拒绝空值或 `change-me*` 占位值 |
 | 存储 | `BLOB_STORE` | `local`（持久卷 `blobs_data`）或 `s3`（生产推荐） |
 | 存储 | `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `BLOB_STORE=s3` 时必填 |
-| 应用 | `APP_ENV`（compose 固定 `production`）、`HTTP_ADDR`（`:8080`）、`LOG_LEVEL`（`info`） | 生产配置校验与 JSON 日志；api/worker 日志输出 stdout |
+| 应用 | `APP_ENV`（compose 固定 `production`）、`HTTP_ADDR`（`:8080`）、`LOG_LEVEL`（`info`） | 生产配置校验与全量 JSON 日志；api/worker 应用日志与 GORM/数据库日志均经 slog JSON 输出 stdout，无 ANSI 转义；GORM 使用参数化 SQL 不记录参数值 |
 | 应用 | `BOOKING_PAYMENT_TIMEOUT_MINUTES` | 支付超时分钟数，默认 15 |
 | AI | `AI_PROVIDER`（空=降级、`mock`、`openai_compatible`）、`AI_API_BASE`、`AI_API_KEY`、`AI_MODEL`、`AI_DAILY_QUOTA` | `openai_compatible` 需 `AI_API_BASE`；未配置时按契约明确降级 |
 | 微信 | `WECHAT_APP_ID`、`WECHAT_APP_SECRET`、`WECHAT_MCH_ID`、`WECHAT_API_V3_KEY`、`WECHAT_CERT_SERIAL` | 未配置时对应能力降级 |
@@ -175,7 +175,7 @@
 | 种子幂等 | `run --rm api /app/seed --prod` ×2 | 首次新建 18（platform 1、city 1、merchant 1、user 2、user_identity 2、role_grant 2、feature_flag 6、tariff_version 1、pilot_whitelist 2）；第二次新建 0、已存在 18 |
 | 种子核验 | `bash infra/scripts/verify-seed.sh` | 通过：1 平台 / 1 城市 / 1 商户 / 0 代理；6 开关；660 分 v1；城市+商户白名单；无 `TEST_`；平台名“夜宵共创” |
 | 冒烟检查 | `bash infra/scripts/smoke-prod.sh` | 容器与健康检查通过；`/healthz`、`/readyz`、`/api/healthz`（前缀剥离）、`/` 管理后台 HTML 均通过 |
-| 结构化日志 | `compose logs api worker` | api 输出 slog JSON（`api_listening`、`http_request`）；worker 输出 `worker_started` JSON，错误计数 0；backup 日志显示首份备份在种子后成功生成（24K） |
+| 结构化日志 | `compose logs --no-log-prefix api worker` + `jq -e .` | api 输出 slog JSON（`api_listening`、`http_request`），GORM 日志亦为 JSON（无 ANSI）；worker 输出 `worker_started` JSON，错误计数 0；backup 日志显示首份备份在种子后成功生成（24K） |
 | 手动备份 | `run --rm backup /scripts/backup.sh` | 生成 `/backups/deliciousfood_20261222T155501Z.sql.gz`（24K）与 `.sha256`（`0589d498...ac7011`）；`gzip -t`/sha256 通过 |
 | 恢复演练 | `RESTORE_DATABASE=deliciousfood_restore RESTORE_DROP_EXISTING=1 run --rm backup /scripts/restore.sh ...` | 成功：恢复库 55 表；platform=1、city=1、merchant=1、agent=0、user=2、feature_flag=6、tariff_660=1、pilot_whitelist=2；触发器 2 个；平台名“夜宵共创” |
 | 恢复保护 | 原地无确认 / 已有表目标库无确认 / 篡改 sha256 | 均按预期拒绝；篡改场景未创建目标库（首次演练记录，脚本逻辑未变） |
@@ -198,6 +198,26 @@
 
 > 说明：演练业务数据（顾客、场次/菜品/时段、3 笔 mock 已支付订单）为隔离演练库 SQL 夹具，仅用于验证应急关闭期间既有订单权益；未写入生产种子，不影响 `verify-seed.sh` 首期口径（演练前已通过 `verify-seed.sh` 与 `smoke-prod.sh`）。
 > 修复：`KillFlag` 对首次创建的平台开关记录注册表默认状态作为 `before_json`，使未预置的 `trade.payment`/`content.publish` 也可通过 rollback 恢复默认启用（不再因无 before 快照返回 409）。
+
+### 8.2 日志 JSON 返工演练记录（2026-12-22，GORM 日志接入 slog JSON 后）
+
+在全新隔离生产 compose 栈（项目 `df-t22-logfix`、独立卷/网络、宿主端口 18082/18445，临时 `.env.prod` 演练后删除）构建并启动，按 runbook 执行 `migrate up`（`schema version: 9 dirty=false`）、`seed --prod`（18 条）、`smoke-prod.sh` 通过后，实际触发以下流程：
+
+| 流程 | 实际结果 |
+|---|---|
+| 平台管理员密码登录（seed 真实初始密码） | 200，角色 `platform_admin,customer`，签发会话 |
+| 首次 mock 登录（首次身份创建） | 200，创建顾客用户与 `user_identity`；重复 mock 登录 200 复用同一用户 |
+| 未知密码账号登录 | 401；触发 `user_identity` record-not-found 查询（现为 JSON 行） |
+| 不存在订单核销凭证 | 404；触发 `booking` record-not-found 查询（现为 JSON 行） |
+| kill `trade.payment`、`content.publish` → rollback | 均 200；kill 后 `enabled=false/version=1`，rollback 后 `enabled=true/version=2`；触发 `feature_flag` 首次查询 record-not-found（亦为 JSON 行） |
+
+日志逐行校验结果（`docker logs` 原始容器 stdout/stderr 与 `docker compose logs --no-color --no-log-prefix` 均一致）：
+
+- `api`：**校验时 24 行全部为合法 JSON，0 行非法，ANSI 转义 0 行**（含健康检查持续追加的 `http_request` 行）；其中 INFO 17 行（`api_listening`、`http_request`）、ERROR 7 行均为结构化 GORM SQL 日志（含 7 行 `"error":"record not found"`，例如 `{"level":"ERROR","msg":"SQL executed","trace":{"duration":"0.210ms","sql":"SELECT * FROM user_identity WHERE provider = ? AND app_id = ? AND external_subject = ? ORDER BY ...","rows":0,"error":"record not found"}}`），SQL 参数已参数化（`?`）不泄漏值。
+- `worker`：**1 行合法 JSON，0 行非法，ANSI 转义 0 行**（`worker_started`）。
+- 校验命令：`docker logs df-t22-logfix-api-1 | jq -e .`、`docker logs df-t22-logfix-worker-1 | jq -e .` 均通过；此前 58 行 GORM 纯文本/ANSI `record not found` 日志已消除。
+- 根因修复：`services/api/internal/platform/db/db.go` 用 `logger.NewSlogLogger` 替换 `logger.Default.LogMode(logger.Warn)`，并在 `cmd/api` / `cmd/worker` 将应用 JSON `slog.Logger` 注入 `db.Options.Logger`；新增 `TestGORMLoggerEmitsStructuredJSONWithoutANSI` 单测覆盖 error/warn JSON 输出、无 ANSI 与参数化 SQL。
+- 演练栈与临时夹具/日志已清理（`down -v` 删除独立卷）；未影响开发环境。
 
 ## 9. 限制与注意事项
 
