@@ -230,14 +230,17 @@ pnpm build              # admin-web dist + miniapp weapp + miniapp h5
   - 所有接口经 `packages/api-client` 发出；页面内禁止直接 `fetch` / `Taro.request` 或硬编码 `/healthz` 等路径（`src/config/routes.test.ts` 有静态检查）。
   - `h5`：使用浏览器原生 `fetch`/`Request`，默认 `baseUrl=/api`，由 devServer 代理到 `TARO_APP_API_PROXY_TARGET`（默认 `http://localhost:8080`）。
   - `weapp`：无原生 `fetch`/`Headers`/`Request`/`Response`/`FormData`；构建期 `config/index.ts` 的 `mini.webpackChain` 通过 webpack `ProvidePlugin` 将上述自由标识符映射到 `src/services/http-polyfill.ts`（`MiniHeaders`/`MiniRequest`/`MiniResponse`/`MiniFormData`），底层网络请求由 `createTaroFetch` 适配到 `Taro.request`（`dataType: 'text'`）。因此 openapi-fetch 可在小程序包内正常运行。
-- 登录态：`src/services/token.ts`（键 `df_auth_token`，基于 `Taro.getStorageSync/setStorageSync/removeStorageSync`），`Authorization: Bearer <token>` 由 api-client 中间件统一附加；登录流程由后续任务接入。
+- T08 已交付登录/授权（密码/Mock/微信渠道，`GET /v1/channels` 501 降级）、角色入口分流与权限守卫、个人中心（资料/我的订单/我的提议/身份绑定与解绑/退出）、商户工作台与营业日账单口径页，以及按 §8.2 预置且接入守卫的占位页；无商户角色仅提示申请入驻，不展示工作台入口/菜单。
+- 登录态：`src/services/token.ts`（键 `df_auth_token`，基于 `Taro.getStorageSync/setStorageSync/removeStorageSync`），`Authorization: Bearer <token>` 由 api-client 中间件统一附加；`src/services/auth-context.tsx` 通过 `POST /v1/auth/login` → `GET /v1/auth/me` 恢复用户/角色/商户上下文，退出调用 `POST /v1/auth/logout` 并清理令牌；`src/config/roles.ts` 定义角色/权限与路由访问裁决。
 - 环境变量（`apps/miniapp/.env.example`；Taro 仅注入 `TARO_APP_` 前缀）：
   - `TARO_APP_API_BASE_URL`：API 根地址（不含末尾斜杠）；留空时 h5 用 `/api`、weapp 用 `http://localhost:8080`。
   - `TARO_APP_API_PROXY_TARGET`：h5 devServer 的 `/api` 代理目标。
   - `TARO_APP_PRODUCT_NAME`：产品名称占位（默认“夜宵共创”）。
+  - `MINIAPP_API_BASE_URL`：仅真实后端集成测试使用，指定 Go API 地址。
   - 未在 `.env` 中配置时，`config/index.ts` 的 `env` 为每个 `TARO_APP_*` 注入空串默认值，避免 weapp 包内出现未替换的 `process.env` 引用。
 - H5 预览：`pnpm dev:miniapp:h5` 启动后访问 devServer（Taro 默认端口 10086；`/api/healthz` 代理到 Go API 的 `/healthz`）；首页调用 `fetchHealth()` 展示 loading / 成功 / 失败（失败展示 `ApiError.userMessage` 并可重试）。
-- 测试：`pnpm --filter miniapp test`（`node --test --experimental-strip-types`；含路由/页面配置一致性、API 服务与 Taro.request 适配、错误映射、禁止页面直连请求等 25 条用例）。
+- 测试：`pnpm --filter miniapp test`（`node --test --experimental-strip-types` 单元 56 条 + Vitest/jsdom 组件 35 条）；真实后端集成测试 `pnpm --filter miniapp test:integration`（6 条，使用真实 Go API + 隔离 MySQL，仅模拟 Taro 运行时/组件；环境准备见 `apps/miniapp/README.md`）。
+- 详细功能、权限矩阵、集成环境准备、Playwright H5 冒烟结果与已知限制见 `apps/miniapp/README.md`。
 
 ### 6.3 apps/admin-web（React 18 + TS + Vite 6 + AntD 5 + React Router 6 + TanStack Query 5）
 
@@ -296,7 +299,7 @@ pnpm build              # admin-web dist + miniapp weapp + miniapp h5
 | 领域包 `internal/{org,user,trade,payment,social,channel,ops,billing,ai,app}` | `doc.go` 骨架 | 各任务按 OpenAPI 契约实现 |
 | `openapi.yaml` + `openapi.gen.go` + 中间件 | T02 已补齐 169 路径 / 206 操作契约骨架、oapi-codegen 流水线、统一错误/认证/幂等/分页/校验中间件；除 `/healthz`、`/readyz` 外处理器统一返回 501 `NOT_IMPLEMENTED` | 各业务任务按 OpenAPI 契约替换占位实现；T05/T06 接入鉴权与令牌解析、幂等持久化存储 |
 | `packages/api-client` | 统一客户端、错误映射、健康检查方法；类型来自 T02 完整契约 `schema.d.ts`（169 路径 / 206 操作） | 各业务任务在 `src/client.ts` 按模块补充类型化方法 |
-| `apps/miniapp` | T03 工程脚手架：16 个路由的占位页；首页经 api-client 调用 `/healthz`；weapp/h5 均可构建 | 业务页面与登录流程按任务补齐；weapp 真机/开发者工具联调需外部环境 |
+| `apps/miniapp` | T03 工程脚手架 + T08 登录/授权（密码/Mock/微信）、角色入口分流与权限守卫、个人中心（资料/订单入口/提议入口/身份绑定/退出）、商户工作台与营业日账单口径页；weapp/h5 均可构建；真实后端集成测试 6 条与 H5 真实浏览器冒烟 10 步通过 | 其余业务页面按任务补齐；weapp 真机/开发者工具联调需外部环境 |
 | `apps/admin-web` | T03 工程脚手架 + T07 真实登录/会话保持、权限菜单/路由、城市/商户/代理/角色授权/用户/功能开关/审计日志页面；`/dashboard` 经 api-client 调用 `/healthz`、`/readyz` | 其余 12 条业务路由页面按任务补齐；后端 `FeatureFlag` DTO 补充 `killed` 字段后可在列表直接展示 killed 状态 |
 | 微信小程序真机运行 | 已验证 weapp 产物包含 openapi-fetch 构建期 polyfill 替换；真机/微信开发者工具运行需外部环境 | 有开发者工具环境时做真机连通性验收 |
 | `infra/docker-compose.prod.yml`、Dockerfile、备份脚本 | 未包含（T01 范围仅 dev 依赖） | 部署任务（T22） |

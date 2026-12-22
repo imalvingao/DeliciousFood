@@ -52,6 +52,21 @@ export const HOME_ROUTE_PATH = 'pages/customer/home/index';
 /** 商户工作台入口路径（登录占位页） */
 export const MERCHANT_LOGIN_ROUTE_PATH = 'pages/merchant/login/index';
 
+/** 个人中心（T08） */
+export const CUSTOMER_PROFILE_ROUTE_PATH = 'pages/customer/profile/index';
+
+/** 我的预约 / 我的订单入口（T12 实现） */
+export const CUSTOMER_BOOKINGS_ROUTE_PATH = 'pages/customer/bookings/index';
+
+/** 我的提议入口（T10 实现） */
+export const CUSTOMER_IDEAS_ROUTE_PATH = 'pages/customer/ideas/index';
+
+/** 商户工作台首页（T08 角色分流落点） */
+export const MERCHANT_DASHBOARD_ROUTE_PATH = 'pages/merchant/dashboard/index';
+
+/** 营业日账单（T08 展示计费标准，T13/T15 接入明细） */
+export const MERCHANT_BILLS_ROUTE_PATH = 'pages/merchant/bills/index';
+
 /** 按路径查找路由定义 */
 export function findRoute(path: string): MiniappRoute | undefined {
   return ALL_ROUTES.find((item) => item.path === path);

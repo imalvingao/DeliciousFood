@@ -31,7 +31,8 @@
   "include": [
     "src",
     "config",
-    "types"
+    "types",
+    "tests"
   ],
   "exclude": [
     "node_modules",

@@ -1,3 +1,4 @@
+import RouteGuard from '../../../components/RouteGuard';
 import RoutePlaceholder from '../../../components/RoutePlaceholder';
 import { getRoute } from '../../../config/routes';
 
@@ -8,5 +9,9 @@ const route = getRoute('pages/merchant/session-media/index');
  * 职责：采购 / 备菜上传与分享卡。业务功能由后续任务交付。
  */
 export default function MerchantSessionMediaPage() {
-  return <RoutePlaceholder route={route} />;
+  return (
+    <RouteGuard route={route}>
+      <RoutePlaceholder route={route} />
+    </RouteGuard>
+  );
 }
