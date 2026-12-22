@@ -1,0 +1,30 @@
+# Docker 构建上下文排除项（生产镜像构建根上下文为仓库根目录）
+.git
+.github
+.claude
+.multica
+_in
+Docs
+docs
+
+# 依赖与构建产物
+**/node_modules
+**/dist
+**/.vite
+**/coverage
+**/.turbo
+**/*.tsbuildinfo
+services/api/bin
+services/api/coverage.out
+
+# 本地环境、密钥与备份（禁止进入镜像）
+.env
+.env.*
+infra/.env
+infra/.env.*
+*.pem
+*.key
+backups
+infra/backups
+**/*.log
+.DS_Store

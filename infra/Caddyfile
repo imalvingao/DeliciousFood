@@ -1,0 +1,52 @@
+# Caddy 边缘反向代理（生产编排 infra/docker-compose.prod.yml 挂载到 /etc/caddy/Caddyfile）
+#
+# 站点地址：
+#   - 默认 SITE_ADDRESS=https://localhost：Caddy 使用内置本地 CA 签发证书，便于离线/单机冒烟（私网可用）。
+#   - 绑定正式域名（如 SITE_ADDRESS=https://df.example.com）时，Caddy 自动申请并续期 Let's Encrypt 证书。
+#   - 也可设为 http://:80 走纯 HTTP（仅调试，生产不推荐）。
+#
+# 路由约定：
+#   - /api/*  : 剥离 /api 前缀后反代到 api:8080（与 apps/admin-web 的 VITE_API_BASE_URL=/api 契约一致）
+#   - /v1/*、/healthz、/readyz : 直接反代到 api:8080
+#   - 其余路径 : 反代到 admin-web:80（Nginx 托管管理后台 SPA）
+#
+# 管理接口仅监听容器内 loopback:2019，供容器健康检查使用，不对外暴露。
+
+{
+	admin localhost:2019
+}
+
+{$SITE_ADDRESS:https://localhost} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	# 管理后台 API 客户端默认以 /api 为前缀，边缘剥离后转发至后端
+	handle_path /api/* {
+		reverse_proxy api:8080
+	}
+
+	# 健康检查/就绪探针直接透传
+	handle /healthz {
+		reverse_proxy api:8080
+	}
+
+	handle /readyz {
+		reverse_proxy api:8080
+	}
+
+	# 小程序/API 客户端公开路由
+	handle /v1/* {
+		reverse_proxy api:8080
+	}
+
+	# 其余请求交由管理后台静态站点（SPA fallback 在 Nginx 内完成）
+	handle {
+		reverse_proxy admin-web:80
+	}
+}
