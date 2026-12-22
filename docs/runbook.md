@@ -219,8 +219,9 @@ bash infra/scripts/smoke-prod.sh
 
 ### 4.1 原则与可用入口
 
-- **API 路径（当前版本已验证的推荐路径）**：使用平台管理员（`platform_admin`，具备 `flag.manage` 权限）通过 `POST /api/v1/auth/login`（或 `/v1/auth/login`）获取 access token，再调用功能开关管理 API 执行紧急关闭/回滚。所有操作写 `feature_flag_history` 与 `audit_log`（禁止直接改数据库绕过审计与历史）。
-- **管理后台 UI 路径（当前分支不可用，待前端合并）**：T22 分支的 `admin-web` 镜像当前仍构建为占位 Home 页，尚未包含 T07/T17 的登录页与功能开关页面；因此**不要将“登录管理后台 → 功能开关”作为当前镜像的可用操作路径**。前端 T07/T17 合并后，管理后台通过同一套 API（`VITE_API_BASE_URL=/api`）提供登录与开关界面，届时可按 UI 操作；当前请按 §4.2–§4.4 API 步骤执行。
+- **API 路径（当前版本可用，推荐用于脚本化应急操作）**：使用平台管理员（`platform_admin`，具备 `flag.manage` 权限）通过 `POST /api/v1/auth/login`（或 `/v1/auth/login`）获取 access token，再调用功能开关管理 API 执行紧急关闭/回滚。所有操作写 `feature_flag_history` 与 `audit_log`（禁止直接改数据库绕过审计与历史）。详细 API 步骤见 §4.2–§4.4。
+- **管理后台 UI 路径（当前版本可用）**：`admin-web` 镜像已包含登录页、权限路由与功能开关页面，由 Caddy 在生产站点同源提供（前端以 `VITE_API_BASE_URL=/api` 调用同一套 `/v1` API）。操作入口：浏览器访问站点根地址（默认 `https://localhost/`，正式环境为 `SITE_ADDRESS`）→ `/login` 以平台管理员账号密码登录 → 进入运营总览 `/dashboard` → 左侧菜单「平台配置 → 功能开关」（`/feature-flags`）；页面支持开关列表、按作用域编辑/切换、紧急关闭（`killed`）、版本历史与回滚及试点白名单维护，变更原因必填并写入历史与审计。无平台管理员权限的账号不显示该菜单，直访 `/feature-flags` 会被前端权限守卫拦截并展示 403 `FORBIDDEN`（服务端同样返回 403）。
+  - T24 验证（2026-12-22）：生产 compose 栈中 `admin-web` 容器 healthy，经 Caddy 访问 `/` 返回管理后台页面（`smoke-prod.sh` 通过）；同轮真实浏览器 E2E 管理后台 4/4 通过，覆盖登录与运营总览、渠道能力矩阵、功能开关切换/历史/紧急关闭与回滚、无权限账号菜单隐藏与 403。
 - 紧急关闭（`killed=true`）在所有作用域中优先级最高，立即对所有租户/城市/商户生效，无需重启服务。
 - 关闭 `trade.payment` / `content.publish` 遵循“**已购权益保留**”：
   - `trade.payment=false`：暂停新建支付/新下单（未开启无款试预约时 `POST /v1/bookings` 返回 403 `FEATURE_DISABLED`）；但现有订单查询（`GET /v1/bookings/{id}`、商户/平台订单列表等）、取消、退款、核销与核销码相关接口**不受影响**（服务端路由标记 `bypass_on_disable`）。
@@ -276,7 +277,7 @@ docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod exec 
    - 新动作被拦截：`POST /api/v1/bookings` 返回 403 `FEATURE_DISABLED`（`details.feature_key=trade.payment`）；`POST /api/v1/distribution-tasks` 返回 403 `FEATURE_DISABLED`（`details.feature_key=content.publish`）。
    - 已有权益仍可用：用已有订单验证 `GET /api/v1/bookings/{id}` 查询、`POST /api/v1/bookings/{id}/cancel`、`POST /api/v1/bookings/{id}/refund`、`POST /api/v1/bookings/{id}/redeem-token` + `POST /api/v1/merchant/redemptions` 均正常返回并完成业务状态（取消/退款由 worker 执行完成后订单为 `refunded`，核销为 `redeemed`）；`GET /api/v1/merchant/orders`、`GET /api/v1/admin/bookings` 列表正常。
    - 审计与历史：`feature_flag_history` 存在 `action=kill`，`audit_log` 存在 `feature_flag.kill`。
-2. **回滚恢复**（管理后台 UI 合并后同样提供回滚；当前用 API）：
+2. **回滚恢复**（管理后台可在「功能开关 → 版本历史与回滚」执行回滚并填写原因；以下为 API 步骤）：
    - 调用 `POST /api/v1/admin/feature-flags/{id}/rollback`，`version` 传入 **kill 响应返回的 `version`**（例如首次 kill 返回 version=1，则传 1），`reason` 说明恢复原因。
    - 预期响应 200：`enabled=true`、`version=kill_version+1`；数据库 `feature_flag` 对应行 `killed=0, enabled=1`；`feature_flag_history` 新增 `action=rollback`，`audit_log` 新增 `feature_flag.rollback`。
    - 示例：

@@ -87,7 +87,7 @@
 
 - 构建阶段 `node:22-alpine` + `corepack` 激活 `pnpm@10.28.2`；按 workspace 过滤安装 `admin-web` 依赖（`--frozen-lockfile`），构建参数 `VITE_PRODUCT_NAME`（由 `PRODUCT_NAME` 注入，默认“夜宵共创”）与 `VITE_API_BASE_URL=/api`；执行 `pnpm --filter admin-web build`。
 - 运行阶段 `nginx:1.27-alpine`：拷贝 `infra/nginx.conf` 与 `dist` 到 `/usr/share/nginx/html`；`/healthz` 返回 JSON `{"status":"ok"}`；`/assets/` 长期缓存；其余路径 SPA 回退 `index.html`（no-cache）。
-- 当前仓库 T22 分支的 `apps/admin-web` 仍为占位 Home 页（完整登录/功能开关页面属于前端 T07/T17，尚未合并到该后端基线）；因此本任务应急开关以已验证 API 路径为主，管理后台 UI 操作路径待前端合并后在部署验收中确认。
+- `apps/admin-web` 已包含登录页、权限路由与功能开关等管理页面（T07/T17 及 T16/T19/T21 页面已合并）；容器构建产物经 Nginx 托管并由 Caddy 同源提供，前端以 `VITE_API_BASE_URL=/api` 调用同一套 `/v1` API。管理后台 UI 与 API 路径均可用；T24 容器化验证与入口说明见 `runbook.md` §4.1。
 
 ### 4.3 `infra/Dockerfile.caddy` 与 `infra/Caddyfile`
 
@@ -227,4 +227,4 @@
 - 生产种子管理员初始密码通过环境变量注入，首次执行后建议立即从 env 清空；如需重置密码需走后续密码管理流程（本任务范围外）。
 - 验收测试分支（T23 / `feat/i74-101-acceptance-tests`）中既有种子数量断言基于旧口径（15 条）；本分支按已确认规则扩展到 18 条（新增费率与白名单）。T24 全量验收时需同步更新 T23/验收报告中的种子口径断言（本任务未修改 T23 分支文件）。
 - 备份 `backup.sh` 仅覆盖 MySQL；若使用 `BLOB_STORE=local`，媒体对象存储卷需另行备份或改用 S3。
-- T06 登录处理器已整合到本分支（`internal/user/login.go`、`ratelimit.go`、隔离登录适配器 `internal/channel/loginadapter/**`），生产栈实测 `POST /api/v1/auth/login` → kill → 权益验证 → rollback 全链路通过；管理后台 `admin-web` 镜像当前仍为占位 Home 页（T07/T17 前端页面未合入该后端基线），因此管理后台登录/功能开关 UI 路径不可用，runbook §4 以已验证 API 路径为主，待 T07/T17 合并后补充 UI 验收。
+- T06 登录处理器已整合到本分支（`internal/user/login.go`、`ratelimit.go`、隔离登录适配器 `internal/channel/loginadapter/**`），生产栈实测 `POST /api/v1/auth/login` → kill → 权益验证 → rollback 全链路通过；管理后台 `admin-web` 镜像已包含 T07/T17 登录页、权限路由与功能开关页面，登录与功能开关 UI 路径均可用；T24 容器化验证与入口说明见 `runbook.md` §4.1。
