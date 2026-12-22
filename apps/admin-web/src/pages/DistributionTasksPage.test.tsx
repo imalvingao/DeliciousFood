@@ -730,7 +730,14 @@ describe('DistributionTasksPage 渠道与分发运营（T17 复核 + T19 全流�
       target: { value: 'not-a-url' },
     });
     fireEvent.click(screen.getByRole('button', { name: '确认回填' }));
-    await expectValidationText('发布链接须为有效 URL（包含 ://）');
+    await waitFor(
+      () => expect(screen.getByText('发布链接须为有效 URL（包含 ://）')).toBeTruthy(),
+      { timeout: 10000, interval: 50 },
+    );
+    await waitFor(() => expect(screen.queryByText('请填写渠道侧发布 ID')).toBeNull(), {
+      timeout: 10000,
+      interval: 50,
+    });
 
     fireEvent.change(screen.getByLabelText('发布链接（publish_url）'), {
       target: { value: 'https://example.com/p/1' },
@@ -739,13 +746,24 @@ describe('DistributionTasksPage 渠道与分发运营（T17 复核 + T19 全流�
       target: { value: '{bad json' },
     });
     fireEvent.click(screen.getByRole('button', { name: '确认回填' }));
-    await expectValidationText('请输入合法的 JSON 对象');
+    await waitFor(() => expect(screen.getByText('请输入合法的 JSON 对象')).toBeTruthy(), {
+      timeout: 10000,
+      interval: 50,
+    });
+    await waitFor(
+      () => expect(screen.queryByText('发布链接须为有效 URL（包含 ://）')).toBeNull(),
+      { timeout: 10000, interval: 50 },
+    );
     expect(apiMocks.manualPublishDistributionTask).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('发布结果（result，可选 JSON 对象）'), {
       target: { value: '{"operator":"ops"}' },
     });
     fireEvent.click(screen.getByRole('button', { name: '确认回填' }));
+    await waitFor(
+      () => expect(screen.queryByText('请输入合法的 JSON 对象')).toBeNull(),
+      { timeout: 5000, interval: 50 },
+    );
     await waitFor(() =>
       expect(apiMocks.manualPublishDistributionTask).toHaveBeenCalledWith(
         'dt-ready',
