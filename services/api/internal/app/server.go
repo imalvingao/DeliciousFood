@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/ops"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/org"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"
@@ -35,6 +36,7 @@ type Server struct {
 	org   *org.Handler
 	user  *user.Handler
 	trade *trade.Handler
+	ops   *ops.Handler
 	ready ReadyCheckFunc
 }
 
@@ -53,6 +55,8 @@ func NewServer(deps ServerDeps) *Server {
 	userSvc := user.NewService(userRepo, deps.DB, clk)
 	tradeRepo := trade.NewRepo(deps.DB)
 	tradeSvc := trade.NewService(tradeRepo, deps.DB, clk)
+	opsRepo := ops.NewRepo(deps.DB)
+	opsSvc := ops.NewService(opsRepo, deps.DB, clk)
 
 	timeout := deps.ReadyTimeout
 	if timeout <= 0 {
@@ -66,6 +70,7 @@ func NewServer(deps ServerDeps) *Server {
 		org:   org.NewHandler(orgSvc),
 		user:  user.NewHandler(userSvc),
 		trade: trade.NewHandler(tradeSvc, userSvc),
+		ops:   ops.NewHandler(opsSvc),
 		ready: check,
 	}
 }
@@ -213,6 +218,54 @@ func (s *Server) PostAdminRoleGrants(c *gin.Context) {
 }
 func (s *Server) PostAdminRoleGrantRevoke(c *gin.Context, id string) {
 	s.user.PostAdminRoleGrantRevoke(c, id)
+}
+
+// ---- ops 模块转发 ----
+
+func (s *Server) GetAdminOperatingTemplates(c *gin.Context, p httpapi.GetAdminOperatingTemplatesParams) {
+	s.ops.GetAdminOperatingTemplates(c, p)
+}
+func (s *Server) PostAdminOperatingTemplates(c *gin.Context) { s.ops.PostAdminOperatingTemplates(c) }
+func (s *Server) PostAdminOperatingTemplatePublish(c *gin.Context, id string) {
+	s.ops.PostAdminOperatingTemplatePublish(c, id)
+}
+func (s *Server) PostAdminOperatingTemplateArchive(c *gin.Context, id string) {
+	s.ops.PostAdminOperatingTemplateArchive(c, id)
+}
+func (s *Server) GetAgentDashboard(c *gin.Context) { s.ops.GetAgentDashboard(c) }
+func (s *Server) GetAgentCities(c *gin.Context)    { s.ops.GetAgentCities(c) }
+func (s *Server) GetAgentMerchants(c *gin.Context, p httpapi.GetAgentMerchantsParams) {
+	s.ops.GetAgentMerchants(c, p)
+}
+func (s *Server) GetAgentMerchant(c *gin.Context, id string) { s.ops.GetAgentMerchant(c, id) }
+func (s *Server) GetAgentLeads(c *gin.Context, p httpapi.GetAgentLeadsParams) {
+	s.ops.GetAgentLeads(c, p)
+}
+func (s *Server) PostAgentLeads(c *gin.Context)                  { s.ops.PostAgentLeads(c) }
+func (s *Server) GetAgentLead(c *gin.Context, id string)         { s.ops.GetAgentLead(c, id) }
+func (s *Server) PatchAgentLead(c *gin.Context, id string)       { s.ops.PatchAgentLead(c, id) }
+func (s *Server) PostAgentLeadStage(c *gin.Context, id string)   { s.ops.PostAgentLeadStage(c, id) }
+func (s *Server) PostAgentLeadConvert(c *gin.Context, id string) { s.ops.PostAgentLeadConvert(c, id) }
+func (s *Server) GetAgentTemplates(c *gin.Context, p httpapi.GetAgentTemplatesParams) {
+	s.ops.GetAgentTemplates(c, p)
+}
+func (s *Server) GetAgentTrainingTasks(c *gin.Context, p httpapi.GetAgentTrainingTasksParams) {
+	s.ops.GetAgentTrainingTasks(c, p)
+}
+func (s *Server) PostAgentTrainingTasks(c *gin.Context) { s.ops.PostAgentTrainingTasks(c) }
+func (s *Server) PatchAgentTrainingTask(c *gin.Context, id string) {
+	s.ops.PatchAgentTrainingTask(c, id)
+}
+func (s *Server) GetAgentInspections(c *gin.Context, p httpapi.GetAgentInspectionsParams) {
+	s.ops.GetAgentInspections(c, p)
+}
+func (s *Server) PostAgentInspections(c *gin.Context) { s.ops.PostAgentInspections(c) }
+func (s *Server) GetAgentServiceTickets(c *gin.Context, p httpapi.GetAgentServiceTicketsParams) {
+	s.ops.GetAgentServiceTickets(c, p)
+}
+func (s *Server) PostAgentServiceTickets(c *gin.Context) { s.ops.PostAgentServiceTickets(c) }
+func (s *Server) PatchAgentServiceTicket(c *gin.Context, id string) {
+	s.ops.PatchAgentServiceTicket(c, id)
 }
 
 // ---- trade 模块转发 ----

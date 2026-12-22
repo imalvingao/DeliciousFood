@@ -50,6 +50,7 @@
 
 商户转移城市/代理时：旧绑定写 `valid_to=now`、`status='ended'`；新绑定 `valid_from=now`、`valid_to=NULL`。
 历史订单/账单/结算不重算；历史绑定的 `city_id` 保留发生时城市，不随转移改写（由 `active_city_id` 生成列仅约束有效绑定实现）。
+T14 起 transfer-city 以“审批记录 + 审计 + 快照”实现（无独立实体表）：`audit_log` 的 `merchant.transfer_city` 记录 `before_json`/`after_json`（城市/代理变化）、`after_json.approval`（`approved_by`/`approved_role`/`approved_at`/`reason`/`request_id`）、`after_json.previous_binding`/`new_binding` 绑定快照及 `agent_covered_new_city`/`historical_city_preserved` 标记；`business_session` 的 `city_id` 保留发生时城市（0004 已将其商户复合外键拆分为 `merchant_id` 与 `city_id` 外键）。
 
 ## 5. 种子数据（`cmd/seed`）
 
@@ -67,7 +68,7 @@
 | 表 | 说明 | 关键唯一约束 / 约束 |
 |---|---|---|
 | `dish` | 商户菜品库 | 主键 `id`；FK `merchant_id → merchant(id)`；`price_fen ≥ 0`；`status IN (active,inactive)`；索引 `(merchant_id,status)` |
-| `business_session` | 营业场次 | 复合 FK `(merchant_id, city_id) → merchant(id, city_id)`（保证场次所属城市与商户一致）；CHECK `end_at > start_at`；`status IN (draft,published,cancelled,ended)`；`version` 乐观并发版本；`day` 为营业日 `DATE`；`rule_snapshot_json` 固化订金比例/取消截止/退款与爽约文案/规则版本 |
+| `business_session` | 营业场次 | 0003 建立时使用复合 FK `(merchant_id, city_id) → merchant(id, city_id)`；0004 调整为 `merchant_id → merchant(id)` 与 `city_id → city(id)` 两个外键，使商户跨城市迁移后历史场次 `city_id`（发生时城市）保持不变；CHECK `end_at > start_at`；`status IN (draft,published,cancelled,ended)`；`version` 乐观并发版本；`day` 为营业日 `DATE`；`rule_snapshot_json` 固化订金比例/取消截止/退款与爽约文案/规则版本 |
 | `session_menu_item` | 场次菜单项（库存唯一事实源） | `UNIQUE(session_id, dish_id)`；FK `session_id → business_session(id)`、`merchant_id → merchant(id)`、`dish_id → dish(id)`；CHECK `capacity ≥ 0`、`sold_qty ≥ 0`、`sold_qty ≤ capacity`、`price_fen ≥ 0`；`is_sold_out` 由手动或 `sold_qty >= capacity` 自动置位；`status IN (active,inactive)`；`name_snapshot`/`description_snapshot` 保存下单前菜品快照 |
 | `time_slot` | 营业场次时段 | `UNIQUE(session_id, start_time)`；FK `session_id → business_session(id)`、`merchant_id → merchant(id)`；CHECK `capacity ≥ 0`、`reserved_qty ≥ 0`、`reserved_qty ≤ capacity`、`end_time > start_time`；`reserved_qty` 按订单维度计数（1 单占 1）；`status IN (active,full,closed)` |
 
@@ -76,3 +77,25 @@
 - 场次 `rule_snapshot_json` 默认值（首期）：`deposit_ratio_bp=2000`（20%）、`cancel_cutoff_hours=0`、`refund_policy_text`（开席前顾客通过小程序取消并通知到商户全额退订金；商户取消或变更地点全额退订金）、`missed_policy_text`（开席后未到店/爽约不退订金）、`rule_version=v1`。
 - 历史快照不可变：地点变更不修改既有 `booking.location_snapshot_json`，仅写 `booking.pending_change_notice_json`（含 `requires_acknowledgement`、`before`/`after`、`session_version`、`reason`、`changed_at`）。
 - T09 对 T10/T11 表（`booking`、`booking_item`、`payment`、`refund`、`outbox_task`、`event_log`）采用运行时表存在性守卫 + 原始 SQL，迁移未建表时安全降级（返回空/0/安全跳过）；T10 迁移落地后按同一列投影启用联动。
+
+
+## 7. 城市运营与代理业务（D 组，T14）
+
+> 迁移文件：`services/api/migrations/0004_ops_city_agent.up.sql` / `.down.sql`（独立编号；表字符集 `utf8mb4_0900_ai_ci`、主键 `CHAR(26)` ULID、时间 `DATETIME(3)` UTC）。
+> 模块：`services/api/internal/ops`。复用 0002 的 `agent`、`agent_city`、`merchant_agent_binding`（代理主体独立于平台；`role_grant` + `agent_city` 授权城市；同一商户仅一条有效绑定）。
+
+| 表 | 说明 | 关键唯一约束 / 约束 |
+|---|---|---|
+| `agent_onboarding_lead` | 代理招募线索/入驻进度 | FK `city_id→city(id)`、`platform_id→platform(id)`、`agent_id→agent(id)`（可空）、`owner_user_id→user(id)`（可空）、`converted_merchant_id→merchant(id)`（可空）；`stage IN (lead,contacted,visited,onboarding,contract_signed,active,lost)`；索引 `(city_id,stage)`、`agent_id`、`platform_id` |
+| `operating_template` | 运营模板（平台审核发布） | `scope_type IN (platform,city,merchant)`；`category IN (menu_publish,prep,pricing,deposit,co_creation,retention)`；`status IN (draft,pending_review,published,archived)`；`version ≥ 1`；FK `platform_id→platform(id)`、`city_id→city(id)`、`merchant_id→merchant(id)`、`reviewed_by/created_by→user(id)`（可空）；索引 `(scope_type,scope_id,status)`、`(platform_id,category)` |
+| `training_task` | 培训任务（分配、反馈与完成） | `owner_type IN (agent,merchant)`；`status IN (pending,in_progress,completed,overdue,cancelled)`；FK `platform_id→platform(id)`、`city_id→city(id)`、`merchant_id→merchant(id)`、`template_id→operating_template(id)`、`assignee_user_id/created_by→user(id)`（可空）；`feedback_json` 保存完成反馈；索引 `(owner_type,owner_id,status)`、`(city_id,due_at)`、`merchant_id`、`assignee_user_id` |
+| `inspection_record` | 巡检记录 | `result IN (pass,rectify,fail)`；`status IN (submitted,rectifying,closed)`；`checklist_json` 保存检查项/得分/发现项（兼容 OpenAPI `score`/`findings`/`note`）；`attachments_json` 保存媒体 URL/附件；FK `city_id→city(id)`、`merchant_id→merchant(id)`、`agent_id→agent(id)`（可空）、`inspector_user_id→user(id)`（可空）；索引 `(merchant_id,inspected_at)`、`(city_id,inspected_at)`、`agent_id` |
+| `service_ticket` | 服务工单 | `UNIQUE(ticket_no)`（全局唯一 `uk_service_ticket_ticket_no`）；`type IN (complaint,support,exception_order,inspection_followup)`；`priority IN (low,normal,high,urgent)`；`status IN (open,assigned,in_progress,resolved,closed)`；FK `platform_id→platform(id)`、`city_id→city(id)`、`merchant_id→merchant(id)`、`agent_id→agent(id)`（可空）、`assignee_user_id/created_by→user(id)`（可空）；`related_booking_id` 不建 FK（`booking` 由后续迁移建立）；索引 `(merchant_id,status)`、`(city_id,status)`、`agent_id` |
+
+补充约定：
+
+- 代理数据隔离：城市代理仅可访问本人代理主体（`agent.user_id` 关联且 `active`）与 `agent_city` 有效授权城市的数据；线索按 `agent_id`；商户按有效 `merchant_agent_binding`（无有效绑定时按同城未绑定或商户 `agent_id`）；巡检/工单按归属代理、提交人/处理人或可见商户；越权资源统一 404。
+- 状态机：线索 `lead→contacted→visited→onboarding→contract_signed→active`（非终态可 `lost`；`onboarding`/`contract_signed`/`active` 可转化）；模板 `draft|pending_review→published`、`draft|pending_review|published→archived`；培训任务 `pending→in_progress|completed|cancelled`、`in_progress|overdue→completed|cancelled`；工单 `open→assigned|in_progress|closed`、`assigned→in_progress|closed`、`in_progress→resolved|closed`、`resolved→closed`。
+- 线索转化：同一事务创建 `merchant`（`status=active`、`onboarded_at=now`）、写入 `merchant_agent_binding`（如线索归属有效代理且代理覆盖线索城市）、按需创建 `user` + `user_identity(provider=phone)` + `role_grant(role=merchant_owner, scope_type=merchant)`，并更新线索 `stage=active` 与 `converted_merchant_id`。
+- 审计动作：`lead.create|update|stage|convert`、`operating_template.create|publish|archive`、`training_task.create|update`、`inspection_record.create`、`service_ticket.create|update`、`merchant.transfer_city`（含 `approval`/`previous_binding`/`new_binding` 快照）；转化闭环同时写 `merchant.create`、`merchant.bind_agent`、`role_grant.grant`、`user.create`。
+- 迁移回滚说明：`0004` down 会先恢复 `business_session` 的商户复合外键 `(merchant_id, city_id) → merchant(id, city_id)` 再删除 D 组 5 张表；若库中已存在跨城市迁移后 `business_session.city_id ≠ merchant.city_id` 的历史数据（按设计保留历史归属），回滚会因复合外键校验失败，需先完成数据对账/归档后再回滚；CI 与干净库 up→down→up 可重复执行（由 `tests/integration/migrations_test.go` 验证）。

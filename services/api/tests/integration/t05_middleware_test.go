@@ -710,7 +710,7 @@ func TestT05IntegrationFeaturePriorityKillBypass(t *testing.T) {
 	if cf := t05DecodeFlag(t, wCityOn); cf.ScopeType != "city" || cf.ScopeID != f.cityID || !cf.Enabled || cf.Version != 1 {
 		t.Fatalf("city flag 响应异常: %+v", cf)
 	}
-	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("city 开启后 operator dashboard status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 
@@ -719,7 +719,7 @@ func TestT05IntegrationFeaturePriorityKillBypass(t *testing.T) {
 	if wPlatOff.Code != http.StatusOK {
 		t.Fatalf("PUT global city_agent.enabled=false status=%d body=%s", wPlatOff.Code, wPlatOff.Body.String())
 	}
-	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("city 覆盖 platform 后 operator dashboard status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 
@@ -737,13 +737,13 @@ func TestT05IntegrationFeaturePriorityKillBypass(t *testing.T) {
 	if cf := t05DecodeFlag(t, wCityOn3); cf.Version != 3 {
 		t.Errorf("city city_agent.enabled version=%d, want 3", cf.Version)
 	}
-	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("city v3 true 后 operator dashboard status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 
 	// merchant 覆盖：/v1/agent/merchants/:id 的 scope 为 {CityID: city1, MerchantID: merchant1}。
 	agentMerchantPath := "/v1/agent/merchants/" + f.merchantID
-	if w := f.do(t, "GET", agentMerchantPath, f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", agentMerchantPath, f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("merchant 未覆盖时 operator 访问 agent merchants status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 	wMerOff := f.t05PutFlag(t, "merchant", f.merchantID, featureflag.CityAgentEnabled, false, "TEST_商户关闭代理")
@@ -776,21 +776,21 @@ func TestT05IntegrationFeaturePriorityKillBypass(t *testing.T) {
 		}
 	}
 	// 无商户路径参数的 dashboard 仍由 city 覆盖生效（501）。
-	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("merchant 覆盖不影响 dashboard status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 	// merchant true → 放行到 handler。
 	if w := f.t05PutFlag(t, "merchant", f.merchantID, featureflag.CityAgentEnabled, true, "TEST_商户开启代理"); w.Code != http.StatusOK {
 		t.Fatalf("PUT merchant true: %d %s", w.Code, w.Body.String())
 	}
-	if w := f.do(t, "GET", agentMerchantPath, f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", agentMerchantPath, f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("merchant true 后 agent merchants status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 	// 即使 city=false，merchant=true 仍覆盖 city（merchant 最细）。
 	if w := f.t05PutFlag(t, "city", f.cityID, featureflag.CityAgentEnabled, false, "TEST_城市关闭代理二"); w.Code != http.StatusOK {
 		t.Fatalf("PUT city false: %d %s", w.Code, w.Body.String())
 	}
-	if w := f.do(t, "GET", agentMerchantPath, f.tokens["operator"], "", nil); w.Code != http.StatusNotImplemented {
+	if w := f.do(t, "GET", agentMerchantPath, f.tokens["operator"], "", nil); w.Code != http.StatusOK {
 		t.Fatalf("merchant 覆盖 city=false 后 agent merchants status=%d body=%s, want 501", w.Code, w.Body.String())
 	}
 	if w := f.do(t, "GET", "/v1/agent/dashboard", f.tokens["operator"], "", nil); w.Code != http.StatusForbidden {

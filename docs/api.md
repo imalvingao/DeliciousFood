@@ -215,7 +215,7 @@
 - 未匹配路由（`NoRoute`）：404 `NOT_FOUND`（`接口不存在`）。
 - 参数绑定错误（路径/查询/请求头）：oapi-codegen `ErrorHandler` 转为 400 `VALIDATION_FAILED` 并填充 `details.fields`；非 400 状态归一化为 500 `INTERNAL_ERROR`，不泄露底层细节。
 - `/healthz` 返回 200 `{"status":"ok"}`；`/readyz` 数据库可用返回 200 `{"status":"ok","checks":{"db":"ok"}}`，不可用返回 503 `DEPENDENCY_UNAVAILABLE`。
-- T02 契约骨架阶段其余业务操作由 `Unimplemented` 占位实现返回 501 `NOT_IMPLEMENTED`（`接口尚未实现`）；T04 已实现 org/user 模块处理器，T05 已实现功能开关/白名单/审计管理接口，T09 已实现交易场次/菜单/库存/时段及公开查询/顾客确认与退款触发接口（见 §9）；其余数据面处理器随后续任务实现。
+- T02 契约骨架阶段其余业务操作由 `Unimplemented` 占位实现返回 501 `NOT_IMPLEMENTED`（`接口尚未实现`）；T04 已实现 org/user 模块处理器，T05 已实现功能开关/白名单/审计管理接口，T09 已实现交易场次/菜单/库存/时段及公开查询/顾客确认与退款触发接口（见 §9）；T14 已实现城市运营与代理业务模块（线索、入驻转化、运营模板、培训任务、巡检记录、服务工单、代理看板，见 §10）；其余数据面处理器随后续任务实现。
 - 请求体解析：`BindJSON(c, dst)` 失败返回 400 `VALIDATION_FAILED`；时间区间：`ParseTimeRange(c)` 解析 `from`/`to`（RFC3339，UTC），非法或 `from > to` 返回 400。
 - 分页辅助：`NormalizePage` / `NewPage`（来自生成参数 `*int`）/ `ParsePage`（查询串）/ `NewPageResponse`，默认 `page=1, page_size=20`，上限 100，越界返回 400 `VALIDATION_FAILED`；`items` 为 nil 时输出 `[]`。
 
@@ -282,7 +282,7 @@ make lint-openapi
 - `/readyz` 当前仅检查数据库连通性；Redis/对象存储检查由后续任务按依赖接入。
 - 功能开关解析每次请求实时读 DB（`LoadFlags` 单条 SQL，不做进程内缓存）；高并发场景下如需降低 DB 压力可后续增加短 TTL 缓存，但需保证 `killed=true` 及时生效。
 - 授权与功能开关拒绝审计在请求事务之外独立写入；若数据库不可用则审计写入静默失败（不阻断主流程），需由数据库高可用与日志告警兜底。
-- `/v1/agent/*` 等路由的处理器仍为占位实现，T05 仅保证权限链、开关与审计在其上生效。
+- T14 已实现 `/v1/agent/*` 中城市运营与代理业务模块相关接口（看板、城市/商户只读、线索、模板、培训、巡检、工单）及 `/v1/admin/operating-templates*`；`/v1/agent/revenue*`、`/v1/agent/channel-accounts*`、`/v1/agent/content-pool`、`/v1/agent/distribution-tasks` 等仍为占位实现（501），受 `agent_revenue.enabled`/`city_official_account.enabled` 等开关控制。
 
 ---
 
@@ -319,3 +319,42 @@ make lint-openapi
 - 库存与时段占用服务方法（供 T10 下单/取消/退款/过期在同一事务内复用）：`AdjustSessionMenuItemSoldQty(ctx, sessionMenuItemID, delta)`（超卖 409 `STOCK_INSUFFICIENT`，下架 409 `STOCK_INSUFFICIENT`）与 `ReserveTimeSlot(ctx, slotID, delta)`（满/关闭 409 `SLOT_FULL`），均对目标行 `SELECT ... FOR UPDATE`；批量时段更新按主键升序加锁避免死锁；写事务对 MySQL 1213/1205 瞬时并发错误自动重试（最多 5 次）。
 - 审计动作：`dish.create|update`、`session.create|copy|update|publish|cancel|location_change`、`session_menu_item.update`、`time_slot.batch_update`、`booking.refund_request`；`audit_log` 统一记录 actor/scope/target/before/after，`event_log` 以 `dedup_key` 幂等写入。
 - 说明：`business_session`/`session_menu_item`/`time_slot` 与 `booking` 等 T10/T11 表通过“表存在性守卫”解耦，迁移未包含对应表时取消/地点变更/确认/退款仍可执行但不产生跨表副作用；带订单的联动由集成测试以 stub 表验证（见 `tests/integration/t09_trade_test.go`、`t09_trade_flow_test.go`）。
+
+
+---
+
+## 10. 城市运营与代理业务（T14）
+
+- 模块：`services/api/internal/ops`（`model.go` / `repo.go` / `service.go` / `handlers.go` / `dto.go`），经 `internal/app/server.go` 转发接入 OpenAPI 路由。
+- 迁移：`services/api/migrations/0004_ops_city_agent.up.sql`（`agent_onboarding_lead`、`operating_template`、`training_task`、`inspection_record`、`service_ticket`；同时调整 `business_session` 外键以支持商户跨城市迁移时保留历史场次 `city_id`）。
+- 权限与隔离：
+  - `/v1/agent/*` 路由要求 `city_agent` 或 `city_operator`（`platform_admin` 可代管），并整体受功能开关 `city_agent.enabled` 控制；开关关闭时返回 403 `FEATURE_DISABLED`（`details.feature_key="city_agent.enabled"`）。
+  - 授权范围以会话 `user_id` + DB `role_grant` / `agent` / `agent_city` 为权威：`platform_admin` 覆盖全部城市；`city_operator` 覆盖授权城市；`city_agent` 覆盖“有效 `city_agent` 授权城市 ∩ 本人有效代理主体（`agent.user_id=user_id AND agent.status=active`）当前有效 `agent_city` 城市”，并要求代理授权有效。
+  - 城市代理仅可查询/操作本人代理与授权城市数据：线索按 `agent_id` 隔离；商户可见规则为“存在有效绑定则仅绑定代理可见；无有效绑定时同一授权城市内未绑定商户可见，若商户带 `agent_id` 则仅该代理可见”；巡检/工单按归属代理/本人提交/可见商户隔离；跨城市或跨代理资源统一返回 404（不泄露存在性），越权写返回 403/404。撤销 `role_grant` 或 `agent_city` 后同一 token 立即失效（403）。
+  - `/v1/admin/operating-templates*` 要求 `platform_admin`；代理侧 `/v1/agent/templates` 仅返回当前主体可见的 `published` 模板。
+- 接口清单：
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /v1/agent/dashboard` | 代理/运营看板：`agent`、`cities`、`merchant_count`、`active_merchant_count`、`pending_leads`、`open_tickets`、`revenue_summary`（T14 不实现分账结算，金额占位为 0），并补充 `leads_by_stage`、`training_by_status` |
+| `GET /v1/agent/cities` | 当前主体授权城市列表 |
+| `GET /v1/agent/merchants`、`GET /v1/agent/merchants/{id}` | 授权范围内商户分页/详情 |
+| `GET/POST /v1/agent/leads`、`GET/PATCH /v1/agent/leads/{id}` | 线索分页（`stage` 过滤）/创建/详情/更新；创建兼容 `name` 作为 `merchant_name` 别名，备注兼容 `notes`/`note`，跟进时间兼容 `next_follow_up_at`/`next_action_at` |
+| `POST /v1/agent/leads/{id}/stage` | 阶段推进（`{stage, note?}`），严格按线索状态机校验；备注追加至线索 `notes` 并写入审计 |
+| `POST /v1/agent/leads/{id}/convert` | 线索转化入驻（可选 `{owner_user_id?, owner_phone?, merchant_name?, category?, description?, address?, phone?}`）：同一事务创建 `active` 商户（`onboarded_at=now`）、按需开通商户管理员账号（`user` + `phone` 身份 + `merchant_owner` 角色授权）、写入代理有效绑定（线索关联代理时），并更新线索为 `active` + `converted_merchant_id` |
+| `GET /v1/agent/templates` | 已发布且当前主体可见的运营模板分页列表 |
+| `GET/POST /v1/admin/operating-templates`、`POST /v1/admin/operating-templates/{id}/publish`、`POST /v1/admin/operating-templates/{id}/archive` | 平台运营模板列表/创建（默认 `draft`，可指定 `pending_review`；`content` 兼容 `body_md`；可指定 `scope_type∈platform,city,merchant` 与 `scope_id`/`city_id`/`merchant_id`）/发布（审核：写 `reviewed_by`/`reviewed_at`/`published_at`）/归档 |
+| `GET/POST /v1/agent/training-tasks`、`PATCH /v1/agent/training-tasks/{id}` | 培训任务分页（`status` 过滤）/分配（支持 `owner_type=agent|merchant` + `owner_id`，未指定时按 `merchant_id`/`agent_id` 或代理本人推导；未显式传 `city_id` 时按代理有效授权城市推导，多城市歧义要求显式传入）/更新与反馈（`feedback` 兼容 `result`，写入 `feedback_json`；反馈默认将 `pending/in_progress/overdue` 置为 `completed` 并写 `completed_at`） |
+| `GET/POST /v1/agent/inspections` | 巡检记录分页/提交（`merchant_id` 必填；兼容 `score`/`findings`/`media_urls`/`note` 与 `checklist`/`attachments`/`result`/`rectification_note`/`status`；未显式给 `result` 时按 `score`（≥90 pass、≥60 rectify、否则 fail）或 `findings` 推导） |
+| `GET/POST /v1/agent/service-tickets`、`PATCH /v1/agent/service-tickets/{id}` | 服务工单分页（`status` 过滤）/创建（自动生成全局唯一 `ticket_no=ST-<ULID>`，`UNIQUE(ticket_no)` 兜底）/更新（标题/描述/优先级/处理人/解决方案/状态；`assignee_id` 兼容 `assignee_user_id`；指派/填写解决方案可自动推进状态，显式状态按状态机校验） |
+
+- 状态机：
+  - 线索阶段：`lead → contacted → visited → onboarding → contract_signed → active`；任一非终态可转 `lost`；`onboarding`/`contract_signed`/`active` 允许转化；已转化线索不可再变更阶段。非法迁移返回 409 `INVALID_STATE_TRANSITION`。
+  - 运营模板：`draft`/`pending_review` → `published`（需平台审核）；`draft`/`pending_review`/`published` → `archived`；非法迁移 409。
+  - 培训任务：`pending → in_progress|completed|cancelled`；`in_progress|overdue → completed|cancelled`；`completed|cancelled` 为终态。
+  - 服务工单：`open → assigned|in_progress|closed`；`assigned → in_progress|closed`；`in_progress → resolved|closed`；`resolved → closed`；`closed` 为终态；`resolved`/`closed` 自动写 `resolved_at`/`closed_at`。
+- 审计动作（均在同一事务写入 `audit_log`，含 before/after 快照）：`lead.create|update|stage|convert`、`operating_template.create|publish|archive`、`training_task.create|update`、`inspection_record.create`、`service_ticket.create|update`；转化闭环同时记录 `merchant.create`、`merchant.bind_agent`、`role_grant.grant`、`user.create`。撤销 `role_grant` 即时失效，`lead.convert` 的 `after_json` 固化商户/绑定/负责人快照。
+- 商户城市归属迁移（`POST /v1/admin/merchants/{id}/transfer-city`，T04 实现并由 T14 增强）：以“审批记录 + 审计 + 快照”（无独立实体表）实现，`after_json.approval` 固化 `approved_by`/`approved_role`/`approved_at`/`reason`/`request_id`，同时记录 `previous_binding`/`new_binding` 快照与 `agent_covered_new_city`/`historical_city_preserved` 标记；旧绑定结束并保留发生时 `city_id`，代理覆盖新城市时新建绑定，否则清空商户 `agent_id`；已发生营业场次 `city_id` 保持不变（`0004` 将 `business_session` 的商户复合外键拆分为 `merchant_id` 与 `city_id` 两个外键）。历史订单/账单/结算归属不变（相关表由后续任务迁移落地后沿用同一原则）。
+- 请求/响应兼容说明：OpenAPI 生成 DTO 字段有限，响应在保持 OpenAPI 字段名兼容的基础上补充架构字段：`agent_onboarding_lead` 的 `source`/`notes`/`next_action_at`/`owner_user_id`/`platform_id`，`operating_template` 的 `scope_type`/`scope_id`/`city_id`/`merchant_id`/`body_md`/`reviewed_by`/`reviewed_at`/`created_by`，`training_task` 的 `owner_type`/`owner_id`/`template_id`/`assignee_user_id`/`feedback`/`created_by`，`inspection_record` 的 `result`/`rectification_note`/`status`/`checklist`/`attachments`/`city_id`，`service_ticket` 的 `ticket_no`/`type`/`resolved_at`/`closed_at`/`resolution`/`city_id`/`created_by`。创建类接口按 OpenAPI 返回 201，更新/动作/查询返回 200。
+- 测试：单元测试 `services/api/internal/ops/service_test.go`、`handlers_test.go`（状态机矩阵、校验器、可见性/范围、DTO/快照、请求解析别名与 401）；集成测试 `services/api/tests/integration/t14_ops_test.go`（开关关闭 403 `FEATURE_DISABLED`、跨城市/同城跨代理隔离、撤销授权即时 403、线索→阶段→转化开通商户闭环、模板审核发布归档、培训分配反馈、巡检推导、工单状态机与 `ticket_no` 唯一约束、看板聚合、transfer-city 历史归属与审批审计快照）；迁移往返测试 `tests/integration/migrations_test.go`（version=4 up→down→up）。
+- 已知限制：T14 不包含代理收益账单/结算（`/v1/agent/revenue*` 仍 501，归属 T15）；看板 `revenue_summary` 固定为 0；`0004` 回滚在库中已存在“迁移后商户城市与历史场次城市不一致”的数据时需先对账处理（历史不可改写的设计结果），干净数据与 CI 往返迁移正常。
