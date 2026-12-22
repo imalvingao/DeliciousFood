@@ -117,6 +117,36 @@ export function Input({
   );
 }
 
+interface TextareaProps {
+  value?: string;
+  onInput?: (event: { detail: { value: string }; target: EventTarget | null }) => void;
+  placeholder?: string;
+  name?: string;
+  maxlength?: number;
+  nativeProps?: Record<string, string>;
+  className?: string;
+}
+
+export function Textarea({ value, onInput, placeholder, name, maxlength, nativeProps, className }: TextareaProps) {
+  const native = domProps(nativeProps ?? {});
+  return (
+    <textarea
+      className={className}
+      value={value ?? ''}
+      placeholder={placeholder}
+      name={name}
+      maxLength={maxlength}
+      {...native}
+      onChange={(event) => {
+        onInput?.({
+          detail: { value: event.target.value },
+          target: event.target,
+        });
+      }}
+    />
+  );
+}
+
 export function Image({ className, src }: { className?: string; src?: string }) {
   return <img className={className} src={src} alt="" />;
 }
@@ -125,5 +155,5 @@ export function ScrollView({ children, className }: BaseProps) {
   return <div className={className}>{children}</div>;
 }
 
-const components = { View, Text, Button, Navigator, Input, Image, ScrollView };
+const components = { View, Text, Button, Navigator, Input, Textarea, Image, ScrollView };
 export default components;

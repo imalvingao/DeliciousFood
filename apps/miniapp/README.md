@@ -1,4 +1,4 @@
-# apps/miniapp 小程序端（T03 + T08）
+# apps/miniapp 小程序端（T03 + T08 + T12）
 
 Taro 4.3.3 + React 18 + TypeScript 18，`weapp` 为主构建、`h5` 为预览/自动化测试（Taro H5 browser 路由）。所有接口统一经 `packages/api-client` 发出，页面内禁止直接 `fetch` / `Taro.request` 或硬编码接口路径。
 
@@ -16,6 +16,21 @@ Taro 4.3.3 + React 18 + TypeScript 18，`weapp` 为主构建、`h5` 为预览/�
 | 商户工作台首页 | `src/pages/merchant/dashboard/index.tsx` | 展示商户上下文、角色（商户老板/店员）、生效权限与按权限过滤的功能入口（场次编辑、场次素材、订单管理、核销、退款处理、提议管理、评价回复、营业日账单），支持切换顾客端与退出 |
 | 营业日账单 | `src/pages/merchant/bills/index.tsx` | 展示 `saas_day_fee` 计费标准（6.60 元 / 有效营业日，660 分，按 `tariff_version` 版本计费）；`GET /v1/merchant/bills` 返回 501 时展示“账单明细暂未开放”降级提示，不展示 9.9 元 / 990 分 / 首期免费等旧口径 |
 | 占位页面 | `src/components/RoutePlaceholder.tsx` | 按架构 §8.2 预置顾客端/商户端路由，均接入 `RouteGuard`，供 T12/T13 等后续任务实现 |
+
+## 已交付功能（T12 顾客端全流程）
+
+复用 T08 登录态、角色分流与 `packages/api-client`；所有请求均经 `src/services/customer.ts` 调用 `api-client`，页面不直接发起请求。
+
+| 模块 | 实现位置 | 说明 |
+|---|---|---|
+| 商户专属主页 | `src/components/MerchantHome.tsx`、`src/pages/customer/home/index.tsx` | 解析 `share_token`（携带登录态时加入入口白名单）；展示商户信息、今日场次/菜品预览、售罄与满时段状态、`rule_snapshot` 原文（规则版本、订金比例、抵扣/退款/爽约/截止时间）；支持关注/取消关注、复制分享链接并上报分享事件；未登录展示登录引导并保留 `share_token` 等上下文 |
+| 预约下单 | `src/pages/customer/booking/index.tsx` | 选时段/人数/菜品（售罄禁用、满时段禁用提示）；试算菜品总额、订金（`ceil(total × bp / 10000)`）与到店尾款；规则确认步骤完整展示 `rule_snapshot` 抵扣/退款/爽约/截止时间/版本；提交订单携带 `Idempotency-Key`；支持 Mock 支付与微信支付占位；支付后轮询 `GET /v1/payments/{id}` 并显示订单号；处理 `STOCK_INSUFFICIENT`、`SLOT_FULL`、`BOOKING_EXPIRED`、`FEATURE_DISABLED`、`WHITELIST_REQUIRED` 等错误提示 |
+| 我的订单/详情 | `src/pages/customer/bookings/index.tsx` | 订单列表（状态筛选、支付/退款状态）；订单详情展示并校验 `rule_snapshot` 与下单时一致、支付/退款记录、核销码与二维码 payload（`dfredeem://...`，支持刷新核销码）、地点变更通知（变更后地址、确认知悉、申请退款；已自动退款时提示无需重复申请）、取消/退款入口 |
+| 订单评价 | `src/pages/customer/review/index.tsx` | 已核销订单提交评分（1–5）、内容、图片地址；展示评价成功与已提交内容；重复评价等错误提示 |
+| 共创提议 | `src/pages/customer/ideas/index.tsx` | 提交提议（标题/说明）、投票/取消投票、评论、展示票数与评论数、状态/进度步骤、分享卡/分享链接 |
+| 规则快照卡片 | `src/components/RuleSnapshotCard.tsx` | 规则确认页与订单详情复用的展示组件，直接渲染服务端 `rule_snapshot` 文案（不写死退订规则） |
+| 错误提示组件与口径 | `src/components/CustomerErrorNotice.tsx`、`src/config/customer-flow.ts` | 统一错误码提示与稳定 testid（`slot-full-notice`、`stock-insufficient-notice`、`feature-disabled-notice`、`whitelist-required-notice` 等）、可重试判定、金额/状态/时间格式化与表单校验 |
+| 服务层 | `src/services/customer.ts` | 封装商户今日主页/场次/关注/分享卡解析与事件上报、下单/订单/支付/退款/取消/变更知悉/核销码/评价、共创提议/投票/评论，全部经 `api-client` |
 
 ## 路由与访问控制
 
@@ -67,11 +82,11 @@ pnpm --filter miniapp test              # 单元 + 组件
 pnpm --filter miniapp test:integration  # 真实 Go API + MySQL 集成测试（需按下节准备）
 ```
 
-当前基线（2026-12-22）：单元测试 56/56 通过（7 个测试文件），组件测试 35/35 通过（3 个文件：`home-login.test.tsx`、`merchant-flow.test.tsx`、`guards-and-profile.test.tsx`），真实后端集成测试 6/6 通过（`auth-role-profile.integration.tsx`）。
+当前基线（2026-12-22）：单元测试 69/69 通过（8 个测试文件，含 `src/config/customer-flow.test.ts` 13 个 T12 用例），组件测试 70/70 通过（4 个文件，含 `tests/components/customer-flow.test.tsx` 35 个 T12 用例），真实后端集成测试：T12 7/7 通过（`customer-flow.integration.tsx`）、T08 6/6 通过（`auth-role-profile.integration.tsx`），Playwright E2E 5/5 通过（`e2e/t12-customer-flow.spec.ts`）。
 
-- 单元测试覆盖：路由表与页面文件一致性、产品/计费口径格式化、角色权限与路由裁决、登录/绑定表单校验与 redirect 清洗、API 错误归一化、Token 存储与 Taro.request 适配、禁止页面直连请求静态检查等。
-- 组件测试覆盖：首页登录/Mock/微信渠道降级与错误展示、商户登录/无商户角色提示/工作台权限过滤/账单 501 降级与 500 重试、未登录守卫重定向、个人中心资料与退出、身份绑定确认与解绑保护。
-- 集成测试仅模拟 Taro 运行时与 `@tarojs/components`，其余使用真实 `packages/api-client`、真实 `fetch`、真实 Go API 与 MySQL；覆盖健康探针、渠道 501/微信 503/错误密码 401/未登录 401、商户登录→me→logout 吊销、顾客真实 UI 登录与个人中心/退出、商户登录→工作台与账单降级、Mock 身份复用、显式绑定/重复绑定 409/跨账号冲突 409/解绑最后身份 409。
+- 单元测试覆盖：路由表与页面文件一致性、产品/计费口径格式化、角色权限与路由裁决、登录/绑定表单校验与 redirect 清洗、API 错误归一化、Token 存储与 Taro.request 适配、禁止页面直连请求静态检查；T12 覆盖订金/尾款计算、金额/比例/截止时间/时区格式化、状态映射、错误码固定提示与可重试标记、幂等键、预约/评价/提议表单校验与规则快照一致性谓词。
+- 组件测试覆盖：首页登录/Mock/微信渠道降级与错误展示、商户登录/无商户角色提示/工作台权限过滤/账单 501 降级与 500 重试、未登录守卫重定向、个人中心资料与退出、身份绑定确认与解绑保护；T12 覆盖商户主页（分享卡、规则快照、售罄/满时段、关注/分享、登录引导）、预约与规则确认、支付轮询、订单列表/详情与变更通知/退款/核销码、评价提交、共创提议/投票/评论/进度、错误态与 `FEATURE_DISABLED`/`WHITELIST_REQUIRED` 提示。
+- 集成测试仅模拟 Taro 运行时与 `@tarojs/components`，其余使用真实 `packages/api-client`、真实 `fetch`、真实 Go API 与 MySQL；T08 覆盖健康探针、渠道 501/微信 503/错误密码 401/未登录 401、商户登录→me→logout 吊销、顾客真实 UI 登录与个人中心/退出、商户登录→工作台与账单降级、Mock 身份复用、显式绑定/重复绑定 409/跨账号冲突 409/解绑最后身份 409；T12 覆盖未登录分享卡落地浏览、登录后关注/分享/进入预约页、选时段/菜品→规则确认→Mock 支付→商户确认→核销码→商户核销→评价全链路、地点变更通知确认知悉/申请退款、`SLOT_FULL`/`STOCK_INSUFFICIENT` 抢占错误、共创提议提交/投票/评论。
 
 ### 真实后端集成测试环境
 
@@ -102,9 +117,41 @@ MINIAPP_API_BASE_URL='http://127.0.0.1:18086' pnpm --filter miniapp test:integra
 - 登录接口按 IP 每分钟限流 10 次；集成测试包含 8 次登录请求（含 401/409 分支），每次运行前重启 API 进程可重置窗口。
 - 测试数据可重复执行：顾客夹具幂等插入；Mock 登录用例使用唯一授权码创建独立用户。
 
+### T12 顾客端集成测试环境
+
+T12 使用独立隔离库 `deliciousfood_t12_test`，不污染 T08 或共享测试库：
+
+```bash
+MYSQL="$HOME/.local/share/toolchains/mysql80/mysql-8.0.40-macos14-arm64/bin/mysql"   # 按本机路径调整
+$MYSQL -h127.0.0.1 -P13306 -uroot -e "CREATE DATABASE IF NOT EXISTS deliciousfood_t12_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+  GRANT ALL PRIVILEGES ON deliciousfood_t12_test.* TO 'deliciousfood'@'%'; FLUSH PRIVILEGES;"
+
+# 1) 迁移并写入 TEST_ 种子（TEST_MERCHANT 等），再导入顾客与 T12 夹具（必须 utf8mb4）
+(cd services/api && DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:13306)/deliciousfood_t12_test?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true' go run ./cmd/migrate up)
+(cd services/api && DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:13306)/deliciousfood_t12_test?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true' SEED_PLATFORM_ADMIN_PASSWORD='<本地口令>' SEED_MERCHANT_ADMIN_PASSWORD='<本地口令>' go run ./cmd/seed --test)
+$MYSQL -h127.0.0.1 -P13306 -uroot --default-character-set=utf8mb4 deliciousfood_t12_test < apps/miniapp/tests/integration/fixtures/test-customer.sql
+$MYSQL -h127.0.0.1 -P13306 -uroot --default-character-set=utf8mb4 deliciousfood_t12_test < apps/miniapp/tests/integration/fixtures/t12-customer-flow.sql
+# 夹具时间按导入时刻动态生成，每次集成测试前请重新导入 t12-customer-flow.sql
+
+# 2) 启动 API（独立端口，PAYMENT_PROVIDER=mock；测试完成后停止该进程）
+(cd services/api && \
+  DATABASE_URL='mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:13306)/deliciousfood_t12_test?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true' \
+  HTTP_ADDR=127.0.0.1:18086 APP_ENV=test JWT_SECRET='<本地测试密钥>' SESSION_SECRET='<本地测试密钥>' \
+  PAYMENT_PROVIDER=mock MOCK_PAYMENT_SECRET='<本地测试密钥>' PUBLIC_BASE_URL='http://127.0.0.1:18086' \
+  go run ./cmd/api)
+
+# 3) 运行单个集成文件（不要与 T08 文件共用同一 API 进程，避免触发登录限流 10 次/分钟）
+MINIAPP_API_BASE_URL='http://127.0.0.1:18086' pnpm --dir apps/miniapp exec vitest run --config vitest.integration.config.mts tests/integration/customer-flow.integration.tsx
+```
+
+- 环境变量 `T12_MERCHANT_USERNAME/PASSWORD`、`T12_CUSTOMER_USERNAME/PASSWORD` 可覆盖夹具默认的 `TEST_` 测试账号；默认值仅用于隔离测试库。
+- 夹具覆盖主流程场次、地点变更场次、满时段/竞态时段、售罄/限量菜品及可辨识的 `TEST_` 规则文案，用于验证规则确认页与订单详情展示的 `rule_snapshot` 与服务端一致。
+- 涉及退款/地点变更的事务需要 MySQL `tmpdir` 可写；若沿用自定义启动参数遇到 `Can't create/write to file`，请确保对应临时目录存在。
+- 若把两个集成文件一起执行（`pnpm test:integration`），T08 与 T12 合计登录次数会超过 10 次/分钟；请分别使用新启动的 API 进程运行。
+
 ### H5 真实浏览器冒烟
 
-T23 验收套件位于远程分支 `feat/i74-101-acceptance-tests` 的 `e2e/`（仓库当前未声明 `@playwright/test`，由后续集成任务补齐）。T08 交付时使用外部 Playwright + Chromium 对 `dist/h5` 静态构建（本地 HTTP 服务器 SPA fallback + `/api` 代理到 Go API）执行真实浏览器冒烟，10 步全部通过：
+T23 验收套件位于远程分支 `feat/i74-101-acceptance-tests` 的 `e2e/`；仓库根目录现已声明 `@playwright/test` 并提供 T12 真实浏览器 E2E（见下节）。T08 交付时使用外部 Playwright + Chromium 对 `dist/h5` 静态构建（本地 HTTP 服务器 SPA fallback + `/api` 代理到 Go API）执行真实浏览器冒烟，10 步全部通过：
 
 1. 首页展示“夜宵共创”、6.60 元口径、`/healthz` 正常，无旧口径；
 2. 未登录访问个人中心重定向首页登录面板并携带 `redirect`；
@@ -117,7 +164,33 @@ T23 验收套件位于远程分支 `feat/i74-101-acceptance-tests` 的 `e2e/`（
 9. 营业日账单页展示 6.60 元 / 660 分 / `saas_day_fee`，501 时展示降级提示且无错误态、无旧口径；
 10. 商户退出后再次访问账单被重定向，登录后按 `redirect` 回跳账单页。
 
+### Playwright E2E（T12 顾客端全流程）
+
+仓库根目录 `playwright.config.ts` + `apps/miniapp/e2e/` 提供真实 Chromium（`channel: 'chromium'` 新 headless 模式）+ 真实 Go API + MySQL 隔离库 + `dist/h5` 静态构建的端到端测试：
+
+- `e2e/global-setup.mjs`：导入 `t12-customer-flow.sql`，启动 Go API（`T12_E2E_API_BIN` 指定已编译二进制，否则 `go run ./cmd/api`），启动 `e2e/serve-h5.mjs` 托管 `dist/h5` 并将 `/api/*` 代理到 API；测试结束后按进程组终止本次启动的精确子进程。
+- `e2e/serve-h5.mjs`：静态文件服务 + SPA fallback（无扩展名的 GET/HEAD 回退 `index.html`）+ `/api` 代理。
+- `e2e/t12-customer-flow.spec.ts`（5 条串行用例）：
+  1. 分享卡落地未登录浏览商户主页、登录引导、登录后关注/分享、进入预约页并验证售罄/满时段禁用；
+  2. 全链路：登录 → 选时段/菜品 → 规则确认快照 → Mock 支付 → 成功页订单号 → 订单详情规则快照一致 → 商户确认 → 核销码 → 商户核销 → 刷新状态已核销 → 评价提交并在商户评价接口验证持久化；
+  3. 地点变更通知：两笔已支付订单，商户修改场次地址后界面展示变更后地址/规则快照/退款处理中，确认知悉后通知消失；另一笔申请退款提示无需重复申请；
+  4. 下单错误提示：API 抢占时段后前端提交展示 `SLOT_FULL`；API 抢占库存后前端提交展示 `STOCK_INSUFFICIENT`；
+  5. 共创提议：提交提议、投票、评论并展示计数/进度。
+
+执行前置：已构建 `apps/miniapp/dist/h5`、MySQL 可连通且 `deliciousfood_t12_test` 已迁移并写入 `TEST_MERCHANT`/`TEST_customer` 夹具（`global-setup.mjs` 会导入 T12 夹具），并确保 MySQL `tmpdir` 目录存在。
+
+```bash
+pnpm --filter miniapp build:h5
+T12_E2E_API_BIN=/path/to/df-api \
+T12_E2E_MYSQL_BIN="$HOME/.local/share/toolchains/mysql80/mysql-8.0.40-macos14-arm64/bin/mysql" \
+pnpm exec playwright test
+```
+
+可用环境变量：`T12_E2E_DATABASE_URL`、`T12_E2E_DB_HOST`、`T12_E2E_DB_PORT`、`T12_E2E_DB_USER`、`T12_E2E_DB_PASSWORD`、`T12_E2E_DB_NAME`、`T12_E2E_MYSQL_BIN`、`T12_E2E_API_BIN`、`T12_E2E_API_PORT`（默认 18086）、`T12_E2E_WEB_PORT`（默认 4173）、`T12_E2E_BASE_URL`、`T12_E2E_SKIP_FIXTURE=1`。未安装 chromium-headless-shell 时配置已改用完整 Chromium（需先执行 `pnpm exec playwright install chromium`）。
+
 ## 已知限制与上游缺口
+
+- 服务端 `GET /v1/bookings/{id}` 的 `BookingDetailDTO` 当前将 `review` 字段固定置空（`services/api/internal/payment/dto.go`），评价提交成功后订单详情无法从该接口回显已评价内容；前端组件已支持渲染 `detail.review`，当前通过本地成功态展示提交结果，真实后端测试通过 `GET /v1/merchant/reviews` 验证评价已持久化。该问题已反馈服务端/架构角色，前端未修改服务端实现。
 
 - `cmd/seed --test` 目前仅创建 `TEST_platform_admin` 与 `TEST_merchant_owner`，缺少 T23 验收依赖的 `TEST_customer`；当前由 `tests/integration/fixtures/test-customer.sql` 临时补齐，待 T04 seed 修复后可移除该补偿说明。
 - `/v1/channels`、`/v1/merchant/bills`、`/v1/merchant/dashboard` 当前为 501 `NOT_IMPLEMENTED` 占位；前端已按降级提示处理，账单明细待 T15 接口实现后自动展示。

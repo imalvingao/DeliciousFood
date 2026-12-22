@@ -43,7 +43,9 @@ export default function AppButton({
       aria-label={ariaLabel ?? label}
       data-testid={testId}
       data-disabled={disabled ? 'true' : 'false'}
-      onClick={() => {
+      onClick={(event) => {
+        // 按钮常位于可点击卡片内部（如商户主页场次卡）；阻止冒泡，避免同时触发外层卡片跳转造成重复导航。
+        (event as unknown as { stopPropagation?: () => void })?.stopPropagation?.();
         if (disabled) {
           return;
         }
