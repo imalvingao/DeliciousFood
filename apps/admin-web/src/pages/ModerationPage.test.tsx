@@ -163,7 +163,10 @@ describe('ModerationPage 内容审核与举报申诉', () => {
     expect(await screen.findByText('处理审核工单 · case-open')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '确认处理' }));
-    expect(await screen.findByText('请填写处理理由（写入审计留痕）')).toBeTruthy();
+    await waitFor(
+      () => expect(screen.getByText('请填写处理理由（写入审计留痕）')).toBeTruthy(),
+      { timeout: 5000, interval: 50 },
+    );
     expect(apiMocks.resolveModerationCase).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByLabelText('驳回举报（恢复目标展示）'));

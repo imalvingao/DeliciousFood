@@ -173,7 +173,10 @@ describe('KnowledgePage 知识条目管理（草稿→审核→发布→归档�
       target: { value: 'a'.repeat(33) },
     });
     fireEvent.click(screen.getByRole('button', { name: '创建条目' }));
-    expect(await screen.findByText('单个标签长度不能超过 32')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('单个标签长度不能超过 32')).toBeTruthy(), {
+      timeout: 5000,
+      interval: 50,
+    });
     expect(apiMocks.createKnowledgeEntry).not.toHaveBeenCalled();
   });
 

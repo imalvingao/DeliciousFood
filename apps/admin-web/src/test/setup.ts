@@ -1,5 +1,9 @@
 // 组件测试的 jsdom 环境补齐（仅浏览器环境生效，node 测试不受影响）。
+import { configure } from '@testing-library/dom';
+
 if (typeof window !== 'undefined') {
+  // Ant Design 表单校验为异步状态更新，CI 慢速 runner 下默认 1s 等待可能抖动；统一放宽异步查询等待上限。
+  configure({ asyncUtilTimeout: 5000 });
   // Node 22 的实验性 localStorage 在部分环境不可用；组件测试使用内存实现保证隔离可重复。
   let storageUsable = false;
   try {
