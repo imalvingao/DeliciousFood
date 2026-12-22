@@ -1,4 +1,4 @@
--- 0008_channel：渠道矩阵与内容分发域（T18）——channel、channel_account、content_license、distribution_task。
+-- 0009_channel：渠道矩阵与内容分发域（T18）——channel、channel_account、content_license、distribution_task。
 -- 依据：架构 v0.1 §2.2 C 组 / §4.7 / §8.1 与 I74-96 已确认口径；独立编号迁移，不修改 0001–0007。
 -- 说明：
 --   * channel 为能力矩阵数据源（UNIQUE(provider)），capabilities_json 每项能力形如

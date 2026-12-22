@@ -13,6 +13,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/imalvingao/DeliciousFood/services/api/internal/ai"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/billing"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/payment"
@@ -111,6 +112,17 @@ func run() error {
 		},
 	})
 	runner.SetDistributionPublisher(channelSvc)
+
+	aiSvc := ai.NewService(ai.NewRepo(gdb), gdb, clk, ai.Options{
+		Flags:        featureflag.NewResolver(gdb, nil),
+		ProviderName: cfg.AIProvider,
+		APIBase:      cfg.AIAPIBase,
+		APIKey:       cfg.AIAPIKey,
+		Model:        cfg.AIModel,
+		DailyQuota:   cfg.AIDailyQuota,
+		Logger:       logger,
+	})
+	runner.SetAIGenerator(aiSvc)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

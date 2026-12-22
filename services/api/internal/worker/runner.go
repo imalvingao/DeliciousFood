@@ -53,6 +53,11 @@ type DistributionPublisher interface {
 	HandlePublishDead(ctx context.Context, payload map[string]any, errMsg string, attempts int) error
 }
 
+// AIGenerator 是 AI 建议异步生成能力（由 *ai.Service 实现）。
+type AIGenerator interface {
+	ProcessGenerationJob(ctx context.Context, jobID string) error
+}
+
 // Runner 是后台任务执行器。
 type Runner struct {
 	gdb      *gorm.DB
@@ -60,6 +65,7 @@ type Runner struct {
 	svc      *payment.Service
 	billing  BillingSettler
 	channel  DistributionPublisher
+	aiGen    AIGenerator
 	clk      clock.Clock
 	workerID string
 	logger   *slog.Logger
@@ -94,6 +100,9 @@ func (r *Runner) SetBillingSettler(s BillingSettler) { r.billing = s }
 
 // SetDistributionPublisher 注册渠道分发发布器（可选；由组合根注入 T18 渠道服务）。
 func (r *Runner) SetDistributionPublisher(p DistributionPublisher) { r.channel = p }
+
+// SetAIGenerator 注册 AI 建议生成器（可选；由组合根注入 T20 AI 服务）。
+func (r *Runner) SetAIGenerator(g AIGenerator) { r.aiGen = g }
 
 func (r *Runner) now() time.Time { return r.clk.Now().UTC() }
 
@@ -235,6 +244,18 @@ func (r *Runner) executeTask(ctx context.Context, task payment.OutboxTask) error
 			refundID = task.AggregateID
 		}
 		return r.svc.ExecuteRefund(ctx, refundID)
+	case "ai.generate":
+		if r.aiGen == nil {
+			return fmt.Errorf("ai generator not configured")
+		}
+		jobID := strings.TrimSpace(stringFromPayload(payload["job_id"]))
+		if jobID == "" {
+			jobID = task.AggregateID
+		}
+		if jobID == "" {
+			return fmt.Errorf("ai.generate missing job_id")
+		}
+		return r.aiGen.ProcessGenerationJob(ctx, jobID)
 	case "notify_session_cancelled", "notify_session_changed":
 		// 通知类任务由后续通知模块实现；T10 仅消费且视为成功（幂等）。
 		return nil

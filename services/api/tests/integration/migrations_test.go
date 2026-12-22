@@ -125,9 +125,10 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 	t10Tables := []string{"booking", "booking_item", "redemption", "payment", "refund", "reconcile_case", "idempotency_record", "outbox_task"}
 	t15Tables := []string{"tariff_version", "service_day_bill", "billing_adjustment", "agent_revenue_ledger"}
 	t11Tables := []string{"media_asset", "content_post", "moderation_case", "co_creation_idea", "idea_vote", "idea_comment", "review", "reaction", "share_event", "event_log"}
+	t20Tables := []string{"generation_job", "ai_advice", "knowledge_entry"}
 	t18Tables := []string{"channel", "channel_account", "content_license", "distribution_task"}
 
-	// 第 1 次 up：应应用 0001..0008（含 0007_social、0008_channel，version=8）。
+	// 第 1 次 up：应应用 0001..0009（含 0007_social、0008_ai、0009_channel，version=9）。
 	withMigrator(t, func(m *db.Migrator) {
 		if err := m.Up(); err != nil {
 			t.Fatalf("第 1 次 up 失败: %v", err)
@@ -136,8 +137,8 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("读取版本失败: %v", err)
 		}
-		if !ok || v != 8 || dirty {
-			t.Fatalf("version = (%d, dirty=%v, ok=%v), want (8, false, true)", v, dirty, ok)
+		if !ok || v != 9 || dirty {
+			t.Fatalf("version = (%d, dirty=%v, ok=%v), want (9, false, true)", v, dirty, ok)
 		}
 	})
 	gdb := openDB(t)
@@ -167,6 +168,11 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 			t.Fatalf("up 后内容社交表 %s 不存在", name)
 		}
 	}
+	for _, name := range t20Tables {
+		if !tableExists(t, gdb, name) {
+			t.Fatalf("up 后 AI 表 %s 不存在", name)
+		}
+	}
 	for _, name := range t18Tables {
 		if !tableExists(t, gdb, name) {
 			t.Fatalf("up 后渠道分发表 %s 不存在", name)
@@ -190,6 +196,7 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		"uk_agent_revenue_ledger_agent_type_source",
 		"uk_media_asset_storage_key", "uk_idea_vote_idea_user", "uk_review_booking",
 		"uk_reaction_target_user_type", "uk_share_event_dedup_key", "uk_event_log_dedup_key",
+		"uk_generation_job_idempotency_key",
 		"uk_channel_provider", "uk_channel_account_channel_owner_external", "uk_distribution_task_idempotency_key"} {
 		var n int64
 		if err := gdb.Raw(
@@ -210,7 +217,32 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		}
 	})
 
-	// down 1 步：仅回滚 0008_channel，version 回到 7，T18 表删除，T11/T15/T10/D 组/T09/A 组表保留。
+	// down 1 步：仅回滚 0009_channel，version 回到 8，T18 表删除，T20/T11/T15/T10/D 组/T09/A 组表保留。
+	withMigrator(t, func(m *db.Migrator) {
+		if err := m.Steps(-1); err != nil {
+			t.Fatalf("down 1（至 v8）失败: %v", err)
+		}
+		v, dirty, ok, err := m.Version()
+		if err != nil {
+			t.Fatalf("读取版本失败: %v", err)
+		}
+		if !ok || v != 8 || dirty {
+			t.Fatalf("down 1（至 v8）后 version = (%d, dirty=%v, ok=%v), want (8, false, true)", v, dirty, ok)
+		}
+	})
+	gdb = openDB(t)
+	for _, name := range t18Tables {
+		if tableExists(t, gdb, name) {
+			t.Fatalf("down 至 v8 后 T18 表 %s 仍存在", name)
+		}
+	}
+	for _, name := range append(append(append([]string{}, aGroupTables...), dGroupTables...), append(append(append([]string{}, t09Tables...), t10Tables...), append(append(t15Tables, t11Tables...), t20Tables...)...)...) {
+		if !tableExists(t, gdb, name) {
+			t.Fatalf("down 至 v8 后表 %s 应保留", name)
+		}
+	}
+
+	// 再 down 1 步：仅回滚 0008_ai，version 回到 7，T20 表删除，其余表保留。
 	withMigrator(t, func(m *db.Migrator) {
 		if err := m.Steps(-1); err != nil {
 			t.Fatalf("down 1（至 v7）失败: %v", err)
@@ -224,9 +256,9 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 		}
 	})
 	gdb = openDB(t)
-	for _, name := range t18Tables {
+	for _, name := range t20Tables {
 		if tableExists(t, gdb, name) {
-			t.Fatalf("down 至 v7 后 T18 表 %s 仍存在", name)
+			t.Fatalf("down 至 v7 后 AI 表 %s 仍存在", name)
 		}
 	}
 	for _, name := range append(append(append([]string{}, aGroupTables...), dGroupTables...), append(append(append([]string{}, t09Tables...), t10Tables...), append(t15Tables, t11Tables...)...)...) {
@@ -419,15 +451,15 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 			t.Fatalf("第 2 次 up 失败: %v", err)
 		}
 		v, dirty, ok, err := m.Version()
-		if err != nil || !ok || dirty || v != 8 {
-			t.Fatalf("第 2 次 up 后 version = (%d, dirty=%v, ok=%v, err=%v), want (8,false,true,nil)", v, dirty, ok, err)
+		if err != nil || !ok || dirty || v != 9 {
+			t.Fatalf("第 2 次 up 后 version = (%d, dirty=%v, ok=%v, err=%v), want (9,false,true,nil)", v, dirty, ok, err)
 		}
 	})
 	gdb = openDB(t)
 	if !tableExists(t, gdb, "bootstrap_marker") {
 		t.Fatalf("第 2 次 up 后 bootstrap_marker 不存在")
 	}
-	for _, name := range append(append(append([]string{}, aGroupTables...), dGroupTables...), append(append(append([]string{}, t09Tables...), t10Tables...), append(append(t15Tables, t11Tables...), t18Tables...)...)...) {
+	for _, name := range append(append(append([]string{}, aGroupTables...), dGroupTables...), append(append(append([]string{}, t09Tables...), t10Tables...), append(append(t15Tables, t11Tables...), append(t20Tables, t18Tables...)...)...)...) {
 		if !tableExists(t, gdb, name) {
 			t.Fatalf("第 2 次 up 后表 %s 不存在", name)
 		}
@@ -443,6 +475,7 @@ func TestMigrationsUpDownUpRepeatable(t *testing.T) {
 	charsetTables = append(charsetTables, t10Tables...)
 	charsetTables = append(charsetTables, t15Tables...)
 	charsetTables = append(charsetTables, t11Tables...)
+	charsetTables = append(charsetTables, t20Tables...)
 	charsetTables = append(charsetTables, t18Tables...)
 	for _, tbl := range charsetTables {
 		var collation string
@@ -485,8 +518,8 @@ func TestMigratorForceAndVersion(t *testing.T) {
 			t.Fatalf("up 失败: %v", err)
 		}
 		v, dirty, ok, err := m.Version()
-		if err != nil || !ok || dirty || v != 8 {
-			t.Fatalf("version = (%d, %v, %v, %v), want (8,false,true,nil)", v, dirty, ok, err)
+		if err != nil || !ok || dirty || v != 9 {
+			t.Fatalf("version = (%d, %v, %v, %v), want (9,false,true,nil)", v, dirty, ok, err)
 		}
 		if err := m.Force(int(v)); err != nil {
 			t.Fatalf("force 失败: %v", err)

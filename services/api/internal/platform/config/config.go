@@ -37,17 +37,19 @@ type Config struct {
 	SessionSecret string
 	BlobStore     string
 	// BlobDir 是 BLOB_STORE=local 时的本地对象存储根目录（默认 ./blobs）。
-	BlobDir           string
-	S3Endpoint        string
-	S3Bucket          string
-	S3AccessKey       string
-	S3SecretKey       string
-	PublicBaseURL     string
-	AdminWebOrigin    string
-	AIProvider        string
-	AIAPIBase         string
-	AIAPIKey          string
-	AIModel           string
+	BlobDir        string
+	S3Endpoint     string
+	S3Bucket       string
+	S3AccessKey    string
+	S3SecretKey    string
+	PublicBaseURL  string
+	AdminWebOrigin string
+	AIProvider     string
+	AIAPIBase      string
+	AIAPIKey       string
+	AIModel        string
+	// AIDailyQuota 是单个作用域每 UTC 自然日的 AI 建议生成上限（默认 100）。
+	AIDailyQuota      int
 	WeChatAppID       string
 	WeChatAppSecret   string
 	WeChatMchID       string
@@ -92,6 +94,7 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		AIAPIBase:                    strings.TrimSpace(getenv("AI_API_BASE")),
 		AIAPIKey:                     getenv("AI_API_KEY"),
 		AIModel:                      strings.TrimSpace(getenv("AI_MODEL")),
+		AIDailyQuota:                 100,
 		WeChatAppID:                  strings.TrimSpace(getenv("WECHAT_APP_ID")),
 		WeChatAppSecret:              getenv("WECHAT_APP_SECRET"),
 		WeChatMchID:                  strings.TrimSpace(getenv("WECHAT_MCH_ID")),
@@ -103,6 +106,13 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		BackupDir:                    getenvDefault(getenv, "BACKUP_DIR", "./backups"),
 		ProductName:                  getenvDefault(getenv, "PRODUCT_NAME", "夜宵共创"),
 		SeedCityCode:                 getenvDefault(getenv, "SEED_CITY_CODE", "CITY001"),
+	}
+	if raw := strings.TrimSpace(getenv("AI_DAILY_QUOTA")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 || n > 100000 {
+			return Config{}, fmt.Errorf("config: AI_DAILY_QUOTA 非法: %q（允许 1-100000）", raw)
+		}
+		c.AIDailyQuota = n
 	}
 	if raw := strings.TrimSpace(getenv("BOOKING_PAYMENT_TIMEOUT_MINUTES")); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -169,6 +179,9 @@ func (c Config) Validate() error {
 	}
 	if c.AIProvider == "openai_compatible" && c.AIAPIBase == "" {
 		return errors.New("config: AI_PROVIDER=openai_compatible 时 AI_API_BASE 必填")
+	}
+	if c.AIDailyQuota <= 0 || c.AIDailyQuota > 100000 {
+		return errors.New("config: AI_DAILY_QUOTA 必须在 1-100000 之间")
 	}
 	switch c.PaymentProvider {
 	case "mock", "wechat":

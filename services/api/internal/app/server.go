@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"github.com/imalvingao/DeliciousFood/services/api/internal/ai"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/billing"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
@@ -50,6 +51,14 @@ type ServerDeps struct {
 	S3AccessKey   string
 	S3SecretKey   string
 	PublicBaseURL string
+	// AI 域（T20）配置：AIProvider 为空时降级为模板化结果。
+	AIProvider         string
+	AIAPIBase          string
+	AIAPIKey           string
+	AIModel            string
+	AIDailyQuota       int
+	AITimeout          time.Duration
+	AIProviderOverride ai.Provider
 }
 
 // Server 组合 org/user 模块处理器并实现 httpapi.ServerInterface：
@@ -65,6 +74,7 @@ type Server struct {
 	social     *social.Handler
 	channel    *channel.Handler
 	channelSvc *channel.Service
+	ai         *ai.Handler
 	blob       storage.BlobStore
 	ready      ReadyCheckFunc
 }
@@ -138,6 +148,17 @@ func NewServer(deps ServerDeps) *Server {
 		WeChatConfig:  deps.WeChatPaymentConfig,
 	})
 
+	aiSvc := ai.NewService(ai.NewRepo(deps.DB), deps.DB, clk, ai.Options{
+		Flags:           flags,
+		Provider:        deps.AIProviderOverride,
+		ProviderName:    deps.AIProvider,
+		APIBase:         deps.AIAPIBase,
+		APIKey:          deps.AIAPIKey,
+		Model:           deps.AIModel,
+		DailyQuota:      deps.AIDailyQuota,
+		ProviderTimeout: deps.AITimeout,
+	})
+
 	timeout := deps.ReadyTimeout
 	if timeout <= 0 {
 		timeout = 2 * time.Second
@@ -156,6 +177,7 @@ func NewServer(deps ServerDeps) *Server {
 		social:     social.NewHandler(socialSvc),
 		channel:    channel.NewHandler(channelSvc),
 		channelSvc: channelSvc,
+		ai:         ai.NewHandler(aiSvc),
 		blob:       blobStore,
 		ready:      check,
 	}
@@ -166,6 +188,9 @@ func (s *Server) BlobStore() storage.BlobStore { return s.blob }
 
 // ChannelService 返回渠道域服务实例（供 worker/集成测试装配分发发布消费）。
 func (s *Server) ChannelService() *channel.Service { return s.channelSvc }
+
+// AIService 返回 AI 域服务（供测试/后台任务装配使用）。
+func (s *Server) AIService() *ai.Service { return s.ai.Service() }
 
 // ---- 健康检查（与 httpapi.defaultServer 行为一致） ----
 
@@ -679,4 +704,32 @@ func (s *Server) PostAdminDistributionTaskApprove(c *gin.Context, id string) {
 }
 func (s *Server) PostAdminDistributionTaskReject(c *gin.Context, id string) {
 	s.channel.PostAdminDistributionTaskReject(c, id)
+}
+
+// ---- AI 与知识库模块转发 ----
+
+func (s *Server) PostAiAdvice(c *gin.Context) { s.ai.PostAiAdvice(c) }
+func (s *Server) GetAiAdvice(c *gin.Context, p httpapi.GetAiAdviceParams) {
+	s.ai.GetAiAdvice(c, p)
+}
+func (s *Server) GetAiAdviceDetail(c *gin.Context, id string)    { s.ai.GetAiAdviceDetail(c, id) }
+func (s *Server) PostAiAdviceApprove(c *gin.Context, id string)  { s.ai.PostAiAdviceApprove(c, id) }
+func (s *Server) PostAiAdviceReject(c *gin.Context, id string)   { s.ai.PostAiAdviceReject(c, id) }
+func (s *Server) PostAiAdviceFeedback(c *gin.Context, id string) { s.ai.PostAiAdviceFeedback(c, id) }
+func (s *Server) GetAiStatus(c *gin.Context)                     { s.ai.GetAiStatus(c) }
+func (s *Server) GetKnowledgeEntries(c *gin.Context, p httpapi.GetKnowledgeEntriesParams) {
+	s.ai.GetKnowledgeEntries(c, p)
+}
+func (s *Server) GetAdminKnowledgeEntries(c *gin.Context, p httpapi.GetAdminKnowledgeEntriesParams) {
+	s.ai.GetAdminKnowledgeEntries(c, p)
+}
+func (s *Server) PostAdminKnowledgeEntries(c *gin.Context) { s.ai.PostAdminKnowledgeEntries(c) }
+func (s *Server) PostAdminKnowledgeEntryReview(c *gin.Context, id string) {
+	s.ai.PostAdminKnowledgeEntryReview(c, id)
+}
+func (s *Server) PostAdminKnowledgeEntryPublish(c *gin.Context, id string) {
+	s.ai.PostAdminKnowledgeEntryPublish(c, id)
+}
+func (s *Server) PostAdminKnowledgeEntryArchive(c *gin.Context, id string) {
+	s.ai.PostAdminKnowledgeEntryArchive(c, id)
 }

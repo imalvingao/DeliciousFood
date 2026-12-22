@@ -2828,6 +2828,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/knowledge/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 已发布知识条目列表（跨商户聚合脱敏） */
+        get: operations["getKnowledgeEntries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ai/advice": {
         parameters: {
             query?: never;
@@ -2838,7 +2855,10 @@ export interface paths {
         /** AI 建议列表（scope_type/scope_id/assistant_type/status） */
         get: operations["getAiAdvice"];
         put?: never;
-        /** 创建 AI 建议生成任务（202 {job_id,status}） */
+        /**
+         * 创建 AI 建议生成任务（202 {job_id,status}）
+         * @description 受理后写入 generation_job（queued）与 outbox 任务，异步生成并落库 ai_advice；降级时 output.degraded=true 且 output.notice 说明，输出必须包含 evidence_window 与 uncertainty_note。
+         */
         post: operations["postAiAdvice"];
         delete?: never;
         options?: never;
@@ -5708,8 +5728,8 @@ export interface components {
         };
         AiAdviceRequest: {
             /** @enum {string} */
-            assistant_type: "material" | "business" | "city";
-            /** @description 任务类型（如 dish_recommendation、pricing、content_draft） */
+            assistant_type: "material" | "business" | "city" | "knowledge";
+            /** @description 任务类型（material.copywriting|poster_copy|short_video_script|live_outline；business.prep_forecast|publish_timing|trial_suggestion；city.recommendation|content_plan|training_task；knowledge.summarize） */
             task_type: string;
             /** @enum {string} */
             scope_type: "merchant" | "city" | "platform";
@@ -5742,7 +5762,7 @@ export interface components {
              */
             updated_at?: string;
             /** @enum {string} */
-            assistant_type: "material" | "business" | "city";
+            assistant_type: "material" | "business" | "city" | "knowledge";
             /** @description 任务类型 */
             task_type: string;
             /** @description 范围类型 */
@@ -5768,6 +5788,10 @@ export interface components {
             };
             /** @description 样本量 */
             sample_size?: number;
+            /** @description 不确定性说明（输出必含；降级时为模板化提示） */
+            uncertainty_note?: string;
+            /** @description 是否处于降级模式（AI 未配置/调用失败/输出校验失败时 output.degraded=true） */
+            degraded?: boolean;
             /** @enum {string} */
             confidence?: "low" | "medium" | "high";
             /** @description AI 提供方 */
@@ -5794,6 +5818,12 @@ export interface components {
             status: "ok" | "degraded" | "disabled";
             /** @description 当前提供方 */
             provider?: string;
+            /** @description 是否已配置 AI 模型 */
+            configured?: boolean;
+            /** @description 是否处于降级模式（未配置时恒为 true） */
+            degraded?: boolean;
+            /** @description 降级/禁用原因 */
+            reason?: string;
             assistants: {
                 /** @description 可用 */
                 material: boolean;
@@ -13052,6 +13082,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsOverviewResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableEntity"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    getKnowledgeEntries: {
+        parameters: {
+            query?: {
+                /** @description 页码（默认 1） */
+                page?: number;
+                /** @description 每页条数（默认 20，最大 100） */
+                page_size?: number;
+                /** @description 分类筛选 */
+                category?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageOfKnowledgeEntry"];
                 };
             };
             400: components["responses"]["BadRequest"];
