@@ -13,11 +13,13 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/imalvingao/DeliciousFood/services/api/internal/ai"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/billing"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/payment"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/config"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/db"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/featureflag"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/obs"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/trade"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/worker"
@@ -99,6 +101,16 @@ func run() error {
 	})
 	runner := worker.NewRunner(gdb, paymentRepo, paymentSvc, clk, workerID, logger)
 	runner.SetBillingSettler(billingSvc)
+	aiSvc := ai.NewService(ai.NewRepo(gdb), gdb, clk, ai.Options{
+		Flags:        featureflag.NewResolver(gdb, nil),
+		ProviderName: cfg.AIProvider,
+		APIBase:      cfg.AIAPIBase,
+		APIKey:       cfg.AIAPIKey,
+		Model:        cfg.AIModel,
+		DailyQuota:   cfg.AIDailyQuota,
+		Logger:       logger,
+	})
+	runner.SetAIGenerator(aiSvc)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

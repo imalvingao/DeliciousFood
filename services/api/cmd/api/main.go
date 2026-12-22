@@ -85,6 +85,11 @@ func run() error {
 			PublicBaseURL:   cfg.PublicBaseURL,
 			WeChatAppID:     cfg.WeChatAppID,
 			WeChatAppSecret: cfg.WeChatAppSecret,
+			AIProvider:      cfg.AIProvider,
+			AIAPIBase:       cfg.AIAPIBase,
+			AIAPIKey:        cfg.AIAPIKey,
+			AIModel:         cfg.AIModel,
+			AIDailyQuota:    cfg.AIDailyQuota,
 		})
 		deps.Server = srvDeps
 		deps.BlobStore = srvDeps.BlobStore()

@@ -232,8 +232,8 @@ func TestPolicyCoversAllOpenAPIOperations(t *testing.T) {
 			ops = append(ops, strings.ToUpper(m[1])+" "+strings.Join(seg, "/"))
 		}
 	}
-	if len(ops) != 206 {
-		t.Fatalf("OpenAPI 操作数 = %d, want 206", len(ops))
+	if len(ops) != 207 {
+		t.Fatalf("OpenAPI 操作数 = %d, want 207", len(ops))
 	}
 	sort.Strings(ops)
 	for _, op := range ops {
