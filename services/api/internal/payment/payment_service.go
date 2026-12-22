@@ -728,6 +728,20 @@ func (s *Service) completeRefundSuccessTx(ctx context.Context, tx *gorm.DB, rf *
 	if err := s.repo.UpdateBookingFields(ctx, b.ID, bookingUpdates); err != nil {
 		return dberr.Map(err, "", "")
 	}
+	if s.refundSuccessHook != nil {
+		ev := RefundSuccessEvent{
+			MerchantID: b.MerchantID,
+			BookingID:  b.ID,
+			SessionID:  b.SessionID,
+			RefundID:   rf.ID,
+			PaymentID:  pay.ID,
+			AmountFen:  rf.AmountFen,
+			Now:        now.UTC(),
+		}
+		if err := s.refundSuccessHook(db.TxContext(ctx, tx), tx, ev); err != nil {
+			return err
+		}
+	}
 	after := map[string]any{
 		"refund_id":           rf.ID,
 		"refund_no":           rf.RefundNo,

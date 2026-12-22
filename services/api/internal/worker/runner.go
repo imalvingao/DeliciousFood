@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/imalvingao/DeliciousFood/services/api/internal/billing"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/payment"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/db"
@@ -41,11 +42,17 @@ type Result struct {
 	Dead      int
 }
 
+// BillingSettler 是每日营业日账单结算能力（由 *billing.Service 实现）。
+type BillingSettler interface {
+	RunDailySettlement(ctx context.Context) (billing.SettlementResult, error)
+}
+
 // Runner 是后台任务执行器。
 type Runner struct {
 	gdb      *gorm.DB
 	repo     *payment.Repo
 	svc      *payment.Service
+	billing  BillingSettler
 	clk      clock.Clock
 	workerID string
 	logger   *slog.Logger
@@ -75,7 +82,18 @@ func NewRunner(gdb *gorm.DB, repo *payment.Repo, svc *payment.Service, clk clock
 	}
 }
 
+// SetBillingSettler 注册每日营业日账单结算器（可选；由组合根注入 T15 计费服务）。
+func (r *Runner) SetBillingSettler(s BillingSettler) { r.billing = s }
+
 func (r *Runner) now() time.Time { return r.clk.Now().UTC() }
+
+// RunBillingSettlement 执行一轮每日账单结算扫描（服务内部按城市时区 00:10 门限与唯一键幂等）。
+func (r *Runner) RunBillingSettlement(ctx context.Context) (billing.SettlementResult, error) {
+	if r.billing == nil {
+		return billing.SettlementResult{}, nil
+	}
+	return r.billing.RunDailySettlement(ctx)
+}
 
 // RequeueStaleRunning 回收租约超时的 running 任务（进程崩溃恢复）。
 func (r *Runner) RequeueStaleRunning(ctx context.Context) error {

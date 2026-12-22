@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"github.com/imalvingao/DeliciousFood/services/api/internal/billing"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/ops"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/org"
@@ -46,6 +47,7 @@ type Server struct {
 	trade   *trade.Handler
 	ops     *ops.Handler
 	payment *payment.Handler
+	billing *billing.Handler
 	ready   ReadyCheckFunc
 }
 
@@ -76,6 +78,20 @@ func NewServer(deps ServerDeps) *Server {
 		WeChat:         deps.WeChatPaymentConfig,
 	})
 
+	billingRepo := billing.NewRepo(deps.DB)
+	billingSvc := billing.NewService(billingRepo, deps.DB, clk, nil, billing.Options{WorkerID: "api"})
+	paymentSvc.SetRefundSuccessHook(func(ctx context.Context, tx *gorm.DB, ev payment.RefundSuccessEvent) error {
+		return billingSvc.HandleRefundSuccess(ctx, tx, billing.RefundSuccessEvent{
+			MerchantID: ev.MerchantID,
+			BookingID:  ev.BookingID,
+			SessionID:  ev.SessionID,
+			RefundID:   ev.RefundID,
+			PaymentID:  ev.PaymentID,
+			AmountFen:  ev.AmountFen,
+			Now:        ev.Now,
+		})
+	})
+
 	timeout := deps.ReadyTimeout
 	if timeout <= 0 {
 		timeout = 2 * time.Second
@@ -90,6 +106,7 @@ func NewServer(deps ServerDeps) *Server {
 		trade:   trade.NewHandler(tradeSvc, userSvc),
 		ops:     ops.NewHandler(opsSvc),
 		payment: payment.NewHandler(paymentSvc, userSvc),
+		billing: billing.NewHandler(billingSvc, userSvc, opsSvc),
 		ready:   check,
 	}
 }
@@ -396,4 +413,42 @@ func (s *Server) PostAdminBookingRefund(c *gin.Context, id string, p httpapi.Pos
 }
 func (s *Server) GetAdminOutboxTasks(c *gin.Context, p httpapi.GetAdminOutboxTasksParams) {
 	s.payment.GetAdminOutboxTasks(c, p)
+}
+
+// ---- billing 模块转发（T15：营业日账单、费率版本、调整与代理收益账本） ----
+
+func (s *Server) GetAdminAgentLedger(c *gin.Context, p httpapi.GetAdminAgentLedgerParams) {
+	s.billing.GetAdminAgentLedger(c, p)
+}
+func (s *Server) PostAdminAgentLedgerConfirm(c *gin.Context, id string) {
+	s.billing.PostAdminAgentLedgerConfirm(c, id)
+}
+func (s *Server) PostAdminAgentLedgerSettle(c *gin.Context, id string) {
+	s.billing.PostAdminAgentLedgerSettle(c, id)
+}
+func (s *Server) GetAdminBills(c *gin.Context, p httpapi.GetAdminBillsParams) {
+	s.billing.GetAdminBills(c, p)
+}
+func (s *Server) PostAdminBillAdjust(c *gin.Context, id string) {
+	s.billing.PostAdminBillAdjust(c, id)
+}
+func (s *Server) PostAdminBillConfirm(c *gin.Context, id string) {
+	s.billing.PostAdminBillConfirm(c, id)
+}
+func (s *Server) PostAdminBillMarkPaid(c *gin.Context, id string) {
+	s.billing.PostAdminBillMarkPaid(c, id)
+}
+func (s *Server) PostAdminBillWaive(c *gin.Context, id string) {
+	s.billing.PostAdminBillWaive(c, id)
+}
+func (s *Server) GetAdminTariffs(c *gin.Context)  { s.billing.GetAdminTariffs(c) }
+func (s *Server) PostAdminTariffs(c *gin.Context) { s.billing.PostAdminTariffs(c) }
+func (s *Server) GetAgentRevenue(c *gin.Context, p httpapi.GetAgentRevenueParams) {
+	s.billing.GetAgentRevenue(c, p)
+}
+func (s *Server) PostAgentRevenueSettlementRequests(c *gin.Context) {
+	s.billing.PostAgentRevenueSettlementRequests(c)
+}
+func (s *Server) GetMerchantBills(c *gin.Context, p httpapi.GetMerchantBillsParams) {
+	s.billing.GetMerchantBills(c, p)
 }

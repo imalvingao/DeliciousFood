@@ -1,6 +1,6 @@
 # 接口说明（API 契约与统一约定）
 
-> 版本：T02 契约骨架（I74-80，2026-12-21）；T05 增补权限链、功能开关、白名单与审计（I74-83，2026-12-22）；T09 交易场次（I74-87，2026-12-22）；T10 预订支付退款核销与 Worker（I74-88，2026-12-22）
+> 版本：T02 契约骨架（I74-80，2026-12-21）；T05 增补权限链、功能开关、白名单与审计（I74-83，2026-12-22）；T09 交易场次（I74-87，2026-12-22）；T10 预订支付退款核销与 Worker（I74-88，2026-12-22）；T15 营业日计费、账单与代理收益账本（I74-93，2026-12-22）
 > 契约唯一源：`services/api/openapi/openapi.yaml`（OpenAPI 3.0.3）
 > 依据：系统架构设计 v0.1 §3（权限链与功能开关）、§5（API 设计规范）与 §8（工程规范）
 
@@ -358,7 +358,7 @@ make lint-openapi
 - 商户城市归属迁移（`POST /v1/admin/merchants/{id}/transfer-city`，T04 实现并由 T14 增强）：以“审批记录 + 审计 + 快照”（无独立实体表）实现，`after_json.approval` 固化 `approved_by`/`approved_role`/`approved_at`/`reason`/`request_id`，同时记录 `previous_binding`/`new_binding` 快照与 `agent_covered_new_city`/`historical_city_preserved` 标记；旧绑定结束并保留发生时 `city_id`，代理覆盖新城市时新建绑定，否则清空商户 `agent_id`；已发生营业场次 `city_id` 保持不变（`0004` 将 `business_session` 的商户复合外键拆分为 `merchant_id` 与 `city_id` 两个外键）。历史订单/账单/结算归属不变（相关表由后续任务迁移落地后沿用同一原则）。
 - 请求/响应兼容说明：OpenAPI 生成 DTO 字段有限，响应在保持 OpenAPI 字段名兼容的基础上补充架构字段：`agent_onboarding_lead` 的 `source`/`notes`/`next_action_at`/`owner_user_id`/`platform_id`，`operating_template` 的 `scope_type`/`scope_id`/`city_id`/`merchant_id`/`body_md`/`reviewed_by`/`reviewed_at`/`created_by`，`training_task` 的 `owner_type`/`owner_id`/`template_id`/`assignee_user_id`/`feedback`/`created_by`，`inspection_record` 的 `result`/`rectification_note`/`status`/`checklist`/`attachments`/`city_id`，`service_ticket` 的 `ticket_no`/`type`/`resolved_at`/`closed_at`/`resolution`/`city_id`/`created_by`。创建类接口按 OpenAPI 返回 201，更新/动作/查询返回 200。
 - 测试：单元测试 `services/api/internal/ops/service_test.go`、`handlers_test.go`（状态机矩阵、校验器、可见性/范围、DTO/快照、请求解析别名与 401）；集成测试 `services/api/tests/integration/t14_ops_test.go`（开关关闭 403 `FEATURE_DISABLED`、跨城市/同城跨代理隔离、撤销授权即时 403、线索→阶段→转化开通商户闭环、模板审核发布归档、培训分配反馈、巡检推导、工单状态机与 `ticket_no` 唯一约束、看板聚合、transfer-city 历史归属与审批审计快照）；迁移往返测试 `tests/integration/migrations_test.go`（合并后迁移版本升至 version=5：up→down→up，含 T14 0004 与 T10 0005 逐级回滚断言）。
-- 已知限制：T14 不包含代理收益账单/结算（`/v1/agent/revenue*` 仍 501，归属 T15）；看板 `revenue_summary` 固定为 0；`0004` 回滚在库中已存在“迁移后商户城市与历史场次城市不一致”的数据时需先对账处理（历史不可改写的设计结果），干净数据与 CI 往返迁移正常。
+- 已知限制：T14 不包含代理收益账单/结算（`/v1/agent/revenue*` 已由 T15 实现，见 §12）；看板 `revenue_summary` 固定为 0；`0004` 回滚在库中已存在“迁移后商户城市与历史场次城市不一致”的数据时需先对账处理（历史不可改写的设计结果），干净数据与 CI 往返迁移正常。
 
 ---
 
@@ -411,4 +411,46 @@ make lint-openapi
 
 - 审计动作：`booking.cancel`、`booking.confirm`、`booking.redeem`、`booking.refund_request`、`booking.expire`、`booking.no_show`、`payment.succeeded`、`payment.failed`、`payment.late_callback`、`refund.succeeded`、`refund.failed`、`reconcile_case.resolve`。
 - 关键 outbox 任务：`mock_payment_callback`、`refund.execute`、`notify_session_cancelled`、`notify_session_changed`；任务唯一键 `idempotency_key` 防重复入队。
+
+---
+
+## 12. 营业日计费、账单与代理收益账本（T15）
+
+- 模块：`services/api/internal/billing`（模型/仓储/服务/处理器/DTO）；经 `internal/app/server.go` 接入路由与 `payment` 退款成功钩子，由 `internal/worker.Runner` 每日结算与 `cmd/worker` 定时触发。
+- 迁移：`services/api/migrations/0006_billing_agent_revenue.up.sql`（`tariff_version`、`service_day_bill`、`billing_adjustment`、`agent_revenue_ledger`），独立编号，不修改 0001–0005。
+- 计费口径：首期 SaaS 日费 `fee_type=saas_day_fee`，默认 `660` 分/有效营业日（费率版本 `tariff_version.amount_fen`）；`business_day` 取 `business_session.day`；有效营业日 = 当日存在 `published` 场次且该场次下至少 1 笔 `paid`/`confirmed`/`redeemed` 订单；无场次、仅未支付订单或场次取消的日期不产生账单。同一商户同一营业日同一费种仅一张账单（`UNIQUE(merchant_id, business_day, fee_type)`），多场次合并为一张。
+- 自动结算：Worker 按城市时区在每日 `00:10` 之后（`IsSettlementDue` 含 `00:10` 边界）结算前一日 `business_day`；时区取 `city.timezone`（非法/空回退 `Asia/Shanghai`）；每商户受 `billing.saas_fee` 开关控制（关闭时跳过并记 `BillsSkippedByFlag`）；无有效费率版本时惰性创建 `saas_day_fee` v1（660 分、ratio 0、active）。同法重复执行幂等：已存在账单返回 `existed`，不重复计费。
+- 费率版本：`tariff_version` 按 `UNIQUE(platform_id, fee_type, version)` 版本化；新建 `active` 版本会自动将原 `active` 版本置为 `retired` 并写 `effective_to`；`draft` 不生效。金额/比例等校验失败 400，越权 403。
+- 账单状态机：
+  - DB：`pending → confirmed → invoiced/paid`，`pending|confirmed → cancelled`（豁免/作废），`confirmed|invoiced → paid`。
+  - API：`POST /v1/admin/bills/{id}/confirm`（`pending→confirmed`，已 confirmed 幂等）；`mark-paid`（`confirmed`/`invoiced→paid`，已 paid 幂等，标记后触发代理收益计提）；`waive`（`pending`/`confirmed→waived`，应付清零、生成 `approved` 的 `waive` 调整单，已 waived 幂等）。非法流转 409 `INVALID_STATE_TRANSITION`；不存在 404。
+  - 契约映射：DB `invoiced` 在 API 中映射为 `confirmed`，DB `cancelled` 映射为 `waived`；OpenAPI 枚举 `disputed` 无对应 DB 状态，当前不产生。
+- 账单调整：`billing_adjustment.type ∈ refund_adjust|waive|manual`，`status ∈ pending|approved|rejected`，金额可为负；`POST /v1/admin/bills/{id}/adjust` 立即生成 `manual` 且 `approved` 的调整并更新 `adjustment_fen`/`payable_fen`（调整后应付不得小于 0，金额 0 或原因为空/超 500 字 400，已豁免/作废账单调整 422 `RULE_VIOLATION`）。退款成功钩子在同一退款事务内检查该订单所属营业日是否仍有效：若失效，为对应账单创建 `pending` 的 `refund_adjust` 调整（金额 `-amount_fen`，来源 `refund/refund_id`），不直接改账单；重复回调由 `UNIQUE(bill_id, type, source_type, source_id)` 幂等。审批能力（`ApproveAdjustment` 通过后应用账单并同步代理收益；`RejectAdjustment` 拒绝）已在服务层完整实现并测试，但**当前 OpenAPI 契约未暴露独立调整单列表/审批接口**。
+- 代理收益账本：`agent_revenue_ledger` 以 `UNIQUE(agent_id, type, source_id)` 幂等，`rule_snapshot_json` 固化计费基数、费率版本、`ratio_bp`、舍入方式等。类型：`accrual`（账单标记已付后按 `amount_fen = floor(payable_fen × ratio_bp / 10000)` 计提，前提 `agent_revenue.enabled=true` 且商户归属有效代理并覆盖账单城市）、`adjustment`（已付账单的人工调整按原快照比例同步计负向/正向收益）、`settlement`（结算登记）。状态机：`pending → confirmed → settled`，`pending|confirmed → reversed`；非法流转 409；已 settled 不可确认/冲销。
+- 开关与权限：
+  - `GET /v1/merchant/bills`：商户 owner/staff 可读；顾客 403。`GET/POST /v1/admin/tariffs`、`GET /v1/admin/bills`、账单确认/标记已付/豁免/调整：仅 `platform_admin`（需 `billing.manage`）；其中 `GET` 查询与存量账单操作不受 `billing.saas_fee` 影响，`POST /v1/admin/tariffs` 在 `billing.saas_fee=false` 时 403 `FEATURE_DISABLED`。
+  - `GET /v1/agent/revenue`、`POST /v1/agent/revenue/settlement-requests`：需 `city_agent`/`city_operator`（`platform_admin` 可代管）且 `city_agent.enabled=true`，并额外要求 `agent_revenue.enabled=true`；关闭时 403 `FEATURE_DISABLED`（`details.feature_key` 为对应键）。`GET /v1/admin/agent-ledger`、确认/结算：仅 `platform_admin`，不受 `agent_revenue.enabled` 影响。
+- 接口清单：
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /v1/merchant/bills` | 商户本人营业日账单分页（`from`/`to` 营业日闭区间，YYYY-MM-DD；非法区间 400） |
+| `GET /v1/admin/tariffs` | 费率版本列表（按平台） |
+| `POST /v1/admin/tariffs` | 新建费率版本（`fee_type=saas_day_fee`、`amount_fen ≥ 0`、`ratio_bp 0..10000`、`status ∈ draft|active`；新建 active 自动退役旧 active） |
+| `GET /v1/admin/bills` | 平台账单分页（过滤 `city_id`/`merchant_id`/`business_day`） |
+| `POST /v1/admin/bills/{id}/confirm` | 确认账单（幂等） |
+| `POST /v1/admin/bills/{id}/mark-paid` | 标记已支付（幂等；触发代理收益计提） |
+| `POST /v1/admin/bills/{id}/waive` | 豁免账单（body `{reason}`，1–500 字符；生成 waiver 调整单；幂等） |
+| `POST /v1/admin/bills/{id}/adjust` | 人工调整账单（body `{adjustment_fen, reason}`；立即生效并写审计） |
+| `GET /v1/agent/revenue` | 代理本人收益账本分页（仅返回本人代理主体，忽略外部 `agent_id` 过滤） |
+| `POST /v1/agent/revenue/settlement-requests` | 代理登记结算申请（body `{city_id, merchant_id, amount_fen, note?}`；`amount_fen` 非零整数且不得为字符串，`note ≤ 500`；城市/商户须在授权范围，返回 201 的 `pending` 结算条目） |
+| `GET /v1/admin/agent-ledger` | 平台代理收益账本分页（过滤 `agent_id`/`status`；`status` 接受 `pending|confirmed|settled|void` 及 DB 原生 `reversed`，其他 400） |
+| `POST /v1/admin/agent-ledger/{id}/confirm` | 确认收益条目（`pending→confirmed`，已确认幂等） |
+| `POST /v1/admin/agent-ledger/{id}/settle` | 标记收益已结算（`confirmed→settled`，已结算幂等） |
+
+- 契约映射与未暴露能力：账本 DB `type` → API `source_type`：`accrual→saas_fee_share`、`adjustment→manual_adjustment`、`settlement→settlement`；DB `status=reversed` → API `void`。脱离 OpenAPI 契约的内部服务能力包括：调整单审批通过/拒绝（`ApproveAdjustment`/`RejectAdjustment`）、账单调整单查询、按城市/日期手动触发结算、账本冲销（`ReverseLedgerEntry`，`pending|confirmed → reversed`），后续如需对外使用应先补充契约并重新生成客户端。
+- 审计动作：`tariff.seeded`、`tariff.created`、`bill.generated`（system）、`bill.confirmed`、`bill.paid`、`bill.waived`、`bill.adjusted`、`billing_adjustment.created`（system，退款调整）、`billing_adjustment.approved`、`billing_adjustment.rejected`、`agent_revenue.accrued`（system）、`agent_revenue.adjusted`、`agent_revenue.settlement_requested`、`agent_revenue.confirmed`、`agent_revenue.settled`、`agent_revenue.reversed`。
+- 测试：单元测试 `services/api/internal/billing/model_test.go`（时区/结算边界/目标营业日/账单号/分成舍入与负数/状态机矩阵/原因长度/快照 JSON/DTO 映射）；集成测试 `services/api/tests/integration/t15_helpers_test.go`、`t15_billing_test.go`（有效营业日判定、多场次合并、660 分、重复结算幂等、00:09/00:10 与城市时区边界、费率版本与开关、权限与查询）、`t15_lifecycle_test.go`（账单流转幂等/非法流转/人工调整/豁免）、`t15_refund_test.go`（退款导致失效生成 pending `refund_adjust`、审批通过/拒绝幂等与状态机）、`t15_agent_revenue_test.go`（计提比例与舍入、负数调整、开关行为、代理隔离、账本状态机、结算登记校验与审计）、`tests/integration/migrations_test.go`（version=6 往返与 4 张表/唯一索引断言）。
+- 已知限制：OpenAPI 未暴露调整单审批/账本冲销/账单手动生成接口（仅服务层能力）；`GET /v1/agent/dashboard` 的 `revenue_summary` 仍为 T14 占位 0（不在本任务范围）；代理收益计提基于账单 `payable_fen` 的当前费率比例，历史费率调整不回溯重算；`billing.saas_fee` 仅控制新费率创建与自动/手动计费，不阻断存量账单查询与处理。
+
 

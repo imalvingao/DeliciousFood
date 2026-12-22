@@ -11,6 +11,9 @@ import (
 	"syscall"
 	"time"
 
+	"gorm.io/gorm"
+
+	"github.com/imalvingao/DeliciousFood/services/api/internal/billing"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/payment"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/config"
@@ -25,6 +28,9 @@ const defaultPollInterval = 5 * time.Second
 
 // defaultScheduledInterval 是超时释放/爽约扫描周期（10s）。
 const defaultScheduledInterval = 10 * time.Second
+
+// defaultBillingInterval 是每日账单结算扫描周期（1min）；实际按城市本地 00:10 门限执行。
+const defaultBillingInterval = time.Minute
 
 func main() {
 	if err := run(); err != nil {
@@ -78,7 +84,21 @@ func run() error {
 	})
 	host, _ := os.Hostname()
 	workerID := fmt.Sprintf("%s-%d", host, os.Getpid())
+	billingRepo := billing.NewRepo(gdb)
+	billingSvc := billing.NewService(billingRepo, gdb, clk, nil, billing.Options{WorkerID: workerID})
+	paymentSvc.SetRefundSuccessHook(func(ctx context.Context, tx *gorm.DB, ev payment.RefundSuccessEvent) error {
+		return billingSvc.HandleRefundSuccess(ctx, tx, billing.RefundSuccessEvent{
+			MerchantID: ev.MerchantID,
+			BookingID:  ev.BookingID,
+			SessionID:  ev.SessionID,
+			RefundID:   ev.RefundID,
+			PaymentID:  ev.PaymentID,
+			AmountFen:  ev.AmountFen,
+			Now:        ev.Now,
+		})
+	})
 	runner := worker.NewRunner(gdb, paymentRepo, paymentSvc, clk, workerID, logger)
+	runner.SetBillingSettler(billingSvc)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -93,6 +113,16 @@ func run() error {
 	defer outboxTicker.Stop()
 	scheduledTicker := time.NewTicker(defaultScheduledInterval)
 	defer scheduledTicker.Stop()
+	billingInterval := defaultBillingInterval
+	if raw := os.Getenv("WORKER_BILLING_INTERVAL"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("worker: WORKER_BILLING_INTERVAL 非法: %q", raw)
+		}
+		billingInterval = d
+	}
+	billingTicker := time.NewTicker(billingInterval)
+	defer billingTicker.Stop()
 
 	for {
 		select {
@@ -121,6 +151,20 @@ func run() error {
 			}
 			if expired > 0 || noShow > 0 {
 				logger.Info("scheduled_cycle_done", slog.Int("expired", expired), slog.Int64("no_show", noShow))
+			}
+		case <-billingTicker.C:
+			res, err := runner.RunBillingSettlement(ctx)
+			if err != nil {
+				logger.Error("billing_cycle_failed", slog.String("error", err.Error()))
+				continue
+			}
+			if res.BillsCreated > 0 {
+				logger.Info("billing_cycle_done",
+					slog.Int("cities_due", res.CitiesDue),
+					slog.Int("merchants_evaluated", res.MerchantsEvaluated),
+					slog.Int("bills_created", res.BillsCreated),
+					slog.Int("bills_existing", res.BillsExisting),
+				)
 			}
 		}
 	}

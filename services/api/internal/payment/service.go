@@ -71,6 +71,21 @@ func (a Access) event(scopeType, scopeID, action, targetType, targetID string, b
 	}
 }
 
+// RefundSuccessEvent 是退款成功事务内发布的领域事件（供计费等领域在同一事务内联动处理）。
+type RefundSuccessEvent struct {
+	MerchantID string
+	BookingID  string
+	SessionID  string
+	RefundID   string
+	PaymentID  string
+	AmountFen  int
+	Now        time.Time
+}
+
+// RefundSuccessHook 在退款单置为 success 的同一数据库事务内被调用；
+// 返回错误将回滚整个退款事务（保证退款与计费调整一致性）。
+type RefundSuccessHook func(ctx context.Context, tx *gorm.DB, ev RefundSuccessEvent) error
+
 // Service 是预订/支付/退款/核销/对账领域服务。
 type Service struct {
 	repo      *Repo
@@ -80,6 +95,13 @@ type Service struct {
 	clk       clock.Clock
 	opts      Options
 	gateways  map[string]Gateway
+
+	refundSuccessHook RefundSuccessHook
+}
+
+// SetRefundSuccessHook 注册退款成功事务内钩子（可选；由组合根注入计费联动）。
+func (s *Service) SetRefundSuccessHook(h RefundSuccessHook) {
+	s.refundSuccessHook = h
 }
 
 // NewService 构造领域服务。

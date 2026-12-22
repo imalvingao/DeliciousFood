@@ -1,9 +1,9 @@
 # 数据字典（A 组：组织与身份数据模型）
 
-> 版本：v0.2（T04 / I74-82，2026-12-21；T09 / I74-87，2026-12-22；T14 / I74-92，2026-12-22；T10 / I74-88，2026-12-22）
-> 依据：系统架构设计 v0.1 §2（数据模型与约束约定）、§2.2 A 组逻辑表、§4.5（商户转移）、§8.1（工程规范）
-> 迁移文件：`services/api/migrations/0002_platform_org_auth.up.sql` / `.down.sql`
-> 说明：本文件描述已落地的 A 组、B 组（交易场次与订单支付）逻辑表；内容、账单等其他域在各自迁移落地后补充。
+> 版本：v0.2（T04 / I74-82，2026-12-21；T09 / I74-87，2026-12-22；T14 / I74-92，2026-12-22；T10 / I74-88，2026-12-22；T15 / I74-93，2026-12-22）
+> 依据：系统架构设计 v0.1 §2（数据模型与约束约定）、§2.2 A 组逻辑表、§4.5（商户转移）与 I74-93 计费/代理收益口径、§8.1（工程规范）
+> 迁移文件：`services/api/migrations/0002_platform_org_auth.up.sql` / `.down.sql`（其余域见各节）
+> 说明：本文件描述已落地的 A 组、B 组（交易场次与订单支付）、D 组（城市运营与代理业务）及账单/代理收益账本逻辑表。
 
 ## 1. 全局约定（架构 §2）
 
@@ -121,3 +121,25 @@ T14 起 transfer-city 以“审批记录 + 审计 + 快照”实现（无独立�
 - 支付/退款金额约束：累计成功/进行中退款金额不得超过支付单 `amount_fen`；部分退款期间订单保持/恢复 `refund_pending` 或原状态（`refund_from_status`）。
 - outbox 重试：`next_run_at` 指数退避（2s 起翻倍，上限 5 分钟），达到 `max_attempts` 置 `dead`；`locked_by`/`locked_at` 用于 `FOR UPDATE SKIP LOCKED` 多 Worker 领取与超时重排。
 - 迁移可逆：`0005*.down.sql` 在关闭外键检查后按依赖逆序删除上述 8 张表。
+
+## 9. 营业日计费、账单与代理收益账本（T15）
+
+> 迁移文件：`services/api/migrations/0006_billing_agent_revenue.up.sql` / `.down.sql`（独立编号，不修改 0001–0005；表字符集 `utf8mb4_0900_ai_ci`、主键 `CHAR(26)` ULID、时间 `DATETIME(3)` UTC）。
+> 模块：`services/api/internal/billing`。计费口径：首期 SaaS 日费 660 分/有效营业日（`fee_type=saas_day_fee`）。
+
+| 表 | 说明 | 关键唯一约束 / 约束 |
+|---|---|---|
+| `tariff_version` | 计费费率版本 | `UNIQUE(platform_id, fee_type, version)`；FK `platform_id→platform(id)`；CHECK `fee_type IN (saas_day_fee)`、`version ≥ 1`、`amount_fen ≥ 0`、`ratio_bp ∈ [0,10000]`、`status IN (draft,active,retired)`；`effective_from` 必填、`effective_to` 可空；同平台同费种仅一个 active（新建 active 自动退役旧 active） |
+| `service_day_bill` | 商户营业日账单 | `UNIQUE(bill_no)`、`UNIQUE(merchant_id, business_day, fee_type)`；FK `merchant_id→merchant(id)`、`city_id→city(id)`；CHECK `fee_type IN (saas_day_fee)`、`status IN (pending,confirmed,waived,invoiced,paid,cancelled)`、`amount_fen ≥ 0`、`payable_fen ≥ 0`；`business_day` 取 `business_session.day`，`city_id`/`tariff_version` 为账单发生时快照；`amount_fen` 来自费率版本，`payable_fen = amount_fen + adjustment_fen`；索引 `(city_id,business_day)`、`status`、`(merchant_id,status)` |
+| `billing_adjustment` | 账单调整单（退款调整/豁免/人工调整） | `UNIQUE(bill_id, type, source_type, source_id)`；FK `bill_id→service_day_bill(id)`、`approved_by→user(id)`（可空）；CHECK `type IN (refund_adjust,waive,manual)`、`status IN (pending,approved,rejected)`；`amount_fen` 可为负；`source_type IN (refund,bill,manual)`、`source_id` 为退款/账单/调整自身 ID；`reason` ≤ 500 字符；索引 `(bill_id,status)`、`status` |
+| `agent_revenue_ledger` | 代理收益账本 | `UNIQUE(agent_id, type, source_id)`；FK `agent_id→agent(id)`、`city_id→city(id)`、`merchant_id→merchant(id)`、`bill_id→service_day_bill(id)`（可空）；CHECK `type IN (accrual,adjustment,settlement)`、`status IN (pending,confirmed,settled,reversed)`；`rule_snapshot_json` 固化计算规则（费率版本、`ratio_bp`、基数、舍入方式、来源/账单/营业日快照）；`base_amount_fen` 为净实收基数，`amount_fen` 可为负；`source_type IN (service_day_bill,billing_adjustment,settlement_request)`；`note` ≤ 500 字符；索引 `(agent_id,status)`、`(city_id,business_day)`、`bill_id` |
+
+补充约定：
+
+- 有效营业日：当日存在 `published` 场次且该场次下有 `paid`/`confirmed`/`redeemed` 订单；Worker 按城市时区在每日 00:10 后结算前一日；唯一约束保证同商户同营业日同费种仅一张账单，多场次合并。
+- 退款调整：退款成功后若该营业日不再有效，为已存在账单创建 `pending` 的 `refund_adjust`（金额为 `-bill.amount_fen`，来源 `refund` + 退款 ID），审批通过后才计入账单 `adjustment_fen`；重复退款/重放由唯一键幂等。
+- 代理收益：`accrual` 在账单 `paid` 后按 `floor(payable_fen × ratio_bp / 10000)` 计提（要求 `agent_revenue.enabled=true` 且商户归属有效代理并覆盖账单城市）；`adjustment` 随已付账单人工调整按原快照比例同步生成；`settlement` 由代理登记、平台确认并结算。状态机 `pending→confirmed→settled`、`pending|confirmed→reversed`。
+- 状态映射（API）：账单 DB `invoiced`→`confirmed`、`cancelled`→`waived`；账本 DB `reversed`→`void`；账本 `type`→API `source_type`：`accrual→saas_fee_share`、`adjustment→manual_adjustment`、`settlement→settlement`。
+- 历史快照不可变：历史账单保留发生时 `city_id` 与 `tariff_version`，不因商户城市迁移或费率调整重算；账本 `rule_snapshot_json` 不可变。
+- 迁移可逆：`0006*.down.sql` 在关闭外键检查后按依赖逆序删除 4 张表；干净库及 CI up→down→up 可重复执行（由 `tests/integration/migrations_test.go` 验证）。
+
