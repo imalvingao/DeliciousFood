@@ -54,7 +54,7 @@ MIGRATE_DOWN_STEPS := $(if $(POSITIONAL_STEPS),$(POSITIONAL_STEPS),$(if $(STEPS)
 .PHONY: help env-file dev-up dev-down dev-ps dev-logs run-api run-worker \
 	migrate migrate-up migrate-down \
 	migrate-down-all migrate-version migrate-verify seed seed-prod seed-test \
-	test test-go test-unit test-integration test-js gen gen-check lint lint-go lint-openapi \
+	test test-go test-unit test-integration test-acceptance test-js gen gen-check lint lint-go lint-openapi \
 	lint-js build build-go build-js ci clean
 
 help:
@@ -72,6 +72,7 @@ help:
 	@echo "  make test              go test ./... + pnpm test"
 	@echo "  make test-unit         仅 Go 单元测试（不加载 infra/.env，不需要数据库）"
 	@echo "  make test-integration  仅 Go 集成测试（需 TEST_DATABASE_URL）"
+	@echo "  make test-acceptance   独立验收测试 AC-01~AC-16（需 TEST_ACCEPTANCE_DATABASE_URL 或 TEST_DATABASE_URL，串行执行）"
 	@echo "  make gen               生成 Go 服务端骨架（services/api/internal/httpapi/openapi.gen.go）与 api-client 类型"
 	@echo "  make gen-check         生成后校验工作区无差异（CI 一致性检查）"
 	@echo "  make lint              go vet + openapi lint + pnpm typecheck"
@@ -170,6 +171,12 @@ test-unit:
 
 test-integration: env-file
 	@$(WITH_ENV) cd $(API_DIR) && $(GO) test -count=1 ./tests/integration/...
+
+# 独立验收测试（AC-01~AC-16）：默认复用 TEST_DATABASE_URL；必须指向 *_test 库。
+# 串行执行（-p 1）避免多个用例并发重置同一测试库；未配置数据库时用例自动 Skip。
+test-acceptance: env-file
+	@$(WITH_ENV) TEST_ACCEPTANCE_DATABASE_URL="$(if $(TEST_ACCEPTANCE_DATABASE_URL),$(TEST_ACCEPTANCE_DATABASE_URL),$(TEST_DATABASE_URL))" \
+		cd $(API_DIR) && $(GO) test -count=1 -p 1 ./tests/acceptance/...
 
 test-js:
 	$(PNPM) test
