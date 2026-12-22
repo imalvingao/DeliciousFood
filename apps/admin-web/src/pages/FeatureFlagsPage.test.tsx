@@ -190,7 +190,7 @@ describe('FeatureFlagsPage 功能开关交互（确认 / 原因校验 / 历史�
     fireEvent.click(screen.getByRole('button', { name: '移除' }));
     fireEvent.click(await screen.findByRole('button', { name: '确认移除' }));
     await waitFor(() => expect(apiMocks.removePilotWhitelist).toHaveBeenCalledWith('merchant', 'm-1'));
-  }, 15000);
+  });
 
   it('新增用户白名单：选择范围类型后使用输入框填写用户 ID 并提交', async () => {
     renderPage();
@@ -205,5 +205,5 @@ describe('FeatureFlagsPage 功能开关交互（确认 / 原因校验 / 历史�
     await waitFor(() =>
       expect(apiMocks.addPilotWhitelist).toHaveBeenCalledWith({ scope_type: 'user', scope_id: 'u-9' }),
     );
-  }, 15000);
+  });
 });

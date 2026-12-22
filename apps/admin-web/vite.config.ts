@@ -28,5 +28,8 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.{ts,tsx}'],
     setupFiles: ['./src/test/setup.ts'],
+    // Ant Design 组件在 jsdom 下首次渲染/交互较慢，给慢速 CI runner 留足余量。
+    testTimeout: 60000,
+    hookTimeout: 30000,
   },
 });

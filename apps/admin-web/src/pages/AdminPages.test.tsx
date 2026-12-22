@@ -166,7 +166,7 @@ describe('管理后台组织/授权/审计页面交互', () => {
         status: 'active',
       }),
     );
-  }, 15000);
+  });
 
   it('商户：列表渲染与绑定代理弹窗必填原因校验', async () => {
     renderWithProviders(<MerchantsPage />);
@@ -177,7 +177,7 @@ describe('管理后台组织/授权/审计页面交互', () => {
     expect(await screen.findByText('请选择代理')).toBeTruthy();
     expect(await screen.findByText('请输入绑定原因')).toBeTruthy();
     expect(apiMocks.bindMerchantAgent).not.toHaveBeenCalled();
-  }, 15000);
+  });
 
   it('代理：列表渲染与授权城市弹窗必填校验', async () => {
     renderWithProviders(<AgentsPage />);
@@ -187,7 +187,7 @@ describe('管理后台组织/授权/审计页面交互', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认授权' }));
     expect(await screen.findByText('请选择城市')).toBeTruthy();
     expect(apiMocks.grantAgentCity).not.toHaveBeenCalled();
-  }, 15000);
+  });
 
   it('角色授权：撤销需填写原因并调用 revokeRoleGrant', async () => {
     renderWithProviders(<RoleGrantsPage />);
@@ -201,7 +201,7 @@ describe('管理后台组织/授权/审计页面交互', () => {
     fireEvent.change(screen.getByLabelText('撤销原因'), { target: { value: '岗位调整' } });
     fireEvent.click(screen.getByRole('button', { name: '确认撤销' }));
     await waitFor(() => expect(apiMocks.revokeRoleGrant).toHaveBeenCalledWith('g-1', '岗位调整'));
-  }, 15000);
+  });
 
   it('用户管理：冻结需填写原因并调用 freezeUser；授予角色经确认后调用 grantUserRole', async () => {
     renderWithProviders(<UsersPage />);
@@ -227,7 +227,7 @@ describe('管理后台组织/授权/审计页面交互', () => {
         reason: '测试授予',
       }),
     );
-  }, 15000);
+  });
 
   it('审计日志：列表与详情弹窗展示请求 ID 及 before/after JSON', async () => {
     renderWithProviders(<AuditLogsPage />);
@@ -236,5 +236,5 @@ describe('管理后台组织/授权/审计页面交互', () => {
     expect(await screen.findByText('审计日志详情')).toBeTruthy();
     expect(screen.getAllByText('req-1').length).toBeGreaterThan(1);
     expect(screen.getAllByText(/"code": "CITY001"/).length).toBeGreaterThan(0);
-  }, 15000);
+  });
 });
