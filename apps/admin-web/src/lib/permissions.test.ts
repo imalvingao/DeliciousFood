@@ -3,6 +3,7 @@ import { ADMIN_ROUTES } from '@/router/routes';
 import {
   ALL_ROLES,
   BACKOFFICE_ROLES,
+  OPS_ROLES,
   ROLE_CITY_AGENT,
   ROLE_CITY_OPERATOR,
   ROLE_CONTENT_CREATOR,
@@ -42,7 +43,7 @@ describe('admin-web 角色与路由权限', () => {
     expect(hasAnyRole([ROLE_MERCHANT_OWNER], BACKOFFICE_ROLES)).toBe(true);
   });
 
-  it('平台管理员可访问全部 20 条受保护路由', () => {
+  it('平台管理员可访问全部 22 条受保护路由', () => {
     const accessible = filterRoutesByRoles(ADMIN_ROUTES, [ROLE_PLATFORM_ADMIN]);
     expect(accessible.map((route) => route.path)).toEqual(ADMIN_ROUTES.map((route) => route.path));
   });
@@ -57,12 +58,27 @@ describe('admin-web 角色与路由权限', () => {
     }
   });
 
-  it('所有非总览路由仅允许平台管理员，总览允许全部后台角色', () => {
+  it('总览允许全部后台角色，运营支持路由允许运营/代理角色，其余管理路由仅允许平台管理员', () => {
+    const opsPaths = ['/leads', '/training', '/inspections', '/tickets'];
     for (const route of ADMIN_ROUTES) {
       if (route.path === '/dashboard') {
         expect(route.roles).toEqual([...BACKOFFICE_ROLES]);
+      } else if (opsPaths.includes(route.path)) {
+        expect(route.roles).toEqual([...OPS_ROLES]);
       } else {
         expect(route.roles).toEqual([ROLE_PLATFORM_ADMIN]);
+      }
+    }
+  });
+
+  it('城市运营/代理角色可见运营支持菜单，不可见平台管理与计费账本路由', () => {
+    for (const role of [ROLE_CITY_OPERATOR, ROLE_CITY_AGENT]) {
+      const paths = filterRoutesByRoles(ADMIN_ROUTES, [role]).map((route) => route.path);
+      expect(paths).toEqual(['/dashboard', '/leads', '/training', '/inspections', '/tickets']);
+      for (const path of ['/bills', '/tariffs', '/agent-ledger', '/templates', '/cities', '/agents']) {
+        const route = ADMIN_ROUTES.find((item) => item.path === path);
+        expect(route).toBeDefined();
+        expect(canAccessRoute(route!, [role])).toBe(false);
       }
     }
   });

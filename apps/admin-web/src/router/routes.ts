@@ -2,7 +2,7 @@
 // 每条路由声明允许访问的角色（roles）；菜单与受保护路由按当前会话角色过滤。
 // 前端权限裁剪仅为表现层，服务端仍以 role_grant 校验并可能返回 403 FORBIDDEN。
 
-import { BACKOFFICE_ROLES, PLATFORM_ADMIN_ONLY } from '@/lib/permissions';
+import { BACKOFFICE_ROLES, OPS_ROLES, PLATFORM_ADMIN_ONLY } from '@/lib/permissions';
 
 export const LOGIN_PATH = '/login';
 export const DEFAULT_AUTHENTICATED_PATH = '/dashboard';
@@ -27,9 +27,11 @@ export interface AdminRoute {
   description: string;
   /** 允许访问的角色（任意角色命中即可见/可访问） */
   roles: readonly string[];
+  /** 依赖的平台级功能开关（全局关闭时菜单隐藏；页面直访由服务端返回 FEATURE_DISABLED） */
+  requiresFlags?: readonly string[];
 }
 
-/** 全部受保护路由（共 20 条，顺序即菜单顺序）。 */
+/** 全部受保护路由（架构 §8.2 的 20 条 + T16 增补的 /leads、/inspections，共 22 条，顺序即菜单顺序）。 */
 export const ADMIN_ROUTES: readonly AdminRoute[] = [
   {
     path: '/dashboard',
@@ -93,6 +95,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     group: '经营与财务',
     description: '商家 SaaS 日费账单（6.6 元/有效营业日，fee_type=saas_day_fee）确认、减免、标记已付与调整。',
     roles: PLATFORM_ADMIN_ONLY,
+    requiresFlags: ['billing.saas_fee'],
   },
   {
     path: '/tariffs',
@@ -100,6 +103,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     group: '经营与财务',
     description: '费率版本（tariff）配置、生效时间与历史版本。',
     roles: PLATFORM_ADMIN_ONLY,
+    requiresFlags: ['billing.saas_fee'],
   },
   {
     path: '/agent-ledger',
@@ -107,6 +111,7 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     group: '经营与财务',
     description: '代理收益入账、退款调整、平台确认与结算登记。',
     roles: PLATFORM_ADMIN_ONLY,
+    requiresFlags: ['agent_revenue.enabled'],
   },
   {
     path: '/reconcile',
@@ -137,18 +142,36 @@ export const ADMIN_ROUTES: readonly AdminRoute[] = [
     roles: PLATFORM_ADMIN_ONLY,
   },
   {
+    path: '/leads',
+    label: '招募线索',
+    group: '运营支持',
+    description: '线索看板、入驻跟踪（阶段推进）与线索转化商户入驻。',
+    roles: OPS_ROLES,
+    requiresFlags: ['city_agent.enabled'],
+  },
+  {
     path: '/training',
     label: '培训任务',
     group: '运营支持',
     description: '商户培训任务下发与完成情况跟踪。',
-    roles: PLATFORM_ADMIN_ONLY,
+    roles: OPS_ROLES,
+    requiresFlags: ['city_agent.enabled'],
+  },
+  {
+    path: '/inspections',
+    label: '巡检记录',
+    group: '运营支持',
+    description: '商户巡检记录、得分与整改状态，支持现场巡检提交。',
+    roles: OPS_ROLES,
+    requiresFlags: ['city_agent.enabled'],
   },
   {
     path: '/tickets',
     label: '服务工单',
     group: '运营支持',
-    description: '商户服务工单受理与处理进度。',
-    roles: PLATFORM_ADMIN_ONLY,
+    description: '商户服务工单受理、指派、处理与关闭进度。',
+    roles: OPS_ROLES,
+    requiresFlags: ['city_agent.enabled'],
   },
   {
     path: '/ai-advice',

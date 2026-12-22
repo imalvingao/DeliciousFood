@@ -1,6 +1,7 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { Alert, Button, Card, Col, Row, Space, Statistic, Tag, Typography } from 'antd';
 import { ApiError } from 'api-client';
+import AgentDashboardPanel from '@/components/AgentDashboardPanel';
 import { API_BASE_URL, fetchHealth, fetchReadyz } from '@/lib/api';
 import { formatFenAsYuan, resolveProductName, SAAS_DAY_FEE_FEN } from '@/lib/product';
 import { ADMIN_ROUTES } from '@/router/routes';
@@ -79,7 +80,7 @@ export default function DashboardPage() {
         type="info"
         showIcon
         message="运营后台已接入登录与权限路由"
-        description="已交付城市、商户、代理、角色授权、用户、功能开关（历史/回滚/紧急关闭/白名单）与审计日志页面；其余页面按后续任务逐步补齐。"
+        description="已交付城市、商户、代理、角色授权、用户、功能开关与审计日志，以及线索看板、运营模板、培训任务、巡检记录、服务工单、营业日账单、费率版本、代理收益账本页面；代理/运营看板按功能开关与授权范围展示。"
       />
 
       <Row gutter={[16, 16]}>
@@ -107,6 +108,8 @@ export default function DashboardPage() {
           </Card>
         </Col>
       </Row>
+
+      <AgentDashboardPanel />
 
       <Row gutter={[16, 16]}>
         <Col xs={24} md={12}>

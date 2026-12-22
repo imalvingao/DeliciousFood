@@ -46,6 +46,36 @@ const apiMocks = vi.hoisted(() => ({
   addPilotWhitelist: vi.fn(),
   removePilotWhitelist: vi.fn(),
   listAuditLogs: vi.fn(),
+  fetchAgentDashboard: vi.fn(),
+  listAgentCities: vi.fn(),
+  listAgentMerchants: vi.fn(),
+  listAgentLeads: vi.fn(),
+  createAgentLead: vi.fn(),
+  updateAgentLead: vi.fn(),
+  advanceAgentLeadStage: vi.fn(),
+  convertAgentLead: vi.fn(),
+  listOperatingTemplates: vi.fn(),
+  createOperatingTemplate: vi.fn(),
+  publishOperatingTemplate: vi.fn(),
+  archiveOperatingTemplate: vi.fn(),
+  listAgentTrainingTasks: vi.fn(),
+  createAgentTrainingTask: vi.fn(),
+  patchAgentTrainingTask: vi.fn(),
+  listAgentInspections: vi.fn(),
+  createAgentInspection: vi.fn(),
+  listAgentServiceTickets: vi.fn(),
+  createAgentServiceTicket: vi.fn(),
+  patchAgentServiceTicket: vi.fn(),
+  listAdminBills: vi.fn(),
+  confirmAdminBill: vi.fn(),
+  markAdminBillPaid: vi.fn(),
+  waiveAdminBill: vi.fn(),
+  adjustAdminBill: vi.fn(),
+  listAdminTariffs: vi.fn(),
+  createAdminTariff: vi.fn(),
+  listAdminAgentLedger: vi.fn(),
+  confirmAdminAgentLedgerEntry: vi.fn(),
+  settleAdminAgentLedgerEntry: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => apiMocks);
@@ -60,6 +90,32 @@ const MERCHANT_OWNER_ME = {
   roles: ['merchant_owner'],
   merchant_context: { merchant_id: 'm-1', merchant_name: '示例商户', city_id: 'c-1' },
 };
+const CITY_AGENT_ME = {
+  user: { id: 'u-agent', nickname: '城市代理', status: 'active' },
+  roles: ['city_agent'],
+  merchant_context: null,
+};
+const AGENT_DASHBOARD = {
+  agent: { id: 'a-1', name: '代理一', status: 'active' },
+  cities: [],
+  merchant_count: 3,
+  active_merchant_count: 2,
+  pending_leads: 1,
+  open_tickets: 4,
+  revenue_summary: { pending_fen: 660, confirmed_fen: 1320, settled_fen: 0 },
+  leads_by_stage: { lead: 2 },
+  training_by_status: { pending: 1 },
+};
+const ALL_FLAGS_ON = [
+  { feature_key: 'city_agent.enabled', scope_type: 'global', enabled: true },
+  { feature_key: 'billing.saas_fee', scope_type: 'global', enabled: true },
+  { feature_key: 'agent_revenue.enabled', scope_type: 'global', enabled: true },
+];
+const ALL_FLAGS_OFF = [
+  { feature_key: 'city_agent.enabled', scope_type: 'global', enabled: false },
+  { feature_key: 'billing.saas_fee', scope_type: 'global', enabled: false },
+  { feature_key: 'agent_revenue.enabled', scope_type: 'global', enabled: false },
+];
 
 function renderApp(initialPath: string) {
   const queryClient = new QueryClient({
@@ -100,6 +156,10 @@ describe('admin-web 登录、会话保持与权限路由（组件集成）', () 
     apiMocks.listFeatureFlagHistory.mockResolvedValue({ items: [], page: 1, page_size: 10, total: 0 });
     apiMocks.listPilotWhitelist.mockResolvedValue({ items: [], page: 1, page_size: 10, total: 0 });
     apiMocks.listAuditLogs.mockResolvedValue({ items: [], page: 1, page_size: 10, total: 0 });
+    apiMocks.fetchAgentDashboard.mockResolvedValue(AGENT_DASHBOARD);
+    apiMocks.listAgentCities.mockResolvedValue([]);
+    apiMocks.listAgentMerchants.mockResolvedValue({ items: [], page: 1, page_size: 100, total: 0 });
+    apiMocks.listAdminBills.mockResolvedValue({ items: [], page: 1, page_size: 10, total: 0 });
   });
 
   afterEach(() => {
@@ -181,6 +241,72 @@ describe('admin-web 登录、会话保持与权限路由（组件集成）', () 
     expect(screen.getByText(/当前账号角色无权访问\s*\/feature-flags/)).toBeTruthy();
     expect(apiMocks.listFeatureFlags).not.toHaveBeenCalled();
     expect(screen.queryByTestId('nav-feature-flags')).toBeNull();
+  });
+
+  it('平台管理员在功能开关关闭时隐藏代理/账本/计费菜单，并展示代理看板关闭提示', async () => {
+    window.localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, 'admin-token-flags-off');
+    apiMocks.listFeatureFlags.mockResolvedValue(ALL_FLAGS_OFF);
+    renderApp('/dashboard');
+
+    expect(await screen.findByTestId('agent-dashboard-disabled')).toBeTruthy();
+    await waitFor(() =>
+      expect(apiMocks.listFeatureFlags).toHaveBeenCalledWith({ scopeType: 'global' }),
+    );
+    expect(screen.queryByTestId('nav-leads')).toBeNull();
+    expect(screen.queryByTestId('nav-training')).toBeNull();
+    expect(screen.queryByTestId('nav-inspections')).toBeNull();
+    expect(screen.queryByTestId('nav-tickets')).toBeNull();
+    expect(screen.queryByTestId('nav-bills')).toBeNull();
+    expect(screen.queryByTestId('nav-tariffs')).toBeNull();
+    expect(screen.queryByTestId('nav-agent-ledger')).toBeNull();
+    expect(screen.getByTestId('nav-cities')).toBeTruthy();
+    expect(screen.getByTestId('nav-templates')).toBeTruthy();
+    expect(screen.getByTestId('nav-audit-logs')).toBeTruthy();
+    expect(apiMocks.fetchAgentDashboard).not.toHaveBeenCalled();
+  });
+
+  it('平台管理员在功能开关开启时显示代理/计费/账本菜单并加载代理看板数据', async () => {
+    window.localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, 'admin-token-flags-on');
+    apiMocks.listFeatureFlags.mockResolvedValue(ALL_FLAGS_ON);
+    renderApp('/dashboard');
+
+    expect(await screen.findByTestId('agent-dashboard-panel')).toBeTruthy();
+    expect(await screen.findByText('代理看板 · 代理一')).toBeTruthy();
+    expect(apiMocks.fetchAgentDashboard).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('6.60 元')).toBeTruthy();
+    expect(screen.getByTestId('nav-leads')).toBeTruthy();
+    expect(screen.getByTestId('nav-training')).toBeTruthy();
+    expect(screen.getByTestId('nav-inspections')).toBeTruthy();
+    expect(screen.getByTestId('nav-tickets')).toBeTruthy();
+    expect(screen.getByTestId('nav-bills')).toBeTruthy();
+    expect(screen.getByTestId('nav-tariffs')).toBeTruthy();
+    expect(screen.getByTestId('nav-agent-ledger')).toBeTruthy();
+  });
+
+  it('城市代理角色仅可见运营支持菜单，无法访问平台管理与计费路由', async () => {
+    window.localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, 'agent-token');
+    apiMocks.fetchAuthMe.mockResolvedValue(CITY_AGENT_ME);
+    renderApp('/dashboard');
+
+    expect(await screen.findByTestId('admin-layout')).toBeTruthy();
+    expect(await screen.findByTestId('agent-dashboard-panel')).toBeTruthy();
+    expect(screen.getByTestId('nav-dashboard')).toBeTruthy();
+    expect(screen.getByTestId('nav-leads')).toBeTruthy();
+    expect(screen.getByTestId('nav-training')).toBeTruthy();
+    expect(screen.getByTestId('nav-inspections')).toBeTruthy();
+    expect(screen.getByTestId('nav-tickets')).toBeTruthy();
+    expect(screen.queryByTestId('nav-bills')).toBeNull();
+    expect(screen.queryByTestId('nav-tariffs')).toBeNull();
+    expect(screen.queryByTestId('nav-agent-ledger')).toBeNull();
+    expect(screen.queryByTestId('nav-templates')).toBeNull();
+    expect(screen.queryByTestId('nav-feature-flags')).toBeNull();
+    expect(apiMocks.listFeatureFlags).not.toHaveBeenCalled();
+
+    cleanup();
+    renderApp('/bills');
+    expect(await screen.findByTestId('forbidden-page')).toBeTruthy();
+    expect(screen.getByText('FORBIDDEN')).toBeTruthy();
+    expect(apiMocks.listAdminBills).not.toHaveBeenCalled();
   });
 
   it('令牌失效（/auth/me 返回 UNAUTHENTICATED）时清除本地令牌并回到登录页', async () => {
