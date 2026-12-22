@@ -109,6 +109,16 @@ export type AdminAgentDashboard = Schemas['AgentDashboardResponse'] & {
 
 export type AdminDistributionTask = Schemas['DistributionTask'];
 export type AdminPageOfDistributionTask = Schemas['PageOfDistributionTask'];
+export type AdminChannelCapability = Schemas['ChannelCapability'];
+export type AdminChannelAccount = Schemas['ChannelAccount'];
+export type AdminPageOfChannelAccount = Schemas['PageOfChannelAccount'];
+export type ChannelAccountCreateInput = Schemas['ChannelAccountUpsertRequest'];
+export type AdminContentLicense = Schemas['ContentLicense'];
+export type AdminPageOfContentLicense = Schemas['PageOfContentLicense'];
+export type ContentLicenseInput = Schemas['ContentLicenseRequest'];
+export type AdminDistributionTaskCreateInput = Schemas['DistributionTaskRequest'];
+export type ManualPublishInput = Schemas['ManualPublishRequest'];
+export type AdminDistributionAttribution = Schemas['DistributionAttribution'];
 
 export type AdminAiAdvice = Schemas['AiAdvice'] & {
   degraded?: boolean;
@@ -1519,5 +1529,242 @@ export function settleAdminAgentLedgerEntry(id: string): Promise<AdminAgentLedge
         params: { path: { id } },
         body: {},
       })) as ApiCallResult<AdminAgentLedgerEntry>,
+  );
+}
+
+// ---- 渠道能力矩阵 / 渠道账号 / 内容授权与内容池 / 分发任务（T19：基于 T18 契约） ----
+
+export interface ChannelAccountListQuery extends PageQuery {
+  ownerType?: string;
+  ownerId?: string;
+}
+
+/** GET /v1/channels：渠道能力矩阵（含能力详情、是否外部渠道与启用状态）。 */
+export function listChannels(): Promise<AdminChannelCapability[]> {
+  return executeApiCall(
+    async () => (await api.GET('/v1/channels')) as ApiCallResult<AdminChannelCapability[]>,
+  );
+}
+
+/** GET /v1/channel-accounts：渠道账号列表（平台管理员可按归属筛选）。 */
+export function listChannelAccounts(
+  params: ChannelAccountListQuery = {},
+): Promise<AdminPageOfChannelAccount> {
+  const query: { page?: number; page_size?: number; owner_type?: string; owner_id?: string } = {};
+  if (params.page !== undefined) query.page = params.page;
+  if (params.pageSize !== undefined) query.page_size = params.pageSize;
+  if (params.ownerType) query.owner_type = params.ownerType;
+  if (params.ownerId) query.owner_id = params.ownerId;
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/channel-accounts', {
+        params: { query },
+      })) as ApiCallResult<AdminPageOfChannelAccount>,
+  );
+}
+
+/** POST /v1/channel-accounts：登记渠道账号（仅保存令牌引用，禁止明文凭证字段）。 */
+export function createChannelAccount(
+  input: ChannelAccountCreateInput,
+): Promise<AdminChannelAccount> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/channel-accounts', {
+        body: { ...input },
+      })) as ApiCallResult<AdminChannelAccount>,
+  );
+}
+
+export interface ChannelAccountPatchInput {
+  display_name?: string;
+  external_account_id?: string;
+  auth_status?: string;
+  status?: string;
+  access_token_ref?: string;
+  refresh_token_ref?: string;
+  expires_at?: string;
+}
+
+/** PATCH /v1/channel-accounts/{id}：更新账号显示名/绑定引用与状态。 */
+export function updateChannelAccount(
+  id: string,
+  input: ChannelAccountPatchInput,
+): Promise<AdminChannelAccount> {
+  return executeApiCall(
+    async () =>
+      (await api.PATCH('/v1/channel-accounts/{id}', {
+        params: { path: { id } },
+        body: { ...input },
+      })) as ApiCallResult<AdminChannelAccount>,
+  );
+}
+
+/** POST /v1/channel-accounts/{id}/revoke：撤回账号授权（幂等）。 */
+export function revokeChannelAccount(id: string): Promise<AdminChannelAccount> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/channel-accounts/{id}/revoke', {
+        params: { path: { id } },
+      })) as ApiCallResult<AdminChannelAccount>,
+  );
+}
+
+/** GET /v1/content-licenses：内容授权列表。 */
+export function listContentLicenses(params: PageQuery = {}): Promise<AdminPageOfContentLicense> {
+  const query: { page?: number; page_size?: number } = {};
+  if (params.page !== undefined) query.page = params.page;
+  if (params.pageSize !== undefined) query.page_size = params.pageSize;
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/content-licenses', {
+        params: { query },
+      })) as ApiCallResult<AdminPageOfContentLicense>,
+  );
+}
+
+/** POST /v1/content/{id}/license：授予内容使用范围（city_pool / channel_distribution / internal）。 */
+export function createContentLicense(
+  contentId: string,
+  input: ContentLicenseInput,
+): Promise<AdminContentLicense> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/content/{id}/license', {
+        params: { path: { id: contentId } },
+        body: { ...input },
+      })) as ApiCallResult<AdminContentLicense>,
+  );
+}
+
+/** POST /v1/content-licenses/{id}/revoke：撤回内容授权（级联撤回未发布任务）。 */
+export function revokeContentLicense(id: string): Promise<AdminContentLicense> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/content-licenses/{id}/revoke', {
+        params: { path: { id } },
+      })) as ApiCallResult<AdminContentLicense>,
+  );
+}
+
+export interface ContentPoolListQuery extends PageQuery {
+  cityId?: string;
+}
+
+/** GET /v1/content-pool：城市内容池（已通过审核且具备有效 city_pool 授权的内容）。 */
+export function listContentPool(params: ContentPoolListQuery = {}): Promise<AdminPageOfContentPost> {
+  const query: { page?: number; page_size?: number; city_id?: string } = {};
+  if (params.page !== undefined) query.page = params.page;
+  if (params.pageSize !== undefined) query.page_size = params.pageSize;
+  if (params.cityId) query.city_id = params.cityId;
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/content-pool', {
+        params: { query },
+      })) as ApiCallResult<AdminPageOfContentPost>,
+  );
+}
+
+export type DistributionTaskCreateInput = AdminDistributionTaskCreateInput;
+export interface DistributionTaskPatchInput {
+  title?: string;
+  body?: string;
+  media_urls?: string[];
+  scheduled_at?: string;
+}
+
+/** GET /v1/distribution-tasks：分发任务列表（可按状态/账号筛选）。 */
+export function listDistributionTasks(
+  params: DistributionTaskListQuery & { accountId?: string } = {},
+): Promise<AdminPageOfDistributionTask> {
+  const query: { page?: number; page_size?: number; status?: string; account_id?: string } = {};
+  if (params.page !== undefined) query.page = params.page;
+  if (params.pageSize !== undefined) query.page_size = params.pageSize;
+  if (params.status) query.status = params.status;
+  if (params.accountId) query.account_id = params.accountId;
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/distribution-tasks', {
+        params: { query },
+      })) as ApiCallResult<AdminPageOfDistributionTask>,
+  );
+}
+
+/** POST /v1/distribution-tasks：创建分发任务（draft）。 */
+export function createDistributionTask(
+  input: DistributionTaskCreateInput,
+): Promise<AdminDistributionTask> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/distribution-tasks', {
+        body: { ...input },
+      })) as ApiCallResult<AdminDistributionTask>,
+  );
+}
+
+/** GET /v1/distribution-tasks/{id}：分发任务详情（含发布结果/归因参数/失败原因）。 */
+export function getDistributionTask(id: string): Promise<AdminDistributionTask> {
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/distribution-tasks/{id}', {
+        params: { path: { id } },
+      })) as ApiCallResult<AdminDistributionTask>,
+  );
+}
+
+/** PATCH /v1/distribution-tasks/{id}：更新草稿/驳回/失败任务标题、正文与计划时间。 */
+export function updateDistributionTask(
+  id: string,
+  input: DistributionTaskPatchInput,
+): Promise<AdminDistributionTask> {
+  return executeApiCall(
+    async () =>
+      (await api.PATCH('/v1/distribution-tasks/{id}', {
+        params: { path: { id } },
+        body: { ...input },
+      })) as ApiCallResult<AdminDistributionTask>,
+  );
+}
+
+/** POST /v1/distribution-tasks/{id}/submit：提交审核（draft/rejected/failed → pending_review）。 */
+export function submitDistributionTask(id: string): Promise<AdminDistributionTask> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/distribution-tasks/{id}/submit', {
+        params: { path: { id } },
+      })) as ApiCallResult<AdminDistributionTask>,
+  );
+}
+
+/** POST /v1/distribution-tasks/{id}/withdraw：撤回任务（已发布任务撤回后保留发布结果）。 */
+export function withdrawDistributionTask(id: string): Promise<AdminDistributionTask> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/distribution-tasks/{id}/withdraw', {
+        params: { path: { id } },
+      })) as ApiCallResult<AdminDistributionTask>,
+  );
+}
+
+/** POST /v1/distribution-tasks/{id}/manual-publish：人工发布结果回填（ready → published）。 */
+export function manualPublishDistributionTask(
+  id: string,
+  input: ManualPublishInput,
+): Promise<AdminDistributionTask> {
+  return executeApiCall(
+    async () =>
+      (await api.POST('/v1/distribution-tasks/{id}/manual-publish', {
+        params: { path: { id } },
+        body: { ...input },
+      })) as ApiCallResult<AdminDistributionTask>,
+  );
+}
+
+/** GET /v1/distribution-tasks/{id}/attribution：分发归因数据（缺失时 available=false，不编造计数）。 */
+export function getDistributionTaskAttribution(id: string): Promise<AdminDistributionAttribution> {
+  return executeApiCall(
+    async () =>
+      (await api.GET('/v1/distribution-tasks/{id}/attribution', {
+        params: { path: { id } },
+      })) as ApiCallResult<AdminDistributionAttribution>,
   );
 }

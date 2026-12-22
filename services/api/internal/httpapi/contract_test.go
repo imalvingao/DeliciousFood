@@ -258,8 +258,8 @@ func TestContractOperationsMatchGeneratedAndRouter(t *testing.T) {
 			specPublic[key] = struct{}{}
 		}
 	}
-	if len(ops) != 207 {
-		t.Errorf("OpenAPI 操作数 = %d, want 207", len(ops))
+	if len(ops) != 208 {
+		t.Errorf("OpenAPI 操作数 = %d, want 208", len(ops))
 	}
 	if len(specPublic) != 17 {
 		t.Errorf("公开操作数 = %d, want 17", len(specPublic))

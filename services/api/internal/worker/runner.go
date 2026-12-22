@@ -47,6 +47,12 @@ type BillingSettler interface {
 	RunDailySettlement(ctx context.Context) (billing.SettlementResult, error)
 }
 
+// DistributionPublisher 是渠道分发发布能力（由 *channel.Service 实现，T18）。
+type DistributionPublisher interface {
+	ProcessPublishTask(ctx context.Context, payload map[string]any) error
+	HandlePublishDead(ctx context.Context, payload map[string]any, errMsg string, attempts int) error
+}
+
 // AIGenerator 是 AI 建议异步生成能力（由 *ai.Service 实现）。
 type AIGenerator interface {
 	ProcessGenerationJob(ctx context.Context, jobID string) error
@@ -58,6 +64,7 @@ type Runner struct {
 	repo     *payment.Repo
 	svc      *payment.Service
 	billing  BillingSettler
+	channel  DistributionPublisher
 	aiGen    AIGenerator
 	clk      clock.Clock
 	workerID string
@@ -90,6 +97,9 @@ func NewRunner(gdb *gorm.DB, repo *payment.Repo, svc *payment.Service, clk clock
 
 // SetBillingSettler 注册每日营业日账单结算器（可选；由组合根注入 T15 计费服务）。
 func (r *Runner) SetBillingSettler(s BillingSettler) { r.billing = s }
+
+// SetDistributionPublisher 注册渠道分发发布器（可选；由组合根注入 T18 渠道服务）。
+func (r *Runner) SetDistributionPublisher(p DistributionPublisher) { r.channel = p }
 
 // SetAIGenerator 注册 AI 建议生成器（可选；由组合根注入 T20 AI 服务）。
 func (r *Runner) SetAIGenerator(g AIGenerator) { r.aiGen = g }
@@ -181,6 +191,12 @@ func (r *Runner) ProcessOutboxOnce(ctx context.Context, limit int) (Result, erro
 					}
 				}
 			}
+			if task.TaskType == "distribution_publish" && r.channel != nil {
+				payload := distributionPayload(task)
+				if derr := r.channel.HandlePublishDead(ctx, payload, errMsg, attempts); derr != nil {
+					r.logger.Error("distribution_dead_handle_failed", slog.String("task_id", task.AggregateID), slog.String("error", derr.Error()))
+				}
+			}
 			continue
 		}
 		next := doneAt.Add(BackoffDelay(attempts))
@@ -243,9 +259,27 @@ func (r *Runner) executeTask(ctx context.Context, task payment.OutboxTask) error
 	case "notify_session_cancelled", "notify_session_changed":
 		// 通知类任务由后续通知模块实现；T10 仅消费且视为成功（幂等）。
 		return nil
+	case "distribution_publish":
+		if r.channel == nil {
+			return fmt.Errorf("distribution publisher not configured")
+		}
+		return r.channel.ProcessPublishTask(ctx, payload)
 	default:
 		return fmt.Errorf("unsupported outbox task type: %s", task.TaskType)
 	}
+}
+
+func distributionPayload(task payment.OutboxTask) map[string]any {
+	payload := map[string]any{}
+	if task.PayloadJSON != nil && strings.TrimSpace(*task.PayloadJSON) != "" {
+		if err := json.Unmarshal([]byte(*task.PayloadJSON), &payload); err != nil {
+			payload = map[string]any{}
+		}
+	}
+	if strings.TrimSpace(stringFromPayload(payload["task_id"])) == "" && task.AggregateID != "" {
+		payload["task_id"] = task.AggregateID
+	}
+	return payload
 }
 
 func refundIDFromTask(task payment.OutboxTask) string {

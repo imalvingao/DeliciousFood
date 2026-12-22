@@ -849,7 +849,12 @@ func (h *Handler) PostMerchantIdeaLaunch(c *gin.Context, id string) {
 // ---- 分享卡 ----
 
 // PostMerchantShareCards 生成分享卡（POST /v1/merchant/share-cards）。
-func (h *Handler) PostMerchantShareCards(c *gin.Context) {
+func (h *Handler) PostMerchantShareCards(c *gin.Context) { h.createShareCard(c) }
+
+// PostShareCards 生成分享卡/海报素材（POST /v1/share-cards，通用入口，商户内容权限）。
+func (h *Handler) PostShareCards(c *gin.Context) { h.createShareCard(c) }
+
+func (h *Handler) createShareCard(c *gin.Context) {
 	sess, access, appErr := h.requireMerchant(c)
 	if appErr != nil {
 		httpapi.WriteError(c, appErr)
@@ -861,7 +866,8 @@ func (h *Handler) PostMerchantShareCards(c *gin.Context) {
 		return
 	}
 	data, appErr := h.svc.CreateShareCard(c.Request.Context(), h.merchantActor(c, sess, access), access, ShareCardInput{
-		MerchantID: req.MerchantId, SessionID: ptrStr(req.SessionId), ContentID: ptrStr(req.ContentId), Channel: ptrStr(req.Channel),
+		MerchantID: req.MerchantId, SessionID: ptrStr(req.SessionId), ContentID: ptrStr(req.ContentId),
+		DishID: ptrStr(req.DishId), Channel: ptrStr(req.Channel),
 	})
 	if appErr != nil {
 		httpapi.WriteError(c, appErr)
@@ -871,7 +877,7 @@ func (h *Handler) PostMerchantShareCards(c *gin.Context) {
 	img := data.ImageURL
 	writeJSON(c, http.StatusCreated, httpapi.ShareCard{
 		Token: data.Token, ExpiresAt: &expires, ImageUrl: &img, LandingUrl: data.LandingURL,
-		MerchantId: data.MerchantID, SessionId: data.SessionID,
+		MerchantId: data.MerchantID, SessionId: data.SessionID, DishId: data.DishID,
 	})
 }
 

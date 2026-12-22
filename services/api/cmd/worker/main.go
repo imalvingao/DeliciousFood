@@ -15,6 +15,7 @@ import (
 
 	"github.com/imalvingao/DeliciousFood/services/api/internal/ai"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/billing"
+	"github.com/imalvingao/DeliciousFood/services/api/internal/channel"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/payment"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/clock"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/config"
@@ -101,6 +102,17 @@ func run() error {
 	})
 	runner := worker.NewRunner(gdb, paymentRepo, paymentSvc, clk, workerID, logger)
 	runner.SetBillingSettler(billingSvc)
+	// 渠道分发发布消费（T18）：按 outbox_task 中的 distribution_publish 调用适配器并驱动状态机。
+	channelSvc := channel.NewService(channel.NewRepo(gdb), gdb, clk, channel.Options{
+		Flags:       featureflag.NewResolver(gdb, nil),
+		ShareSecret: cfg.SessionSecret,
+		WeChatConfig: payment.WechatConfig{
+			AppID: cfg.WeChatAppID, AppSecret: cfg.WeChatAppSecret, MchID: cfg.WeChatMchID,
+			APIV3Key: cfg.WeChatAPIV3Key, CertSerial: cfg.WeChatCertSerial,
+		},
+	})
+	runner.SetDistributionPublisher(channelSvc)
+
 	aiSvc := ai.NewService(ai.NewRepo(gdb), gdb, clk, ai.Options{
 		Flags:        featureflag.NewResolver(gdb, nil),
 		ProviderName: cfg.AIProvider,
