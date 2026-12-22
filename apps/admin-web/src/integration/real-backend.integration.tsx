@@ -5,7 +5,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createHmac } from 'node:crypto';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App as AntdApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
@@ -51,7 +51,16 @@ import {
   fetchMerchantDashboard,
   listAdminContents,
   listAdminDistributionTasks,
-  listAiAdvice,
+  listChannels,
+  listChannelAccounts,
+  createChannelAccount,
+  createContentLicense,
+  revokeContentLicense,
+  listContentPool,
+  createDistributionTask,
+  listDistributionTasks,
+  getDistributionTask,
+  getDistributionTaskAttribution,
   listModerationCases,
   listReconcileCases,
   resolveModerationCase,
@@ -729,7 +738,7 @@ describe('admin-web 真实后端 T17 集成（审核 / 申诉 / 对账 / 降级�
     );
   });
 
-  it('T18/T19/T20 未实现与看板/分析接口：接口返回 501 时页面展示能力未接入提示且不崩溃', async () => {
+  it('看板/分析接口未实现（待 T20 交付）：返回 501 时页面展示能力未接入提示且不崩溃；已交付的 AI/渠道/分发接口真实可达', async () => {
     clearAdminToken();
     const adminToken = await t17LoginToken(platformUsername(), platformPassword());
     setAdminToken(adminToken);
@@ -748,15 +757,21 @@ describe('admin-web 真实后端 T17 集成（审核 / 申诉 / 对账 / 降级�
 
     await allowNotImplementedOrSuccess(fetchAdminDashboard());
     await allowNotImplementedOrSuccess(fetchAdminAnalyticsOverview());
-    await allowNotImplementedOrSuccess(fetchAiStatus());
-    await allowNotImplementedOrSuccess(listAiAdvice({ page: 1, pageSize: 10 }));
-    await allowNotImplementedOrSuccess(listAdminDistributionTasks({ page: 1, pageSize: 10 }));
+
+    // T18/T19/T20 已交付接口不再返回 501：真实请求应正常返回（不冒充未接入）
+    expect(await fetchAiStatus()).toBeTruthy();
+    const adminTasks = await listAdminDistributionTasks({ page: 1, pageSize: 10 });
+    expect(Array.isArray(adminTasks.items)).toBe(true);
+    const distributionTasks = await listDistributionTasks({ page: 1, pageSize: 10 });
+    expect(Array.isArray(distributionTasks.items)).toBe(true);
+    const channels = await listChannels();
+    expect(channels.map((item) => item.code)).toEqual(
+      expect.arrayContaining(['mock', 'wechat', 'douyin']),
+    );
 
     const pages: Array<{ path: string; testId: string }> = [
       { path: '/dashboard', testId: 'platform-dashboard' },
       { path: '/analytics', testId: 'analytics-page' },
-      { path: '/ai-advice', testId: 'ai-advice-page' },
-      { path: '/distribution-tasks', testId: 'distribution-tasks-page' },
     ];
     for (const page of pages) {
       cleanup();
@@ -779,5 +794,332 @@ describe('admin-web 真实后端 T17 集成（审核 / 申诉 / 对账 / 降级�
     });
     expect(merchantNotices.length).toBeGreaterThan(0);
     await screen.findByText('服务正常', {}, { timeout: 8000 });
+  });
+});
+
+// ---- T19：渠道能力矩阵 / 渠道账号 / 内容池与授权 / 分发任务人工发布全流程 ----
+
+describe('admin-web 真实后端 T19 集成（渠道矩阵 / 渠道账号 / 内容池授权 / 分发任务人工发布全流程）', () => {
+  afterEach(() => {
+    cleanup();
+    clearAdminToken();
+  });
+
+  it('真实 API + 界面：内容池与授权撤回、账号脱敏、审核→待发布→人工发布回填→已发布、归因缺失提示与授权撤回级联', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    const merchantToken = await t17LoginToken(merchantUsername(), merchantPassword());
+    setAdminToken(adminToken);
+
+    const flagsBefore = await listFeatureFlags();
+    const flagEnabled = (key: string, fallback: boolean): boolean =>
+      flagsBefore.find((flag) => flag.feature_key === key && flag.scope_type === 'global')?.enabled ??
+      fallback;
+    const originalFlags: Array<{ key: T17FeatureKey; enabled: boolean }> = [
+      { key: 'channel.external', enabled: flagEnabled('channel.external', false) },
+      { key: 'content.publish', enabled: flagEnabled('content.publish', true) },
+      { key: 'pilot.whitelist_only', enabled: flagEnabled('pilot.whitelist_only', true) },
+      { key: 'moderation.auto_approve', enabled: flagEnabled('moderation.auto_approve', false) },
+    ];
+    const suffix = t17Suffix();
+    const contentTitle = `TEST_T19内容-${suffix}`;
+    const taskTitle = `TEST_T19任务-${suffix}`;
+    const accountName = `TEST_T19账号-${suffix}`;
+    const tokenRef = `vault://test-t19/${suffix}/access`;
+
+    try {
+      await t17SetFlag('channel.external', true, 'T19 集成测试临时开启外部渠道开关');
+      await t17SetFlag('content.publish', true, 'T19 集成测试确保内容发布开关开启');
+      await t17SetFlag('pilot.whitelist_only', false, 'T19 集成测试临时关闭白名单');
+      await t17SetFlag('moderation.auto_approve', false, 'T19 集成测试关闭内容自动通过');
+
+      // 商户创建内容 → 平台管理员审核通过
+      setAdminToken(merchantToken);
+      const pending = t17Defined(
+        unwrapApiResult(
+          await api.POST('/v1/merchant/contents', {
+            body: { type: 'announcement', title: contentTitle, body: 'T19 集成测试内容正文' },
+          }),
+        ),
+        '创建 T19 内容',
+      );
+      setAdminToken(adminToken);
+      const approved = await reviewAdminContent(pending.id, {
+        resolution: 'approve',
+        note: 'T19 集成测试审核通过',
+      });
+      expect(approved.review_status).toBe('approved');
+      const merchantId = pending.merchant_id;
+      expect(merchantId).toBeTruthy();
+
+      // 城市内容池授权：city_operator 授权到有效城市，内容进入内容池
+      const cities = await listCities({ page: 1, pageSize: 100 });
+      const city = cities.items.find((item) => item.status === 'active');
+      expect(city).toBeTruthy();
+      const cityId = city?.id as string;
+      const poolLicense = await createContentLicense(pending.id, {
+        licensee_type: 'city_operator',
+        licensee_id: cityId,
+        scope: 'city_pool',
+      });
+      expect(poolLicense.status).toBe('active');
+      const poolBefore = await listContentPool({ page: 1, pageSize: 100, cityId });
+      expect(poolBefore.items.some((item) => item.id === pending.id)).toBe(true);
+
+      // 渠道分发授权：与商户账号归属匹配
+      const distLicense = await createContentLicense(pending.id, {
+        licensee_type: 'merchant',
+        licensee_id: merchantId,
+        scope: 'channel_distribution',
+      });
+      expect(distLicense.status).toBe('active');
+
+      // 渠道能力矩阵：真实接口返回固定渠道与能力详情
+      const channels = await listChannels();
+      expect(channels.map((item) => item.code)).toEqual(
+        expect.arrayContaining(['mock', 'wechat', 'douyin']),
+      );
+      const wechat = channels.find((item) => item.code === 'wechat');
+      expect(wechat?.capability_details?.publish?.status).toBe('unsupported');
+
+      // 渠道账号：仅保存令牌引用，响应不泄露引用或明文
+      const account = await createChannelAccount({
+        channel_code: 'wechat',
+        owner_type: 'merchant',
+        owner_id: merchantId,
+        display_name: accountName,
+        external_account_id: `ext-${suffix}`,
+        access_token_ref: tokenRef,
+      });
+      expect(account.status).toBe('active');
+      expect(account.auth_status).toBe('authorized');
+      expect(JSON.stringify(account)).not.toContain(tokenRef);
+      expect(JSON.stringify(account)).not.toContain('credential_ref');
+      const accountList = await listChannelAccounts({
+        page: 1,
+        pageSize: 100,
+        ownerType: 'merchant',
+        ownerId: merchantId,
+      });
+      expect(accountList.items.some((item) => item.id === account.id)).toBe(true);
+      expect(JSON.stringify(accountList)).not.toContain(tokenRef);
+
+      // 界面：/distribution-tasks 标签页（不新增路由）
+      renderApp('/distribution-tasks');
+      await screen.findByTestId('distribution-tasks-page', {}, { timeout: 8000 });
+
+      // 内容池与授权：内容池展示已授权内容；界面撤回 city_pool 授权后内容立即移出内容池
+      fireEvent.click(screen.getByRole('tab', { name: '内容池与授权' }));
+      expect(await screen.findByText(contentTitle, {}, { timeout: 8000 })).toBeTruthy();
+      expect(await screen.findByTestId(`license-id-${poolLicense.id}`)).toBeTruthy();
+      fireEvent.click(await screen.findByTestId(`license-revoke-${poolLicense.id}`));
+      expect(await screen.findByText(`撤回内容授权 · ${poolLicense.id}`)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '确认撤回' }));
+      await waitFor(
+        async () => {
+          const poolAfter = await listContentPool({ page: 1, pageSize: 100, cityId });
+          expect(poolAfter.items.some((item) => item.id === pending.id)).toBe(false);
+        },
+        { timeout: 10000 },
+      );
+
+      // 渠道账号矩阵：展示账号与脱敏占位，不渲染令牌引用值
+      fireEvent.click(screen.getByRole('tab', { name: '渠道账号矩阵' }));
+      expect(await screen.findByText(accountName, {}, { timeout: 8000 })).toBeTruthy();
+      expect(await screen.findByTestId(`account-credential-masked-${account.id}`)).toBeTruthy();
+      expect(screen.queryByText(tokenRef)).toBeNull();
+      expect(screen.queryByText(/vault:\/\/test-t19/)).toBeNull();
+
+      // 分发任务：界面创建草稿 → 提交审核 → 审核通过 → 待发布 → 人工发布回填 → 已发布
+      fireEvent.click(screen.getByRole('tab', { name: '分发任务' }));
+      fireEvent.click(await screen.findByTestId('distribution-create-button'));
+      expect(
+        await screen.findByText('新建分发任务', { selector: '.ant-modal-title' }),
+      ).toBeTruthy();
+      fireEvent.change(screen.getByLabelText('内容 ID'), { target: { value: pending.id } });
+      fireEvent.mouseDown(screen.getByLabelText('渠道账号'));
+      fireEvent.click(await screen.findByText(`${accountName} · wechat · 归属 merchant`));
+      fireEvent.change(screen.getByLabelText('标题'), { target: { value: taskTitle } });
+      fireEvent.click(screen.getByRole('button', { name: '创建草稿' }));
+
+      const rowOfTask = (): HTMLElement => {
+        const titleNode = screen.getByText(taskTitle);
+        const row = titleNode.closest('tr');
+        if (!row) throw new Error('未找到分发任务行');
+        return row as HTMLElement;
+      };
+
+      expect(await screen.findByText(taskTitle, {}, { timeout: 8000 })).toBeTruthy();
+      await waitFor(
+        () => {
+          expect(within(rowOfTask()).getByRole('button', { name: '提交审核' })).toBeTruthy();
+        },
+        { timeout: 8000 },
+      );
+      fireEvent.click(within(rowOfTask()).getByRole('button', { name: '提交审核' }));
+
+      await waitFor(
+        async () => {
+          const pendingList = await listDistributionTasks({
+            status: 'pending_review',
+            page: 1,
+            pageSize: 100,
+          });
+          expect(pendingList.items.some((item) => item.title === taskTitle)).toBe(true);
+        },
+        { timeout: 10000 },
+      );
+      await waitFor(
+        () => {
+          expect(within(rowOfTask()).getByRole('button', { name: '通过' })).toBeTruthy();
+        },
+        { timeout: 10000 },
+      );
+      fireEvent.click(within(rowOfTask()).getByRole('button', { name: '通过' }));
+      expect(await screen.findByText(/审核通过分发任务 ·/)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '确认通过' }));
+
+      await waitFor(
+        () => {
+          expect(within(rowOfTask()).getByRole('button', { name: '人工发布回填' })).toBeTruthy();
+        },
+        { timeout: 10000 },
+      );
+      fireEvent.click(within(rowOfTask()).getByRole('button', { name: '人工发布回填' }));
+      expect(await screen.findByText(/人工发布结果回填 ·/)).toBeTruthy();
+      fireEvent.change(screen.getByLabelText('渠道侧发布 ID（publish_ref）'), {
+        target: { value: `wx-ref-${suffix}` },
+      });
+      fireEvent.change(screen.getByLabelText('发布链接（publish_url）'), {
+        target: { value: `https://example.com/test-t19/${suffix}` },
+      });
+      fireEvent.click(screen.getByRole('button', { name: '确认回填' }));
+
+      let publishedTaskId = '';
+      await waitFor(
+        async () => {
+          const publishedList = await listDistributionTasks({
+            status: 'published',
+            page: 1,
+            pageSize: 100,
+          });
+          const matched = publishedList.items.find((item) => item.title === taskTitle);
+          expect(matched).toBeTruthy();
+          expect(matched?.publish_ref).toBe(`wx-ref-${suffix}`);
+          expect(matched?.publish_url).toBe(`https://example.com/test-t19/${suffix}`);
+          publishedTaskId = matched?.id as string;
+        },
+        { timeout: 15000 },
+      );
+
+      await waitFor(
+        () => {
+          expect(within(rowOfTask()).getByText('已发布')).toBeTruthy();
+        },
+        { timeout: 10000 },
+      );
+
+      // 详情与归因：无归因事件时 available=false，展示说明且不编造计数
+      fireEvent.click(within(rowOfTask()).getByRole('button', { name: '详情 / 归因' }));
+      expect(await screen.findByText(`分发任务详情 · ${publishedTaskId}`)).toBeTruthy();
+      expect(
+        await screen.findByTestId('distribution-attribution-unavailable', {}, { timeout: 8000 }),
+      ).toBeTruthy();
+      expect(screen.queryByTestId('attribution-views')).toBeNull();
+      const attribution = await getDistributionTaskAttribution(publishedTaskId);
+      expect(attribution.available).toBe(false);
+      expect(attribution.note).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+
+      // 撤回 channel_distribution 授权：已发布任务保持 published 并记录 license_revoked 通知
+      const revokedDist = await revokeContentLicense(distLicense.id);
+      expect(revokedDist.status).toBe('revoked');
+      const publishedAfterRevoke = await getDistributionTask(publishedTaskId);
+      expect(publishedAfterRevoke.status).toBe('published');
+      expect(
+        (publishedAfterRevoke.publish_result as Record<string, unknown> | undefined)
+          ?.license_revoked,
+      ).toBe(true);
+
+      // 新建第二个草稿任务（隐式授权），撤回其授权后未发布任务级联 withdrawn
+      const draftTask = await createDistributionTask({
+        content_id: pending.id,
+        channel_account_id: account.id,
+        title: `TEST_T19级联任务-${suffix}`,
+      });
+      expect(draftTask.status).toBe('draft');
+      const implicitLicenseId = draftTask.content_license_id;
+      expect(implicitLicenseId).toBeTruthy();
+      await revokeContentLicense(implicitLicenseId as string);
+      const cascadedTask = await getDistributionTask(draftTask.id);
+      expect(cascadedTask.status).toBe('withdrawn');
+
+      // 界面撤回已发布任务（published → withdrawn）
+      fireEvent.click(within(rowOfTask()).getByRole('button', { name: '撤回' }));
+      expect(await screen.findByText(`撤回分发任务 · ${publishedTaskId}`)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '确认撤回' }));
+      await waitFor(
+        async () => {
+          const taskAfterWithdraw = await getDistributionTask(publishedTaskId);
+          expect(taskAfterWithdraw.status).toBe('withdrawn');
+        },
+        { timeout: 10000 },
+      );
+    } finally {
+      setAdminToken(adminToken);
+      await t17RestoreFlags(originalFlags);
+    }
+  });
+
+  it('channel.external=false 时渠道矩阵/渠道账号矩阵提示只读，登记账号被开关拒绝', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+    const flagsBefore = await listFeatureFlags();
+    const externalBefore =
+      flagsBefore.find(
+        (flag) => flag.feature_key === 'channel.external' && flag.scope_type === 'global',
+      )?.enabled ?? false;
+    const suffix = t17Suffix();
+
+    try {
+      await t17SetFlag('channel.external', false, 'T19 集成测试关闭外部渠道开关验证只读');
+
+      const channels = await listChannels();
+      const externalChannel = channels.find((item) => item.is_external === true);
+      expect(externalChannel).toBeTruthy();
+      expect(externalChannel?.enabled).toBe(false);
+      expect(externalChannel?.note ?? '').toContain('channel.external');
+
+      await expectApiError(
+        createChannelAccount({
+          channel_code: 'mock',
+          owner_type: 'platform',
+          owner_id: '',
+          display_name: `TEST_T19只读账号-${suffix}`,
+          access_token_ref: `vault://test-t19/disabled/${suffix}`,
+        }),
+        { code: 'FEATURE_DISABLED', status: 403 },
+      );
+
+      renderApp('/distribution-tasks');
+      await screen.findByTestId('distribution-tasks-page', {}, { timeout: 8000 });
+
+      fireEvent.click(screen.getByRole('tab', { name: '渠道能力矩阵' }));
+      expect(
+        await screen.findByTestId('channel-external-disabled-notice', {}, { timeout: 8000 }),
+      ).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('tab', { name: '渠道账号矩阵' }));
+      expect(
+        await screen.findByTestId('channel-accounts-readonly-notice', {}, { timeout: 8000 }),
+      ).toBeTruthy();
+      expect((screen.getByTestId('account-create-button') as HTMLButtonElement).disabled).toBe(
+        true,
+      );
+    } finally {
+      setAdminToken(adminToken);
+      await t17RestoreFlags([{ key: 'channel.external', enabled: externalBefore }]);
+    }
   });
 });

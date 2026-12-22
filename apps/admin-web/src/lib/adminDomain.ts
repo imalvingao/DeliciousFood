@@ -1,7 +1,7 @@
 // T17 管理后台业务展示元数据：审核/举报申诉/对账/AI/分发状态与证据窗口解析。
 // 状态值与 OpenAPI 枚举、T10/T11 后端实现以及 T18/T20 预留契约保持一致。
 
-import type { AdminAiAdvice, AdminAuditLog } from './api';
+import type { AdminAiAdvice, AdminAuditLog, AdminChannelCapability } from './api';
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
@@ -133,6 +133,7 @@ export const DISTRIBUTION_STATUS_LABELS: Record<string, string> = {
   draft: '草稿',
   pending_review: '待审核',
   approved: '已通过',
+  ready: '待发布',
   rejected: '已驳回',
   published: '已发布',
   withdrawn: '已撤回',
@@ -143,11 +144,122 @@ export const DISTRIBUTION_STATUS_COLORS: Record<string, string> = {
   draft: 'default',
   pending_review: 'orange',
   approved: 'blue',
+  ready: 'cyan',
   rejected: 'red',
   published: 'green',
   withdrawn: 'default',
   failed: 'red',
 };
+
+export const CHANNEL_CAPABILITY_KEYS = [
+  'login',
+  'share',
+  'payment',
+  'refund',
+  'publish',
+  'analytics',
+] as const;
+
+export const CHANNEL_CAPABILITY_LABELS: Record<string, string> = {
+  login: '登录',
+  share: '分享',
+  payment: '支付',
+  refund: '退款',
+  publish: '内容发布',
+  analytics: '数据分析',
+};
+
+export const CHANNEL_CAPABILITY_STATUS_LABELS: Record<string, string> = {
+  unsupported: '不支持',
+  unauthorized: '未授权',
+  sandbox: '沙盒可用',
+  production: '正式可用',
+};
+
+export const CHANNEL_CAPABILITY_STATUS_COLORS: Record<string, string> = {
+  unsupported: 'default',
+  unauthorized: 'orange',
+  sandbox: 'blue',
+  production: 'green',
+};
+
+export const CHANNEL_ACCOUNT_STATUS_LABELS: Record<string, string> = {
+  pending_auth: '待授权',
+  active: '生效中',
+  revoked: '已撤回',
+  expired: '已过期',
+};
+
+export const CHANNEL_ACCOUNT_STATUS_COLORS: Record<string, string> = {
+  pending_auth: 'orange',
+  active: 'green',
+  revoked: 'default',
+  expired: 'red',
+};
+
+export const CHANNEL_ACCOUNT_AUTH_LABELS: Record<string, string> = {
+  authorized: '已授权',
+  revoked: '已撤回',
+  unauthorized: '未授权',
+  pending: '待授权',
+  expired: '已过期',
+};
+
+export const CHANNEL_OWNER_TYPE_LABELS: Record<string, string> = {
+  platform: '平台',
+  merchant: '商户',
+  city_operator: '城市运营',
+  city_agent: '城市代理',
+};
+
+export const CHANNEL_NAME_LABELS: Record<string, string> = {
+  mock: '模拟渠道',
+  wechat: '微信',
+  douyin: '抖音',
+  kuaishou: '快手',
+  meituan: '美团',
+};
+
+export const LICENSE_SCOPE_LABELS: Record<string, string> = {
+  city_pool: '城市内容池',
+  channel_distribution: '渠道分发',
+  internal: '内部使用',
+};
+
+export const LICENSE_STATUS_LABELS: Record<string, string> = {
+  active: '生效中',
+  revoked: '已撤回',
+  expired: '已过期',
+};
+
+export const LICENSE_STATUS_COLORS: Record<string, string> = {
+  active: 'green',
+  revoked: 'default',
+  expired: 'red',
+};
+
+export const LICENSEE_TYPE_LABELS: Record<string, string> = {
+  city_agent: '城市代理',
+  city_operator: '城市运营',
+  merchant: '商户',
+};
+
+/** 判断外部渠道路由是否处于关闭状态（后端在 note 中明示 channel.external）。 */
+export function externalChannelsDisabled(channels: readonly AdminChannelCapability[]): boolean {
+  return channels.some(
+    (channel) =>
+      channel.is_external === true &&
+      (channel.enabled === false || channel.status === 'disabled') &&
+      (channel.note ?? '').includes('channel.external'),
+  );
+}
+
+/** 渠道是否支持自动发布（能力详情 publish 为 sandbox/production），否则需要人工发布回填。 */
+export function channelSupportsAutoPublish(channel: AdminChannelCapability | undefined): boolean {
+  if (!channel) return false;
+  const status = channel.capability_details?.publish?.status;
+  return status === 'sandbox' || status === 'production';
+}
 
 export const AI_ASSISTANT_LABELS: Record<string, string> = {
   material: '素材助手',

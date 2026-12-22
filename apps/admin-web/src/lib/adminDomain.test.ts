@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import type { AdminAiAdvice, AdminAuditLog } from './api';
+import type { AdminAiAdvice, AdminAuditLog, AdminChannelCapability } from './api';
 import {
+  CHANNEL_ACCOUNT_STATUS_LABELS,
+  CHANNEL_CAPABILITY_LABELS,
+  CHANNEL_CAPABILITY_STATUS_LABELS,
+  CHANNEL_NAME_LABELS,
+  CHANNEL_OWNER_TYPE_LABELS,
+  DISTRIBUTION_STATUS_LABELS,
+  LICENSE_SCOPE_LABELS,
+  LICENSE_STATUS_LABELS,
+  LICENSEE_TYPE_LABELS,
   RECONCILE_TYPE_LABELS,
   buildAppealLinkIndex,
+  channelSupportsAutoPublish,
   evidenceWindowForDisplay,
+  externalChannelsDisabled,
   readAiEvidence,
 } from './adminDomain';
 
@@ -164,5 +175,84 @@ describe('adminDomain 业务展示辅助', () => {
     expect(RECONCILE_TYPE_LABELS.amount_mismatch).toBe('金额不符');
     expect(RECONCILE_TYPE_LABELS.orphan_callback).toBe('无主回调');
     expect(RECONCILE_TYPE_LABELS.refund_failed).toBe('退款失败');
+  });
+
+  it('T19 渠道 / 账号 / 授权 / 分发状态标签覆盖后端规范值', () => {
+    expect(DISTRIBUTION_STATUS_LABELS.ready).toBe('待发布');
+    expect(DISTRIBUTION_STATUS_LABELS.pending_review).toBe('待审核');
+    expect(DISTRIBUTION_STATUS_LABELS.failed).toBe('失败');
+    expect(CHANNEL_CAPABILITY_LABELS.publish).toBe('内容发布');
+    expect(CHANNEL_CAPABILITY_LABELS.analytics).toBe('数据分析');
+    expect(CHANNEL_CAPABILITY_STATUS_LABELS).toEqual({
+      unsupported: '不支持',
+      unauthorized: '未授权',
+      sandbox: '沙盒可用',
+      production: '正式可用',
+    });
+    expect(CHANNEL_ACCOUNT_STATUS_LABELS.active).toBe('生效中');
+    expect(CHANNEL_ACCOUNT_STATUS_LABELS.revoked).toBe('已撤回');
+    expect(CHANNEL_OWNER_TYPE_LABELS.city_agent).toBe('城市代理');
+    expect(CHANNEL_NAME_LABELS.wechat).toBe('微信');
+    expect(LICENSE_SCOPE_LABELS.city_pool).toBe('城市内容池');
+    expect(LICENSE_SCOPE_LABELS.channel_distribution).toBe('渠道分发');
+    expect(LICENSE_STATUS_LABELS.revoked).toBe('已撤回');
+    expect(LICENSEE_TYPE_LABELS.merchant).toBe('商户');
+  });
+
+  it('externalChannelsDisabled 仅在外部渠道因 channel.external 开关被禁用时返回 true', () => {
+    const channel = (overrides: Partial<AdminChannelCapability>): AdminChannelCapability =>
+      ({
+        code: 'douyin',
+        provider: 'douyin',
+        name: '抖音',
+        capabilities: {},
+        capability_details: {},
+        is_external: true,
+        enabled: false,
+        status: 'disabled',
+        note: '外部渠道受功能开关 channel.external 控制，当前未开放',
+        ...overrides,
+      }) as AdminChannelCapability;
+
+    expect(externalChannelsDisabled([])).toBe(false);
+    expect(externalChannelsDisabled([channel({})])).toBe(true);
+    expect(
+      externalChannelsDisabled([
+        channel({ is_external: false, enabled: false, status: 'inactive', note: '内部渠道停用' }),
+      ]),
+    ).toBe(false);
+    expect(
+      externalChannelsDisabled([
+        channel({ enabled: true, status: 'active', note: '外部渠道已开放' }),
+      ]),
+    ).toBe(false);
+    expect(
+      externalChannelsDisabled([
+        channel({ enabled: false, status: 'disabled', note: '其他原因未开放' }),
+      ]),
+    ).toBe(false);
+  });
+
+  it('channelSupportsAutoPublish 仅 publish 能力为 sandbox / production 时返回 true', () => {
+    const withPublish = (status?: string): AdminChannelCapability =>
+      ({
+        code: 'mock',
+        provider: 'mock',
+        name: '模拟渠道',
+        capabilities: {},
+        capability_details: status
+          ? { publish: { status: status as 'unsupported' | 'unauthorized' | 'sandbox' | 'production' } }
+          : {},
+        is_external: false,
+        enabled: true,
+        status: 'active',
+      }) as AdminChannelCapability;
+
+    expect(channelSupportsAutoPublish(undefined)).toBe(false);
+    expect(channelSupportsAutoPublish(withPublish())).toBe(false);
+    expect(channelSupportsAutoPublish(withPublish('unsupported'))).toBe(false);
+    expect(channelSupportsAutoPublish(withPublish('unauthorized'))).toBe(false);
+    expect(channelSupportsAutoPublish(withPublish('sandbox'))).toBe(true);
+    expect(channelSupportsAutoPublish(withPublish('production'))).toBe(true);
   });
 });

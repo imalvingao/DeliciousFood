@@ -1,9 +1,9 @@
-# apps/admin-web 运营管理后台（T07 + T17）
+# apps/admin-web 运营管理后台（T07 + T17 + T19）
 
 React 18 + TypeScript + Vite 6 + Ant Design 5 + React Router 6 + TanStack Query 5。
 所有请求统一经 `packages/api-client` 发出，页面内禁止直接 `fetch` 或硬编码 API 路径。
 
-## 已交付功能（T07 / T17）
+## 已交付功能（T07 / T17 / T19）
 
 | 模块 | 路由 | 说明 |
 |---|---|---|
@@ -20,7 +20,7 @@ React 18 + TypeScript + Vite 6 + Ant Design 5 + React Router 6 + TanStack Query 
 | 异常对账 | `/reconcile` | 对账异常列表（默认 `open`，可按 `resolved`/`ignored` 筛选），覆盖 `late_callback`/`amount_mismatch`/`orphan_callback`/`refund_failed` 本地类型筛选与金额汇总；处理弹窗选择 `resolved`/`ignored` 并必填处理说明（≤512 字），写入 `reconcile_case` 与 `audit_log` |
 | 数据统计 | `/analytics` | 平台数据分析总览 `GET /v1/admin/analytics/overview`：指标卡、维度数据 JSON 展示；分母为 0 显示“—”与说明，空维度/接口未实现/开关关闭均优雅降级 |
 | AI 建议复核 | `/ai-advice` | AI 服务状态卡、降级/关闭横幅；AI 建议列表筛选（范围/助手/状态）、证据窗口/样本量/不确定性说明与“降级输出”标记；详情抽屉；通过（可选说明）、驳回（理由必填 ≤255 字）、反馈（是否采纳/评分/效果说明）；接口未就绪（T20）或开关关闭时提示且不伪造建议 |
-| 分发任务复核 | `/distribution-tasks` | 分发任务列表（默认待审核 `pending_review`）、状态筛选与状态机提示；审核通过（说明可选）/驳回（理由必填 ≤512 字）与留痕提示；接口未就绪（T18）或 `content.publish` 关闭时提示且不伪造任务 |
+| 分发任务与渠道运营（T19 扩展） | `/distribution-tasks` | 在既有固定路由内以 4 个标签页承载（不新增路由，保持架构 §8.2 的 20 条管理路由）：**分发任务**（默认待审核 `pending_review`；状态筛选覆盖 draft/pending_review/approved/ready/rejected/published/failed/withdrawn；新建草稿（内容/生效账号/标题/正文/媒体 URL/计划时间/可选 license_id）；草稿/驳回/失败编辑；提交审核；失败任务重试；审核通过/驳回（理由必填 ≤512 字）与留痕提示；撤回；待发布任务人工发布结果回填（publish_ref/publish_url/计划外 published_at/可选 JSON result，校验链接含 `://` 与 JSON 对象）；详情弹窗与归因数据（`available=false` 仅展示缺失说明、不编造计数；`available=true` 展示曝光/点击/归因订单/交易额分转元）；**渠道能力矩阵**（`GET /v1/channels` 六类能力状态与备注、接口是否可用、外部/内部渠道标识）；**渠道账号矩阵**（列表/归属筛选、登记、编辑、撤回授权；仅提交 `access_token_ref`/`refresh_token_ref` 等令牌引用，禁止明文凭证字段；列表仅展示“••••••（已脱敏）”占位，不渲染 credential_ref 或令牌值）；**内容池与授权**（`GET /v1/content-pool` 按城市过滤与 `GET /v1/content-licenses` 列表、新增授权（city_operator/city_agent/merchant × city_pool/channel_distribution/internal，不支持 platform）、撤回授权并提示级联撤回未发布任务与已发布任务 `license_revoked` 通知）。`channel.external=false` 时渠道矩阵、账号矩阵与外部渠道任务按开关提示并只读展示（登记/编辑/撤回/任务写操作禁用，mock 等内部渠道不受影响）；`content.publish` 关闭时创建/提交由服务端拒绝并展示开关说明；接口未就绪（501）展示能力未接入提示且不伪造数据 |
 | 其他路由 | 其余 7 条 | 保持占位页（bills / tariffs / agent-ledger / templates / knowledge / training / tickets，由后续任务交付） |
 
 ### 权限与路由保护
@@ -53,8 +53,8 @@ pnpm --filter admin-web build
 pnpm lint                         # 根目录 ESLint
 ```
 
-- 单元测试：`src/lib/{permissions,errors,product,auth,api,admin-api,metrics,adminDomain,t17-api}.test.ts`、`src/router/routes.test.ts`、`src/lib/no-raw-fetch.test.ts`。
-- 组件/路由集成测试（jsdom + Testing Library，API 通过 `vi.mock('@/lib/api')` 隔离）：`src/router/permission-routing.test.tsx`、`src/pages/FeatureFlagsPage.test.tsx`、`src/pages/AdminPages.test.tsx`（城市/商户/代理/角色撤销/用户冻结与授权/审计详情）、`src/pages/ModerationPage.test.tsx`、`src/pages/ReconcilePage.test.tsx`、`src/pages/DashboardPage.test.tsx`、`src/pages/AnalyticsPage.test.tsx`、`src/pages/AiAdvicePage.test.tsx`、`src/pages/DistributionTasksPage.test.tsx`。
+- 单元测试：`src/lib/{permissions,errors,product,auth,api,admin-api,metrics,adminDomain,t17-api,t19-api}.test.ts`、`src/router/routes.test.ts`、`src/lib/no-raw-fetch.test.ts`。
+- 组件/路由集成测试（jsdom + Testing Library，API 通过 `vi.mock('@/lib/api')` 隔离）：`src/router/permission-routing.test.tsx`、`src/pages/FeatureFlagsPage.test.tsx`、`src/pages/AdminPages.test.tsx`（城市/商户/代理/角色撤销/用户冻结与授权/审计详情）、`src/pages/ModerationPage.test.tsx`、`src/pages/ReconcilePage.test.tsx`、`src/pages/DashboardPage.test.tsx`、`src/pages/AnalyticsPage.test.tsx`、`src/pages/AiAdvicePage.test.tsx`、`src/pages/DistributionTasksPage.test.tsx`（T17 复核 + T19 渠道矩阵/账号脱敏/内容池授权/任务全流程/AC-03 界面流程/归因与开关只读）。
 - `vitest.config`（`vite.config.ts` 的 `test` 段）默认环境为 `node`；需要 DOM 的测试文件顶部标注 `// @vitest-environment jsdom`，`src/test/setup.ts` 补齐 `localStorage`/`matchMedia`/`ResizeObserver`/`scrollTo` 等 jsdom 能力。
 
 ## 真实后端集成测试
@@ -72,7 +72,8 @@ pnpm lint                         # 根目录 ESLint
 9. 界面端到端（jsdom 渲染真实 `AppRoutes`）：平台运营经登录页登录 → 总览探针 → 功能开关带原因确认切换；商户管理员菜单隐藏、直接访问 `/feature-flags` 显示 `FORBIDDEN`。
 10. T17（真实 API + 隔离库）：内容待审 → 平台审核通过 → 举报 `open` 工单 → `uphold` 处理 → 商户申诉 → 审计日志关联 `appeal_case_id` → 申诉裁决 `restore`；mock 支付回调（HMAC 验签）生成 `orphan_callback` → 对账列表筛选 → 处理为 `ignored` → 审计与重复处理 409；
 11. T17 界面端到端：`/moderation` 内容审核队列通过真实待审内容；`/reconcile` 通过界面弹窗处理真实孤儿回调工单；
-12. T17 降级验证：`/v1/admin/dashboard`、`/v1/admin/analytics/overview`、`/v1/merchant/dashboard`、`/v1/ai/*`、`/v1/admin/distribution-tasks*` 当前返回 501 `NOT_IMPLEMENTED` 时，相关页面显示“尚未接入”提示且不崩溃、不展示伪造数据。
+12. T17 降级验证：`/v1/admin/dashboard`、`/v1/admin/analytics/overview`、`/v1/merchant/dashboard` 当前返回 501 `NOT_IMPLEMENTED` 时，相关页面显示“尚未接入”提示且不崩溃、不展示伪造数据；已交付的 `/v1/ai/*`、`/v1/channels`、`/v1/admin/distribution-tasks*`、`/v1/distribution-tasks*` 真实可达。
+13. T19（真实 API + 隔离库 + 界面）：渠道能力矩阵、渠道账号登记（仅令牌引用且响应/页面不泄露引用或明文）、内容池与授权（city_pool 授权可见与界面撤回后移出内容池）、`/distribution-tasks` 标签页新建草稿 → 提交审核 → 审核通过 → 待发布 → 人工发布回填 → 已发布 → 详情归因 `available=false` 不编造计数 → 渠道分发授权撤回后已发布任务保留 `published` 且 `publish_result.license_revoked=true` → 未发布任务授权撤回级联 `withdrawn` → 界面撤回任务；以及 `channel.external=false` 时渠道矩阵/账号矩阵只读提示、登记账号被 403 `FEATURE_DISABLED` 拒绝。
 
 > T17 真实后端依赖 T06（登录会话）、T07（组织/角色/开关/审计）、T10（支付/对账）、T11（内容/举报/申诉）与 T14（代理看板）。本次验证使用包含上述后端的集成分支构建 API（隔离 MySQL 库），前端使用当前分支代码；后端仅做联调依赖，未在本次提交中修改服务端实现。
 
@@ -109,13 +110,17 @@ E2E_MOCK_PAYMENT_SECRET='<与 API 启动时 MOCK_PAYMENT_SECRET 一致的本地�
 pnpm --filter admin-web test:integration
 ```
 
-- T07/T17 测试数据均带 `T07`/`T17` 前缀与时间戳唯一编码，白名单、角色授权与临时修改的开关（`pilot.whitelist_only`、`moderation.auto_approve`）在用例内恢复；重复执行不依赖历史数据（登录令牌在 T17 用例内缓存，避免触发登录限流）。
+- T07/T17/T19 测试数据均带 `T07`/`T17`/`TEST_T19` 前缀与时间戳唯一编码，白名单、角色授权与临时修改的开关（`pilot.whitelist_only`、`moderation.auto_approve`、`channel.external`、`content.publish`）在用例内恢复；重复执行不依赖历史数据（登录令牌在 T17 用例内缓存，避免触发登录限流）。T19 用例需临时开启 `channel.external=true` 才能经 `POST /v1/channel-accounts` 登记测试账号（服务端开关策略对登记接口生效），用例结束在 `finally` 中恢复原值。
 - 测试账号口令不写入仓库任何文件；禁止在 CI 日志中输出凭据。
 
-## 已知限制（T17）
+## 已知限制（T17 / T19）
 
-- 后端 `/v1/admin/dashboard`、`/v1/admin/analytics/overview`、`/v1/merchant/dashboard`、`/v1/ai/*`、`/v1/admin/distribution-tasks*` 仍由 `Unimplemented` 返回 501 `NOT_IMPLEMENTED`（待 T18/T19/T20 交付）；页面以“接口尚未接入”能力提示与空数据降级，不伪造指标或建议。
+- 后端 `/v1/admin/dashboard`、`/v1/admin/analytics/overview`、`/v1/merchant/dashboard` 仍由 `Unimplemented` 返回 501 `NOT_IMPLEMENTED`（待看板/分析任务交付）；页面以“接口尚未接入”能力提示与空数据降级，不伪造指标或建议。`/v1/ai/*`、`/v1/channels`、渠道账号与授权、内容池、分发任务接口已由 T18/T20 后端实现并可联调。
+- T19 界面沿用 `/distribution-tasks` 单一固定路由的 4 个标签页，未新增受保护路由；如需独立 URL 深链标签页需先调整架构 §8.2 路由清单与 `routes.test.ts`。
+- `channel.external=false` 时账号登记/编辑/撤回与外部渠道任务写操作在前端只读禁用，服务端同时按功能开关策略拒绝（返回 403 `FEATURE_DISABLED` / `details.feature_key`）；mock 等内部渠道不受影响。
+- 渠道能力矩阵与账号列表的“只读/禁用”判断依据 `GET /v1/channels` 返回的外部渠道禁用状态与 `channel.external` 备注；若渠道接口不可用，页面按空能力信息展示并依赖服务端兜底校验。
+- 归因数据仅在存在分享/归因事件时由服务端返回 `available=true`；缺失时页面仅展示 `note` 与缺失提示，不展示或推算任何计数。归因交易额按“分 → 元”展示（`gmv_fen / 100`，保留两位小数）。
 - 契约差异（前端侧兼容，未修改服务端）：`ReconcileCase` OpenAPI 枚举仍为旧集合（`payment_mismatch/...`），服务端实际返回 `late_callback/amount_mismatch/orphan_callback/refund_failed`，前端按 `string` 兼容并展示中文标签；`ModerationCase` DTO 暂未返回 `appeal_of`，前端通过 `GET /v1/admin/audit-logs?action=moderation.case.appeal` 的 `after_json.appeal_case_id` 与 `moderation.case.create` 的 `after_json.appeal_of` 建立申诉关联；`MetricCard.value` 契约声明为 `number`，前端兼容 `null`（分母为 0 时经 `formatMetric` 展示“— + 原因”，不出现 NaN）。
 - 后端 `FeatureFlag` DTO 暂未返回 `killed` 字段，列表无法直接展示 killed 状态；前端在紧急关闭成功后展示结果提示，并通过版本历史与审计日志追溯。待服务端补充字段后可在列表中直接标记。
-- 未内置 Playwright 浏览器端到端用例；真实浏览器验收由 T23 验收套件执行。本目录的真实后端测试在 jsdom 中渲染真实页面并通过真实 HTTP 请求验证。
-- 其余 7 条业务路由仍为占位页，不在 T07/T17 范围。
+- 未内置 Playwright 浏览器端到端用例；真实浏览器验收由后续验收套件执行。本目录的真实后端测试在 jsdom 中渲染真实页面并通过真实 HTTP 请求验证。
+- 其余 7 条业务路由仍为占位页，不在 T07/T17/T19 范围。
