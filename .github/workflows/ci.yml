@@ -1,0 +1,163 @@
+# CI：PR 与 main 推送时执行（架构 §7.1 / T01）
+#
+# Job 说明：
+#   backend  — Go vet / go test ./...（含依赖真实 MySQL 8 的集成测试） / 迁移 up→down→up
+#   openapi  — OpenAPI lint + Go 服务端骨架与 packages/api-client 生成一致性检查（git diff --exit-code）
+#   frontend — pnpm lint / typecheck / test / build（admin-web + miniapp weapp + miniapp h5）
+#
+# 说明：
+#   - 所有密钥均为 CI 专用占位值，不使用任何真实凭据。
+#   - 后端集成测试使用服务容器 mysql:8.0，字符集 utf8mb4 / 排序规则 utf8mb4_0900_ai_ci，
+#     并创建独立测试库 deliciousfood_test（与 infra/mysql/init/01-create-test-db.sh 口径一致）。
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 仅用于 CI 的占位密钥（非真实凭据）
+  APP_ENV: test
+  JWT_SECRET: ci-placeholder-jwt-secret
+  SESSION_SECRET: ci-placeholder-session-secret
+  MOCK_PAYMENT_SECRET: ci-placeholder-mock-payment-secret
+  PAYMENT_PROVIDER: mock
+
+jobs:
+  backend:
+    name: Backend (go vet / test / migrate up-down-up)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: deliciousfood
+          MYSQL_USER: deliciousfood
+          MYSQL_PASSWORD: deliciousfood
+          TZ: UTC
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pci-root-password --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+
+    env:
+      DATABASE_URL: 'mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:3306)/deliciousfood?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true'
+      TEST_DATABASE_URL: 'mysql://deliciousfood:deliciousfood@tcp(127.0.0.1:3306)/deliciousfood_test?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true'
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: services/api/go.mod
+          cache-dependency-path: services/api/go.sum
+
+      - name: Create test database
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -uroot -pci-root-password -e "
+            CREATE DATABASE IF NOT EXISTS \`deliciousfood_test\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+            GRANT ALL PRIVILEGES ON \`deliciousfood_test\`.* TO 'deliciousfood'@'%';
+            FLUSH PRIVILEGES;
+          "
+
+      - name: Go vet
+        run: make lint-go
+
+      - name: Go tests (unit + integration)
+        run: make test-go
+
+      - name: Migrations up -> down -> up
+        run: make migrate-verify
+
+  openapi:
+    name: OpenAPI lint & generated code check (Go + api-client)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: services/api/go.mod
+          cache-dependency-path: services/api/go.sum
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint OpenAPI
+        run: pnpm lint:openapi
+
+      - name: Regenerate Go server & api-client, verify no diff
+        run: |
+          make gen
+          git diff --exit-code -- packages/api-client/src/generated services/api/internal/httpapi/openapi.gen.go
+
+  frontend:
+    name: Frontend (lint / typecheck / test / build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint (ESLint)
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build (admin-web + miniapp weapp + miniapp h5)
+        run: pnpm build
