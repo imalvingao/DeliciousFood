@@ -1,0 +1,8 @@
+/* AI 助手工作区样式：复用 MerchantPageShell 通用类，下面补充结果编辑区样式。 */
+
+.ai-result-textarea {
+  width: 100%;
+  min-height: 260rpx;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}

@@ -1,0 +1,15 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# pnpm 10 默认禁止依赖执行安装脚本；此处显式放行构建所需的白名单依赖。
+onlyBuiltDependencies:
+  - esbuild
+  - '@swc/core'
+  - core-js
+  - '@parcel/watcher'
+  - sharp
+  - '@tarojs/binding'
+  - '@tarojs/cli'
+  - unrs-resolver
+  - lightningcss
