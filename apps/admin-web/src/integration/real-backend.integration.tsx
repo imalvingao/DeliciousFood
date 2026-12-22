@@ -4,12 +4,13 @@
 // 运行前需提供 VITE_API_BASE_URL 与 E2E_* 账号环境变量，禁止在仓库内保存任何真实密码。
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { createHmac } from 'node:crypto';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App as AntdApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { MemoryRouter } from 'react-router-dom';
-import { ApiError } from 'api-client';
+import { ApiError, unwrapApiResult } from 'api-client';
 import { AuthProvider } from '@/lib/auth-context';
 import AppRoutes from '@/router';
 import {
@@ -42,6 +43,20 @@ import {
   updateCity,
   updateMerchant,
   API_BASE_URL,
+  api,
+  decideModerationAppeal,
+  fetchAdminAnalyticsOverview,
+  fetchAdminDashboard,
+  fetchAiStatus,
+  fetchMerchantDashboard,
+  listAdminContents,
+  listAdminDistributionTasks,
+  listAiAdvice,
+  listModerationCases,
+  listReconcileCases,
+  resolveModerationCase,
+  resolveReconcileCase,
+  reviewAdminContent,
 } from '@/lib/api';
 import { clearAdminToken, getAdminToken, setAdminToken } from '@/lib/auth';
 
@@ -359,5 +374,410 @@ describe('admin-web 真实后端端到端界面集成（登录 → 总览 → �
     expect(screen.getByText('FORBIDDEN')).toBeTruthy();
     expect(screen.getByText(/当前账号角色无权访问\s*\/feature-flags/)).toBeTruthy();
     expect(screen.queryByTestId('flag-row-pilot.whitelist_only')).toBeNull();
+  });
+});
+
+
+// ---- T17：审核 / 申诉 / 对账 / 看板与 AI / 分发降级（真实 Go API + 隔离 MySQL 库） ----
+
+function t17Suffix(): string {
+  return `${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+}
+
+type T17FeatureKey = Parameters<typeof putFeatureFlag>[0]['feature_key'];
+
+function t17Defined<T>(value: T | undefined, label: string): NonNullable<T> {
+  if (value === undefined || value === null) {
+    throw new Error(`${label} 响应为空`);
+  }
+  return value as NonNullable<T>;
+}
+
+async function t17SetFlag(key: T17FeatureKey, enabled: boolean, reason: string): Promise<void> {
+  const flags = await listFeatureFlags();
+  const current = flags.find((flag) => flag.feature_key === key && flag.scope_type === 'global');
+  if (current && current.enabled === enabled) return;
+  await putFeatureFlag({ feature_key: key, scope_type: 'global', enabled, reason });
+}
+
+async function t17RestoreFlags(original: Array<{ key: T17FeatureKey; enabled: boolean }>): Promise<void> {
+  for (const item of original) {
+    try {
+      await t17SetFlag(item.key, item.enabled, 'T17 集成测试恢复开关');
+    } catch {
+      // 恢复失败不掩盖用例原始断言结果。
+    }
+  }
+}
+
+const t17TokenCache = new Map<string, string>();
+
+async function t17LoginToken(username: string, password: string): Promise<string> {
+  const cached = t17TokenCache.get(username);
+  if (cached) return cached;
+  const login = await loginWithPassword({ username, password });
+  t17TokenCache.set(username, login.access_token);
+  return login.access_token;
+}
+
+function signMockCallback(raw: string, secret: string): string {
+  return createHmac('sha256', secret).update(raw).digest('hex');
+}
+
+describe('admin-web 真实后端 T17 集成（审核 / 申诉 / 对账 / 降级）', () => {
+  afterEach(() => {
+    cleanup();
+    clearAdminToken();
+  });
+
+  it('审核队列、内容审核、举报处理与申诉裁决全链路（真实 API + 审计留痕）', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    const merchantToken = await t17LoginToken(merchantUsername(), merchantPassword());
+    setAdminToken(adminToken);
+
+    const flagsBefore = await listFeatureFlags();
+    const pilotBefore = flagsBefore.find(
+      (flag) => flag.feature_key === 'pilot.whitelist_only' && flag.scope_type === 'global',
+    )?.enabled ?? false;
+    const autoApproveBefore = flagsBefore.find(
+      (flag) => flag.feature_key === 'moderation.auto_approve' && flag.scope_type === 'global',
+    )?.enabled ?? true;
+    const suffix = t17Suffix();
+    const title = `T17集成测试待审内容-${suffix}`;
+
+    try {
+      await t17SetFlag('pilot.whitelist_only', false, 'T17 集成测试临时关闭白名单');
+      await t17SetFlag('moderation.auto_approve', false, 'T17 集成测试关闭内容自动通过');
+
+      // 商户发布内容 → 因关闭自动通过进入 pending（不伪造数据，走真实内容接口）
+      setAdminToken(merchantToken);
+      const pending = t17Defined(
+        unwrapApiResult(
+          await api.POST('/v1/merchant/contents', {
+            body: { type: 'announcement', title, body: 'T17 集成测试内容' },
+          }),
+        ),
+        '创建待审内容',
+      );
+      expect(pending.review_status).toBe('pending');
+      expect(pending.published_at ?? null).toBeNull();
+
+      // 平台管理员：内容审核列表 → 审核通过
+      setAdminToken(adminToken);
+      const pendingList = await listAdminContents({ page: 1, pageSize: 100, reviewStatus: 'pending' });
+      expect(pendingList.items.some((item) => item.id === pending.id)).toBe(true);
+      const approved = await reviewAdminContent(pending.id, {
+        resolution: 'approve',
+        note: 'T17 集成测试审核通过',
+      });
+      expect(approved.review_status).toBe('approved');
+      expect(approved.published_at).toBeTruthy();
+
+      // 商户举报内容 → open 工单 → 平台 uphold 处理
+      setAdminToken(merchantToken);
+      const report = t17Defined(
+        unwrapApiResult(
+          await api.POST('/v1/moderation/reports', {
+            body: {
+              target_type: 'content',
+              target_id: pending.id,
+              reason: `T17集成测试举报-${suffix}`,
+            },
+          }),
+        ),
+        '创建举报工单',
+      );
+      expect(report.id).toBeTruthy();
+      expect(report.status).toBe('open');
+
+      setAdminToken(adminToken);
+      const openCases = await listModerationCases({
+        status: 'open',
+        targetType: 'content_post',
+        page: 1,
+        pageSize: 100,
+      });
+      expect(openCases.items.some((item) => item.id === report.id)).toBe(true);
+      const resolved = await resolveModerationCase(report.id, {
+        resolution: 'uphold',
+        note: 'T17 集成测试维持举报',
+      });
+      expect(resolved.status).toBe('resolved');
+      expect(resolved.resolution).toBe('uphold');
+
+      // 商户作为举报人/内容作者提交申诉 → 新工单通过审计日志建立 appeal_of 关联
+      setAdminToken(merchantToken);
+      const appeal = t17Defined(
+        unwrapApiResult(
+          await api.POST('/v1/moderation/cases/{id}/appeal', {
+            params: { path: { id: report.id } },
+            body: { reason: `T17集成测试申诉-${suffix}` },
+          }),
+        ),
+        '创建申诉工单',
+      );
+      expect(appeal.id).toBeTruthy();
+      expect(appeal.id).not.toBe(report.id);
+      expect(appeal.status).toBe('open');
+
+      setAdminToken(adminToken);
+      const appealLogs = await listAuditLogs({ action: 'moderation.case.appeal', page: 1, pageSize: 100 });
+      const appealLog = appealLogs.items.find((item) => item.target_id === report.id);
+      expect(appealLog).toBeTruthy();
+      expect((appealLog?.after_json as Record<string, unknown> | undefined)?.appeal_case_id).toBe(appeal.id);
+
+      const appealDecision = await decideModerationAppeal(appeal.id, {
+        resolution: 'restore',
+        note: 'T17 集成测试申诉通过',
+      });
+      expect(appealDecision.status).toBe('resolved');
+      expect(appealDecision.resolution).toBe('restore');
+
+      const resolveLogs = await listAuditLogs({ action: 'moderation.case.resolve', page: 1, pageSize: 100 });
+      expect(resolveLogs.items.some((item) => item.target_id === report.id)).toBe(true);
+      const decideLogs = await listAuditLogs({
+        action: 'moderation.case.appeal_decide',
+        page: 1,
+        pageSize: 100,
+      });
+      expect(decideLogs.items.some((item) => item.target_id === appeal.id)).toBe(true);
+    } finally {
+      setAdminToken(adminToken);
+      await t17RestoreFlags([
+        { key: 'moderation.auto_approve', enabled: autoApproveBefore },
+        { key: 'pilot.whitelist_only', enabled: pilotBefore },
+      ]);
+    }
+  });
+
+  it('异常对账：孤儿回调生成 open 工单 → 列表筛选 → 处理为 ignored → 审计留痕与重复处理冲突', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+    const mockSecret = requiredEnv('E2E_MOCK_PAYMENT_SECRET');
+    const suffix = t17Suffix();
+
+    const before = await listReconcileCases({ status: 'open', page: 1, pageSize: 100 });
+    const beforeIds = new Set(before.items.map((item) => item.id));
+
+    // 真实 mock 支付回调（HMAC 验签）：未知外部单号 → orphan_callback 对账工单
+    const payload = {
+      external_ref: `MOCK-PAY-T17-${suffix}`,
+      amount_fen: 500,
+      status: 'success',
+    };
+    const raw = JSON.stringify(payload);
+    const callback = t17Defined(
+      unwrapApiResult(
+        await api.POST('/v1/payments/callback/{provider}', {
+          params: { path: { provider: 'mock' } },
+          body: payload,
+          headers: { 'X-Mock-Signature': signMockCallback(raw, mockSecret) },
+        }),
+      ),
+      '支付回调响应',
+    );
+    expect(callback.code).toBe('SUCCESS');
+
+    const after = await listReconcileCases({ status: 'open', page: 1, pageSize: 100 });
+    const created = after.items.find((item) => !beforeIds.has(item.id));
+    expect(created).toBeTruthy();
+    expect(created?.type).toBe('orphan_callback');
+    expect(created?.status).toBe('open');
+    expect(created?.actual_amount_fen).toBe(500);
+    expect(created?.provider).toBe('mock');
+
+    const ignored = await resolveReconcileCase(created?.id as string, {
+      status: 'ignored',
+      resolution: `T17 集成测试忽略孤儿回调-${suffix}`,
+    });
+    expect(ignored.status).toBe('ignored');
+    expect(ignored.resolution).toBe(`T17 集成测试忽略孤儿回调-${suffix}`);
+
+    const openAfter = await listReconcileCases({ status: 'open', page: 1, pageSize: 100 });
+    expect(openAfter.items.some((item) => item.id === created?.id)).toBe(false);
+    const resolvedList = await listReconcileCases({ status: 'ignored', page: 1, pageSize: 100 });
+    expect(resolvedList.items.some((item) => item.id === created?.id)).toBe(true);
+
+    const audit = await listAuditLogs({ action: 'reconcile_case.resolve', page: 1, pageSize: 100 });
+    expect(audit.items.some((item) => item.target_id === created?.id)).toBe(true);
+
+    await expectApiError(
+      resolveReconcileCase(created?.id as string, {
+        status: 'resolved',
+        resolution: 'T17 重复处理应冲突',
+      }),
+      { code: 'INVALID_STATE_TRANSITION', status: 409 },
+    );
+  });
+
+  it('界面端到端：/moderation 内容审核队列通过内容（真实 API）', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    const merchantToken = await t17LoginToken(merchantUsername(), merchantPassword());
+    setAdminToken(adminToken);
+    const flagsBefore = await listFeatureFlags();
+    const pilotBefore = flagsBefore.find(
+      (flag) => flag.feature_key === 'pilot.whitelist_only' && flag.scope_type === 'global',
+    )?.enabled ?? false;
+    const autoApproveBefore = flagsBefore.find(
+      (flag) => flag.feature_key === 'moderation.auto_approve' && flag.scope_type === 'global',
+    )?.enabled ?? true;
+    const suffix = t17Suffix();
+    const title = `T17界面审核内容-${suffix}`;
+
+    try {
+      await t17SetFlag('pilot.whitelist_only', false, 'T17 UI 集成测试关闭白名单');
+      await t17SetFlag('moderation.auto_approve', false, 'T17 UI 集成测试关闭自动通过');
+      setAdminToken(merchantToken);
+      const created = t17Defined(
+        unwrapApiResult(
+          await api.POST('/v1/merchant/contents', {
+            body: { type: 'note', title, body: 'T17 UI 集成测试正文' },
+          }),
+        ),
+        '创建待审内容',
+      );
+      expect(created.review_status).toBe('pending');
+
+      setAdminToken(adminToken);
+      renderApp('/moderation');
+      await screen.findByTestId('moderation-page', {}, { timeout: 8000 });
+      fireEvent.click(screen.getByTestId('moderation-contents-tab'));
+      const approveButton = await screen.findByTestId(
+        `content-approve-btn-${created.id}`,
+        {},
+        { timeout: 8000 },
+      );
+      fireEvent.click(approveButton);
+      fireEvent.change(await screen.findByLabelText('审核理由'), {
+        target: { value: 'T17 UI 集成测试审核通过' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: '确认通过' }));
+
+      await waitFor(
+        async () => {
+          const approvedList = await listAdminContents({
+            page: 1,
+            pageSize: 100,
+            reviewStatus: 'approved',
+          });
+          expect(approvedList.items.some((item) => item.id === created.id)).toBe(true);
+        },
+        { timeout: 10000 },
+      );
+    } finally {
+      cleanup();
+      setAdminToken(adminToken);
+      await t17RestoreFlags([
+        { key: 'moderation.auto_approve', enabled: autoApproveBefore },
+        { key: 'pilot.whitelist_only', enabled: pilotBefore },
+      ]);
+    }
+  });
+
+  it('界面端到端：/reconcile 处理真实孤儿回调对账工单（真实 API）', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+    const mockSecret = requiredEnv('E2E_MOCK_PAYMENT_SECRET');
+    const suffix = t17Suffix();
+
+    const before = await listReconcileCases({ status: 'open', page: 1, pageSize: 100 });
+    const beforeIds = new Set(before.items.map((item) => item.id));
+    const payload = {
+      external_ref: `MOCK-PAY-T17-UI-${suffix}`,
+      amount_fen: 700,
+      status: 'success',
+    };
+    t17Defined(
+      unwrapApiResult(
+        await api.POST('/v1/payments/callback/{provider}', {
+          params: { path: { provider: 'mock' } },
+          body: payload,
+          headers: { 'X-Mock-Signature': signMockCallback(JSON.stringify(payload), mockSecret) },
+        }),
+      ),
+      '支付回调响应',
+    );
+    const after = await listReconcileCases({ status: 'open', page: 1, pageSize: 100 });
+    const created = after.items.find((item) => !beforeIds.has(item.id));
+    expect(created).toBeTruthy();
+
+    renderApp('/reconcile');
+    await screen.findByTestId('reconcile-page', {}, { timeout: 8000 });
+    const resolveButton = await screen.findByTestId(
+      `reconcile-resolve-btn-${created?.id}`,
+      {},
+      { timeout: 8000 },
+    );
+    fireEvent.click(resolveButton);
+    fireEvent.change(await screen.findByLabelText('处理说明'), {
+      target: { value: 'T17 UI 集成测试已人工核对' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '确认处理' }));
+
+    await waitFor(
+      async () => {
+        const resolvedList = await listReconcileCases({ status: 'resolved', page: 1, pageSize: 100 });
+        const matched = resolvedList.items.find((item) => item.id === created?.id);
+        expect(matched).toBeTruthy();
+        expect(matched?.resolution).toBe('T17 UI 集成测试已人工核对');
+      },
+      { timeout: 10000 },
+    );
+  });
+
+  it('T18/T19/T20 未实现与看板/分析接口：接口返回 501 时页面展示能力未接入提示且不崩溃', async () => {
+    clearAdminToken();
+    const adminToken = await t17LoginToken(platformUsername(), platformPassword());
+    setAdminToken(adminToken);
+
+    const allowNotImplementedOrSuccess = async (promise: Promise<unknown>) => {
+      try {
+        const value = await promise;
+        expect(value).toBeTruthy();
+      } catch (error) {
+        expect(error).toBeInstanceOf(ApiError);
+        const apiError = error as ApiError;
+        expect(apiError.status).toBe(501);
+        expect(apiError.code).toBe('NOT_IMPLEMENTED');
+      }
+    };
+
+    await allowNotImplementedOrSuccess(fetchAdminDashboard());
+    await allowNotImplementedOrSuccess(fetchAdminAnalyticsOverview());
+    await allowNotImplementedOrSuccess(fetchAiStatus());
+    await allowNotImplementedOrSuccess(listAiAdvice({ page: 1, pageSize: 10 }));
+    await allowNotImplementedOrSuccess(listAdminDistributionTasks({ page: 1, pageSize: 10 }));
+
+    const pages: Array<{ path: string; testId: string }> = [
+      { path: '/dashboard', testId: 'platform-dashboard' },
+      { path: '/analytics', testId: 'analytics-page' },
+      { path: '/ai-advice', testId: 'ai-advice-page' },
+      { path: '/distribution-tasks', testId: 'distribution-tasks-page' },
+    ];
+    for (const page of pages) {
+      cleanup();
+      renderApp(page.path);
+      await screen.findByTestId(page.testId, {}, { timeout: 8000 });
+      const notices = await screen.findAllByTestId('capability-not-implemented', {}, { timeout: 8000 });
+      expect(notices.length).toBeGreaterThan(0);
+      expect(notices[0]?.textContent ?? '').toMatch(/尚未接入/);
+    }
+
+    // 商户视角看板：/v1/merchant/dashboard 未实现时同样展示降级提示
+    cleanup();
+    const merchantToken = await t17LoginToken(merchantUsername(), merchantPassword());
+    setAdminToken(merchantToken);
+    await allowNotImplementedOrSuccess(fetchMerchantDashboard());
+    renderApp('/dashboard');
+    await screen.findByTestId('merchant-dashboard', {}, { timeout: 8000 });
+    const merchantNotices = await screen.findAllByTestId('capability-not-implemented', {}, {
+      timeout: 8000,
+    });
+    expect(merchantNotices.length).toBeGreaterThan(0);
+    await screen.findByText('服务正常', {}, { timeout: 8000 });
   });
 });
