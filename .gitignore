@@ -25,6 +25,12 @@ infra/.env.*
 *.pem
 *.key
 
+# ---- 前端 E2E（Playwright）运行产物 ----
+e2e/node_modules/
+e2e/playwright-report/
+e2e/test-results/
+e2e/.cache/
+
 # ---- Go ----
 services/api/bin/
 services/api/coverage.out

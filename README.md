@@ -47,7 +47,7 @@ make dev-up
 # 4) 执行数据库迁移（golang-migrate，迁移文件内嵌于 services/api/migrations）
 make migrate
 
-# 5) 种子入口（T01 为占位入口，校验配置后无副作用退出；T04 实现幂等种子）
+# 5) 幂等种子入口（T04 已实现；默认生产种子，seed-test 仅写 TEST_ 前缀隔离数据）
 make seed
 
 # 6) 运行测试：Go 单元 + 集成测试（连 TEST_DATABASE_URL 指向的 deliciousfood_test）+ 前端测试
@@ -98,10 +98,11 @@ make dev-up COMPOSE_PROFILES=minio
 | `make migrate-down-all` | 回滚全部迁移（仅限测试库） |
 | `make migrate-version` | 查看当前 schema 版本 |
 | `make migrate-verify` | 全量 up → 全量 down → 全量 up（作用于 `TEST_DATABASE_URL`，CI 一致性检查） |
-| `make seed` / `seed-prod` / `seed-test` | 种子入口（T01 占位；`--prod` 与 `--test` 互斥） |
+| `make seed` / `seed-prod` / `seed-test` | 幂等种子（默认生产种子；`seed-test` 仅建 `TEST_` 隔离数据；`--prod` 与 `--test` 互斥） |
 | `make test` | `go test ./...`（含集成测试，若 `TEST_DATABASE_URL` 已配置）+ `pnpm test` |
 | `make test-unit` | 仅 Go 单元测试（不加载 `infra/.env`，集成测试自动跳过） |
 | `make test-integration` | 仅 Go 集成测试（真实 MySQL） |
+| `make test-acceptance` | 独立验收测试 AC-01~AC-16（`TEST_ACCEPTANCE_DATABASE_URL`，默认回退 `TEST_DATABASE_URL`；串行 `-p 1`；未配置库时自动跳过） |
 | `make test-js` | 前端测试（miniapp node:test、api-client node:test、admin-web vitest） |
 | `make gen` | 由 `services/api/openapi/openapi.yaml` 生成 `services/api/internal/httpapi/openapi.gen.go`（oapi-codegen v2.4.1）与 `packages/api-client/src/generated/schema.d.ts` |
 | `make gen-check` | 重新生成后校验工作区无差异（CI 使用） |
@@ -159,7 +160,7 @@ cd services/api
 # 需要 DATABASE_URL（可来自 infra/.env）
 go run ./cmd/api        # 默认监听 :8080（HTTP_ADDR）；GET /healthz、GET /readyz
 go run ./cmd/worker     # 空轮询骨架，周期 WORKER_POLL_INTERVAL（默认 5s），SIGTERM 优雅退出
-go run ./cmd/seed       # T01 占位；--prod / --test 互斥
+go run ./cmd/seed       # 幂等种子（默认生产种子）；--prod / --test 互斥
 go run ./cmd/migrate up | down [n] | steps <n> | version | force <v>
 ```
 
@@ -294,9 +295,9 @@ pnpm build              # admin-web dist + miniapp weapp + miniapp h5
 
 | 项 | 当前状态（T01 / T03） | 后续 |
 |---|---|---|
-| `cmd/seed` | 占位入口（校验配置后退出，不写库） | T04 实现幂等生产/测试种子（产品名不写死、首期开关、660 分计费口径） |
+| `cmd/seed` | T04 已实现幂等生产/测试种子（产品名不写死、首期开关、660 分计费口径） | 业务模块交付后按需追加领域种子 |
 | `cmd/worker` | 空轮询骨架（SIGTERM 优雅退出） | T10+ 注册 outbox handler、超时释放、账单定时任务 |
-| 领域包 `internal/{org,user,trade,payment,social,channel,ops,billing,ai,app}` | `doc.go` 骨架 | 各任务按 OpenAPI 契约实现 |
+| 领域包 `internal/{org,user,trade,payment,social,channel,ops,billing,ai,app}` | `org`/`user` 已实现；其余业务包仍为 `doc.go` 骨架 | 各任务按 OpenAPI 契约实现 |
 | `openapi.yaml` + `openapi.gen.go` + 中间件 | T02 已补齐 169 路径 / 206 操作契约骨架、oapi-codegen 流水线、统一错误/认证/幂等/分页/校验中间件；除 `/healthz`、`/readyz` 外处理器统一返回 501 `NOT_IMPLEMENTED` | 各业务任务按 OpenAPI 契约替换占位实现；T05/T06 接入鉴权与令牌解析、幂等持久化存储 |
 | `packages/api-client` | 统一客户端、错误映射、健康检查方法；类型来自 T02 完整契约 `schema.d.ts`（169 路径 / 206 操作） | 各业务任务在 `src/client.ts` 按模块补充类型化方法 |
 | `apps/miniapp` | T03 工程脚手架 + T08 登录/授权（密码/Mock/微信）、角色入口分流与权限守卫、个人中心（资料/订单入口/提议入口/身份绑定/退出）、商户工作台与营业日账单口径页；weapp/h5 均可构建；真实后端集成测试 6 条与 H5 真实浏览器冒烟 10 步通过 | 其余业务页面按任务补齐；weapp 真机/开发者工具联调需外部环境 |
