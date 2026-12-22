@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/imalvingao/DeliciousFood/services/api/internal/httpapi"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/apperr"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/audit"
 	"github.com/imalvingao/DeliciousFood/services/api/internal/platform/dberr"
@@ -129,6 +130,19 @@ func (s *Service) CreateReview(ctx context.Context, actor Actor, bookingID strin
 		return nil, apperr.From(txErr)
 	}
 	return row, nil
+}
+
+// GetBookingReview 按订单加载评价 DTO（不存在返回 nil, nil），供订单详情等聚合视图调用。
+func (s *Service) GetBookingReview(ctx context.Context, bookingID string) (*httpapi.Review, error) {
+	row, err := s.repo.GetReviewByBookingID(ctx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, nil
+	}
+	dto := toReviewDTO(row)
+	return &dto, nil
 }
 
 func nonNilStrings(in []string) []string {
