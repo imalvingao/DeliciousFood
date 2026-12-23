@@ -306,6 +306,7 @@ func TestT05PermissionMatrix(t *testing.T) {
 		{name: "content staff content delete allowed", token: "tok-staff-content", method: "DELETE", target: "/v1/merchant/contents/c1"},
 		{name: "content staff media upload allowed", token: "tok-staff-content", method: "POST", target: "/v1/merchant/media/upload-url", body: `{}`},
 		{name: "content staff redemption denied", token: "tok-staff-content", method: "POST", target: "/v1/merchant/redemptions", body: `{}`, wantCode: apperr.CodeForbidden},
+		{name: "content staff redemption lookup denied", token: "tok-staff-content", method: "GET", target: "/v1/merchant/redemptions/lookup?code=ABC", wantCode: apperr.CodeForbidden},
 		// customer
 		{name: "customer bookings allowed to handler", token: "tok-customer", method: "GET", target: "/v1/bookings"},
 		{name: "customer admin denied", token: "tok-customer", method: "GET", target: "/v1/admin/dashboard", wantCode: apperr.CodeForbidden},

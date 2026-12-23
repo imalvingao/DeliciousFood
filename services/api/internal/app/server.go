@@ -58,6 +58,8 @@ type ServerDeps struct {
 	S3AccessKey   string
 	S3SecretKey   string
 	PublicBaseURL string
+	// RedeemLandingBaseURL 是核销确认页落地地址前缀（空则回退 PublicBaseURL）。
+	RedeemLandingBaseURL string
 	// AI 域（T20）配置：AIProvider 为空时降级为模板化结果。
 	AIProvider         string
 	AIAPIBase          string
@@ -180,12 +182,16 @@ func NewServer(deps ServerDeps) *Server {
 	if check == nil && deps.DB != nil {
 		check = func(ctx context.Context) error { return db.Ping(ctx, deps.DB, timeout) }
 	}
+	landingBase := deps.RedeemLandingBaseURL
+	if landingBase == "" {
+		landingBase = deps.PublicBaseURL
+	}
 	return &Server{
 		org:        org.NewHandler(orgSvc),
 		user:       user.NewHandler(userSvc),
 		trade:      trade.NewHandler(tradeSvc, userSvc),
 		ops:        ops.NewHandler(opsSvc),
-		payment:    payment.NewHandler(paymentSvc, userSvc),
+		payment:    payment.NewHandler(paymentSvc, userSvc, landingBase),
 		billing:    billing.NewHandler(billingSvc, userSvc, opsSvc),
 		social:     social.NewHandler(socialSvc),
 		channel:    channel.NewHandler(channelSvc),

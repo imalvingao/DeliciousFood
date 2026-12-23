@@ -13,6 +13,7 @@ export default defineAppConfig({
     'pages/merchant/session-media/index',
     'pages/merchant/orders/index',
     'pages/merchant/redeem/index',
+    'pages/merchant/redeem-confirm/index',
     'pages/merchant/refunds/index',
     'pages/merchant/ideas/index',
     'pages/merchant/reviews/index',
@@ -22,7 +23,7 @@ export default defineAppConfig({
   ],
   window: {
     backgroundTextStyle: 'light',
-    navigationBarBackgroundColor: '#ffffff',
+    navigationBarBackgroundColor: '#FFF8F2',
     navigationBarTitleText: '夜宵共创',
     navigationBarTextStyle: 'black',
   },

@@ -1,54 +1,171 @@
 .merchant-login {
   display: flex;
   flex-direction: column;
-  gap: 20rpx;
-  padding: 48rpx 32rpx;
   box-sizing: border-box;
+  min-height: 100vh;
+  background: #fff8f2;
+  padding-bottom: 56rpx;
+}
+
+.merchant-login__hero {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+  padding: 56rpx 36rpx 96rpx;
+  background:
+    radial-gradient(circle at 88% 12%, rgba(255, 154, 60, 0.3), transparent 40%),
+    radial-gradient(circle at 8% 96%, rgba(255, 90, 31, 0.24), transparent 46%),
+    linear-gradient(160deg, #261b13 0%, #17120e 72%);
+  color: #fff8f2;
+}
+
+.merchant-login__brand {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 24rpx;
+}
+
+.merchant-login__brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 16rpx;
+  background: linear-gradient(135deg, #ff8a33, #ff5a1f);
+  color: #ffffff;
+  font-size: 30rpx;
+  font-weight: 800;
+}
+
+.merchant-login__brand-text {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: rgba(255, 248, 242, 0.88);
 }
 
 .merchant-login__eyebrow {
-  font-size: 24rpx;
-  color: #8f959e;
+  font-size: 22rpx;
+  letter-spacing: 2rpx;
+  color: #ffb020;
+  font-weight: 700;
 }
 
 .merchant-login__title {
-  font-size: 44rpx;
-  font-weight: 600;
-  color: #1f2329;
+  font-size: 50rpx;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #fff8f2;
 }
 
 .merchant-login__desc {
+  font-size: 25rpx;
+  color: rgba(255, 248, 242, 0.7);
+  line-height: 1.6;
+}
+
+.merchant-login__body {
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+  padding: 0 28rpx;
+  margin-top: -48rpx;
+}
+
+.merchant-login__context {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  padding: 26rpx 28rpx;
+  border-radius: 28rpx;
+  background: #fff4e0;
+  border: 1rpx solid #ffd79a;
+  box-shadow: 0 10rpx 28rpx rgba(40, 20, 8, 0.08);
+}
+
+.merchant-login__context-kicker {
+  font-size: 22rpx;
+  font-weight: 700;
+  letter-spacing: 1rpx;
+  color: #b45309;
+}
+
+.merchant-login__context-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #17120e;
+}
+
+.merchant-login__context-desc {
   font-size: 24rpx;
-  color: #646a73;
-  line-height: 1.5;
+  line-height: 1.6;
+  color: #6e6259;
 }
 
 .merchant-login__card {
   box-sizing: border-box;
   width: 100%;
-  padding: 28rpx;
-  border-radius: 16rpx;
-  background-color: #ffffff;
+  padding: 30rpx 28rpx;
+  border-radius: 36rpx;
+  background: #ffffff;
+  border: 1rpx solid #f1e6db;
+  box-shadow: 0 14rpx 34rpx rgba(40, 20, 8, 0.12);
   display: flex;
   flex-direction: column;
   gap: 16rpx;
 }
 
+.merchant-login__avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(135deg, #ffe3d1, #ffc09b);
+}
+
+.merchant-login__avatar-text {
+  font-size: 38rpx;
+  font-weight: 800;
+  color: #e2470f;
+}
+
 .merchant-login__welcome {
-  font-size: 30rpx;
-  font-weight: 600;
-  color: #1f2329;
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #17120e;
 }
 
 .merchant-login__hint {
   font-size: 24rpx;
-  color: #646a73;
-  line-height: 1.5;
+  color: #6e6259;
+  line-height: 1.55;
 }
 
-.merchant-login__link,
+.merchant-login__link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 92rpx;
+  padding: 0 28rpx;
+  border-radius: 28rpx;
+  background: linear-gradient(135deg, #ff7a1a, #ff5a1f);
+  color: #ffffff;
+  font-size: 30rpx;
+  font-weight: 700;
+  box-shadow: 0 10rpx 24rpx rgba(255, 90, 31, 0.28);
+}
+
 .merchant-login__home-link {
-  font-size: 28rpx;
-  color: #1677ff;
-  padding: 8rpx 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 80rpx;
+  padding: 12rpx 0;
+  font-size: 27rpx;
+  font-weight: 600;
+  color: #6e6259;
 }

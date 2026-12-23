@@ -38,10 +38,26 @@ import { navigateTo, setClipboardData, setRouterParams } from '../mocks/taro';
  * 环境变量：
  *   MINIAPP_API_BASE_URL（默认 http://127.0.0.1:8080）
  *   T12_MERCHANT_USERNAME / T12_MERCHANT_PASSWORD / T12_CUSTOMER_USERNAME / T12_CUSTOMER_PASSWORD（可选覆盖）
+ *   T12_MERCHANT_ID（可选覆盖；未设置时从商户登录响应 merchant_context.merchant_id 动态解析隔离种子 TEST_MERCHANT，
+ *                   避免 seed --test 每次生成新 ULID 导致硬编码旧商户 ID）
  * 注意：登录接口按 IP 限流 10 次/分钟，本文件仅登录 2 次（商户 1 次 + 顾客 1 次）。
  */
 
-const MERCHANT_ID = '01MAF23T2K52EE2575WNPDN5QX';
+function tokenFromQrPayload(payload: string | null): string {
+  if (!payload) {
+    return '';
+  }
+  if (payload.startsWith('dfredeem://')) {
+    return payload.slice('dfredeem://'.length).split(/[/?#]/)[0] ?? '';
+  }
+  try {
+    return new URL(payload).searchParams.get('code') ?? '';
+  } catch {
+    return '';
+  }
+}
+
+let merchantId = '';
 const MAIN_SESSION_ID = '01JT12MAINSESS000000000000';
 const CHANGE_SESSION_ID = '01JT12CHGSESS0000000000000';
 const MAIN_SLOT_ID = '01JT12SLOTMAIN100000000000';
@@ -108,7 +124,7 @@ async function merchantCreateShareCard(sessionId: string): Promise<ShareCard> {
     executeApiCall(
       async () =>
         (await api.POST('/v1/merchant/share-cards', {
-          body: { merchant_id: MERCHANT_ID, session_id: sessionId, channel: 'miniapp' },
+          body: { merchant_id: merchantId, session_id: sessionId, channel: 'miniapp' },
         })) as ApiCallResult<ShareCard>,
     ),
   );
@@ -217,6 +233,16 @@ beforeAll(async () => {
   const merchantLogin = await loginWithPassword(MERCHANT_USERNAME, MERCHANT_PASSWORD);
   merchantToken = merchantLogin.access_token;
   expect(merchantToken).toBeTruthy();
+  // 隔离测试库由 seed --test 每次生成新的商户 ULID：优先用环境参数，否则取当前登录商户的上下文，
+  // 不改动服务端权限校验（仍由 /v1/merchant/share-cards 校验只能为当前商户生成分享卡）。
+  const envMerchantId = process.env.T12_MERCHANT_ID?.trim() ?? '';
+  const loginMerchantId = merchantLogin.merchant_context?.merchant_id?.trim() ?? '';
+  merchantId = envMerchantId || loginMerchantId;
+  if (!merchantId) {
+    throw new Error(
+      '无法解析隔离测试商户 ID：商户登录响应缺少 merchant_context.merchant_id，请检查 seed --test 执行结果或设置 T12_MERCHANT_ID',
+    );
+  }
 
   const mainCard = await merchantCreateShareCard(MAIN_SESSION_ID);
   expect(mainCard.token).toBeTruthy();
@@ -232,7 +258,7 @@ beforeAll(async () => {
   setToken(customerToken);
   const resolved = await resolveShareCard(mainShareToken);
   expect(resolved.valid).toBe(true);
-  expect(resolved.merchant_id).toBe(MERCHANT_ID);
+  expect(resolved.merchant_id).toBe(merchantId);
   expect(resolved.session_id).toBe(MAIN_SESSION_ID);
   const resolvedChange = await resolveShareCard(changeShareToken);
   expect(resolvedChange.valid).toBe(true);
@@ -255,7 +281,7 @@ describe('T12 真实后端顾客端全流程', () => {
     expect(screen.getByTestId('merchant-login-guidance').textContent).toContain('登录');
     expect(screen.getByTestId('share-card')).toBeTruthy();
 
-    const today = await fetchMerchantToday(MERCHANT_ID);
+    const today = await fetchMerchantToday(merchantId);
     expect(today.session?.id).toBe(MAIN_SESSION_ID);
     expect(today.rule_snapshot.refund_policy_text).toBe(MAIN_REFUND_TEXT);
     expectMainRuleText(screen.getByTestId('home-rule-snapshot').textContent ?? '', today.rule_snapshot);
@@ -263,14 +289,14 @@ describe('T12 真实后端顾客端全流程', () => {
     navigateTo.mockClear();
     fireEvent.click(screen.getByTestId('booking-entry'));
     expect(navigateTo).toHaveBeenCalledWith({
-      url: `/pages/customer/home/index?login=1&merchant_id=${MERCHANT_ID}&session_id=${MAIN_SESSION_ID}&share_token=${mainShareToken}`,
+      url: `/pages/customer/home/index?login=1&merchant_id=${merchantId}&session_id=${MAIN_SESSION_ID}&share_token=${mainShareToken}`,
     });
     view.unmount();
   });
 
   it('已登录分享卡落地：关注/取消关注、复制分享链接并上报分享事件、进入预约页', async () => {
     setToken(customerToken);
-    const before = await fetchMerchantToday(MERCHANT_ID);
+    const before = await fetchMerchantToday(merchantId);
     const initiallyFollowing = Boolean(before.merchant.following);
     setRouterParams({ share_token: mainShareToken });
     const view = renderInAuth(<CustomerHome />);
@@ -303,17 +329,17 @@ describe('T12 真实后端顾客端全流程', () => {
     navigateTo.mockClear();
     fireEvent.click(screen.getByTestId('booking-entry'));
     expect(navigateTo).toHaveBeenCalledWith({
-      url: `/pages/customer/booking/index?merchant_id=${MERCHANT_ID}&session_id=${MAIN_SESSION_ID}&share_token=${mainShareToken}`,
+      url: `/pages/customer/booking/index?merchant_id=${merchantId}&session_id=${MAIN_SESSION_ID}&share_token=${mainShareToken}`,
     });
     view.unmount();
   });
 
   it('全链路：选场次/时段/人数/菜品 → 规则确认（rule_snapshot）→ Mock 支付 → 商户确认 → 核销码 → 商户核销 → 评价', async () => {
     setToken(customerToken);
-    const backendSession = await fetchPublicSession(MERCHANT_ID, MAIN_SESSION_ID);
+    const backendSession = await fetchPublicSession(merchantId, MAIN_SESSION_ID);
 
     setRouterParams({
-      merchant_id: MERCHANT_ID,
+      merchant_id: merchantId,
       session_id: MAIN_SESSION_ID,
       share_token: mainShareToken,
     });
@@ -360,7 +386,15 @@ describe('T12 真实后端顾客端全流程', () => {
     fireEvent.click(screen.getByTestId('mock-pay-confirm'));
     expect(await screen.findByTestId('booking-success')).toBeTruthy();
     expect(screen.getByText('预订成功')).toBeTruthy();
-    expect(screen.getByTestId('booking-paid-hint').textContent).toContain('等待商户确认');
+    expect(screen.getByTestId('booking-paid-hint').textContent).toContain('核销码');
+    expect(await screen.findByTestId('booking-redeem-code')).toBeTruthy();
+    const bookingQrPayload = (await screen.findByTestId('booking-redeem-qr')).getAttribute('data-qr-value') ?? '';
+    // 配置 REDEEM_LANDING_BASE_URL 时 payload 为 HTTPS 确认页落地地址，否则为 dfredeem:// 占位协议
+    expect(bookingQrPayload).toMatch(/^(dfredeem:\/\/|https?:\/\/.+\/pages\/merchant\/redeem-confirm\/index\?code=)/);
+    expect(tokenFromQrPayload(bookingQrPayload).length).toBeGreaterThan(10);
+    expect(screen.queryByTestId('redeem-token')).toBeNull();
+    expect(screen.queryByTestId('redeem-qr-payload')).toBeNull();
+    expect(screen.getByTestId('booking-redeem-code-backup-hint').textContent).toContain('订单号');
     const bookingNoText = screen.getByTestId('booking-success-no').textContent ?? '';
     const bookingNo = bookingNoText.replace('订单号：', '').trim();
     expect(bookingNo.length).toBeGreaterThan(8);
@@ -378,7 +412,8 @@ describe('T12 真实后端顾客端全流程', () => {
     expect(await screen.findByTestId('booking-detail')).toBeTruthy();
     expect(screen.getByTestId('booking-status').textContent).toContain('已支付');
     expect(screen.getByTestId('paid-wait-confirm-hint')).toBeTruthy();
-    expect(screen.queryByTestId('redeem-code-button')).toBeNull();
+    // 支付成功后立即提供核销码，paid 待接单亦可出示
+    expect(screen.getByTestId('redeem-code-button')).toBeTruthy();
     const orderCard = screen.getByTestId('order-rule-snapshot');
     expectMainRuleText(orderCard.textContent ?? '', backendSession.rule_snapshot as RuleSnapshot);
     expect(within(orderCard).getByTestId('rule-deduction-note').textContent).toContain('抵扣');
@@ -393,9 +428,16 @@ describe('T12 真实后端顾客端全流程', () => {
     const redeemButton = await screen.findByTestId('redeem-code-button');
     fireEvent.click(redeemButton);
     expect(await screen.findByTestId('redeem-code')).toBeTruthy();
-    const redeemToken = screen.getByTestId('redeem-token').textContent?.trim() ?? '';
+    // D5：默认隐藏完整 token / 落地 URL 文本，测试从二维码内容属性提取凭证（等待异步出码完成）
+    const qrPayload = (await screen.findByTestId('redeem-qr')).getAttribute('data-qr-value') ?? '';
+    const redeemToken = tokenFromQrPayload(qrPayload);
     expect(redeemToken.length).toBeGreaterThan(10);
-    expect(screen.getByTestId('redeem-qr-payload').textContent).toContain(`dfredeem://${redeemToken}`);
+    expect(qrPayload).toMatch(/^(dfredeem:\/\/|https?:\/\/.+\/pages\/merchant\/redeem-confirm\/index\?code=)/);
+    expect(tokenFromQrPayload(qrPayload)).toBe(redeemToken);
+    expect(screen.queryByTestId('redeem-token')).toBeNull();
+    expect(screen.queryByTestId('redeem-qr-payload')).toBeNull();
+    expect(screen.getByTestId('redeem-code').textContent).not.toContain(redeemToken);
+    expect(screen.getByTestId('redeem-code-backup-hint').textContent).toContain('订单号');
 
     // 商户核销后，订单变为已核销并出现评价入口
     await merchantRedeem(redeemToken);
@@ -498,7 +540,7 @@ describe('T12 真实后端顾客端全流程', () => {
 
   it('真实后端下单错误：时段被抢占返回 SLOT_FULL 并展示固定提示', async () => {
     setToken(customerToken);
-    setRouterParams({ merchant_id: MERCHANT_ID, session_id: MAIN_SESSION_ID });
+    setRouterParams({ merchant_id: merchantId, session_id: MAIN_SESSION_ID });
     const view = renderInAuth(<CustomerBookingPage />);
 
     await selectSlotAndDish(MAIN_RACE_SLOT_1, MAIN_MENU_ITEM_ID, 'TEST_时段竞态');
@@ -518,7 +560,7 @@ describe('T12 真实后端顾客端全流程', () => {
 
   it('真实后端下单错误：库存被抢占返回 STOCK_INSUFFICIENT 并展示固定提示', async () => {
     setToken(customerToken);
-    setRouterParams({ merchant_id: MERCHANT_ID, session_id: MAIN_SESSION_ID });
+    setRouterParams({ merchant_id: merchantId, session_id: MAIN_SESSION_ID });
     const view = renderInAuth(<CustomerBookingPage />);
 
     await selectSlotAndDish(MAIN_RACE_SLOT_2, MAIN_LIMITED_ITEM_ID, 'TEST_库存竞态');
@@ -537,7 +579,7 @@ describe('T12 真实后端顾客端全流程', () => {
 
   it('共创提议：真实后端提交提议、投票、评论并展示商户回复/进度数据', async () => {
     setToken(customerToken);
-    setRouterParams({ merchant_id: MERCHANT_ID });
+    setRouterParams({ merchant_id: merchantId });
     const suffix = `${Date.now()}`;
     const title = `TEST_共创提议_${suffix}`;
     const ideaView = renderInAuth(<CustomerIdeasPage />);

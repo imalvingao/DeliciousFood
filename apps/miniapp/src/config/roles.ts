@@ -17,6 +17,7 @@ import {
   MERCHANT_BILLS_ROUTE_PATH,
   MERCHANT_DASHBOARD_ROUTE_PATH,
   MERCHANT_LOGIN_ROUTE_PATH,
+  MERCHANT_REDEEM_CONFIRM_ROUTE_PATH,
   MERCHANT_ROUTES,
   sectionOf,
   type MiniappRoute,
@@ -116,6 +117,11 @@ export const ROUTE_REQUIREMENTS: Record<string, RouteRequirement> = {
   },
   'pages/merchant/orders/index': { requiresAuth: true, merchantOnly: true },
   'pages/merchant/redeem/index': {
+    requiresAuth: true,
+    merchantOnly: true,
+    permission: PERM_TRADE_REDEEM,
+  },
+  [MERCHANT_REDEEM_CONFIRM_ROUTE_PATH]: {
     requiresAuth: true,
     merchantOnly: true,
     permission: PERM_TRADE_REDEEM,
@@ -253,8 +259,10 @@ export interface AccessContext extends AuthIdentityLike {
 
 /** 路由所属端的登录入口地址（带 redirect 回跳参数）。 */
 export function buildLoginUrlForPath(path: string): string {
-  const redirect = encodeURIComponent(`/${path}`);
-  if (sectionOf(path) === 'merchant') {
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  const basePath = normalized.split('?')[0].split('#')[0].replace(/^\/+/, '');
+  const redirect = encodeURIComponent(normalized);
+  if (sectionOf(basePath) === 'merchant') {
     return `/${MERCHANT_LOGIN_ROUTE_PATH}?redirect=${redirect}`;
   }
   return `/${HOME_ROUTE_PATH}?login=1&redirect=${redirect}`;
@@ -295,7 +303,10 @@ export function canAccessRoute(path: string, ctx: AccessContext): boolean {
 /** 商户工作台导航：仅返回当前账号有权访问的入口（排除登录页）。 */
 export function merchantRoutesFor(ctx: AccessContext): MiniappRoute[] {
   return MERCHANT_ROUTES.filter(
-    (route) => route.path !== MERCHANT_LOGIN_ROUTE_PATH && canAccessRoute(route.path, ctx),
+    (route) =>
+      route.path !== MERCHANT_LOGIN_ROUTE_PATH &&
+      !route.hiddenInNav &&
+      canAccessRoute(route.path, ctx),
   );
 }
 

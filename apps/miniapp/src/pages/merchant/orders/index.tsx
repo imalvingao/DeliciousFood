@@ -1,22 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text } from '@tarojs/components';
+import { View, Text, Navigator } from '@tarojs/components';
 import AppButton from '../../../components/AppButton';
 import FieldInput from '../../../components/FieldInput';
 import MerchantPageShell from '../../../components/MerchantPageShell';
 import Notice from '../../../components/Notice';
 import RouteGuard from '../../../components/RouteGuard';
 import {
-  BOOKING_STATUS_LABELS,
   REDEEM_CODE_MAX_LENGTH,
   REFUND_STATUS_LABELS,
   SLOT_STATUS_LABELS,
   buildRedeemRequest,
   formatDateTime,
   formatYuan,
+  merchantBookingStatusLabel,
   statusLabel,
   sumSlotPartyCount,
 } from '../../../config/merchant';
-import { getRoute } from '../../../config/routes';
+import { buildRedeemConfirmPath, getRoute } from '../../../config/routes';
 import { useAuth } from '../../../services/auth-context';
 import {
   describeApiError,
@@ -79,6 +79,7 @@ function OrdersContent() {
   const [redeemDuplicate, setRedeemDuplicate] = useState<ApiErrorDisplay | null>(null);
   const [redeemError, setRedeemError] = useState<ApiErrorDisplay | null>(null);
   const [redeemConcurrency, setRedeemConcurrency] = useState('');
+  const [redeemPaidGuidance, setRedeemPaidGuidance] = useState<string | null>(null);
   const redeemBusyRef = useRef(false);
 
   const handleFailure = useCallback(
@@ -256,6 +257,7 @@ function OrdersContent() {
     setRedeemError(null);
     setRedeemDuplicate(null);
     setRedeemConcurrency('');
+    setRedeemPaidGuidance(null);
     setRedeemResult(null);
     setError(null);
     try {
@@ -271,6 +273,14 @@ function OrdersContent() {
         return;
       }
       const display = describeApiError(caught);
+      if (display.message.includes('待接单') || display.message.includes('确认接单')) {
+        setRedeemPaidGuidance(value);
+        setRedeemError({
+          ...display,
+          message: '该订单已支付但尚未确认接单，系统不会自动确认。请前往「订单核销确认」页核对订单后，再点击确认核销。',
+        });
+        return;
+      }
       if (
         isApiErrorCode(caught, 'ALREADY_REDEEMED') ||
         (caught as { status?: number })?.status === 409 ||
@@ -308,7 +318,7 @@ function OrdersContent() {
 
       <View className="merchant-card" data-testid="orders-quick-redeem">
         <Text className="merchant-card__title">快速核销</Text>
-        <Text className="merchant-card__hint">输入顾客订单号（staff_confirm）或核销凭证（redeem_token）完成核销。</Text>
+        <Text className="merchant-card__hint">输入顾客订单号（staff_confirm）或核销凭证（redeem_token）完成核销；待接单订单需先进入核销确认页核对并确认，不会自动核销。</Text>
         <FieldInput
           label="核销码或订单号"
           value={redeemCode}
@@ -358,6 +368,15 @@ function OrdersContent() {
             testId="orders-redeem-error"
           />
         ) : null}
+        {redeemPaidGuidance ? (
+          <Navigator
+            className="orders__guidance-link"
+            url={buildRedeemConfirmPath(redeemPaidGuidance)}
+            data-testid="orders-redeem-confirm-link"
+          >
+            前往订单核销确认页，核对后确认核销 ›
+          </Navigator>
+        ) : null}
       </View>
 
       <View className="merchant-card" data-testid="orders-list-card">
@@ -393,9 +412,14 @@ function OrdersContent() {
                 order.status === 'confirmed';
               return (
                 <View key={order.id} className="merchant-row" data-testid={`order-${order.id}`}>
-                  <Text className="merchant-row__title">
-                    {order.booking_no} · {statusLabel(BOOKING_STATUS_LABELS, order.status)}
-                  </Text>
+                  <View className="orders__item-head">
+                    <Text className="merchant-row__title">
+                      {order.booking_no} · {merchantBookingStatusLabel(order.status)}
+                    </Text>
+                    {order.status === 'paid' ? (
+                      <Text className="merchant-badge merchant-badge--warn">待接单</Text>
+                    ) : null}
+                  </View>
                   <Text className="merchant-row__desc">
                     人数 {order.party_size} · 联系人 {order.contact_name || '—'} {order.contact_phone || ''}
                   </Text>
@@ -428,6 +452,15 @@ function OrdersContent() {
                         disabled={Boolean(busyAction)}
                         onClick={() => void handleCancelOrder(order)}
                       />
+                    ) : null}
+                    {order.status === 'paid' || order.status === 'confirmed' ? (
+                      <Navigator
+                        className="orders__item-link"
+                        url={buildRedeemConfirmPath(order.booking_no)}
+                        data-testid={`order-redeem-link-${order.id}`}
+                      >
+                        核对并核销 ›
+                      </Navigator>
                     ) : null}
                     <AppButton
                       label="查看详情"

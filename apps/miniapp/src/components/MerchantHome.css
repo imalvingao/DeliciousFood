@@ -1,26 +1,144 @@
 .merchant-home {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 20rpx;
+  gap: 24rpx;
   width: 100%;
   box-sizing: border-box;
+  padding-bottom: 180rpx;
 }
 
-.merchant-home__card {
+.merchant-home__hero {
+  position: relative;
+  overflow: hidden;
+  margin: -24rpx -24rpx 0;
+  padding: 44rpx 32rpx 56rpx;
+  background: linear-gradient(160deg, #1b130e 0%, #2a1a10 55%, #4a2410 100%);
+  border-radius: 0 0 40rpx 40rpx;
+  color: #fff8f2;
+}
+
+.merchant-home__hero-art {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.merchant-home__hero-lantern {
+  position: absolute;
+  width: 68rpx;
+  height: 92rpx;
+  border-radius: 34rpx;
+  background: radial-gradient(circle at 50% 35%, #ffb020 0%, #ff7a1a 60%, #d9480f 100%);
+  box-shadow: 0 0 60rpx rgba(255, 140, 40, 0.55);
+}
+
+.merchant-home__hero-lantern--a {
+  top: 30rpx;
+  right: 120rpx;
+}
+
+.merchant-home__hero-lantern--b {
+  top: 90rpx;
+  right: 44rpx;
+  width: 48rpx;
+  height: 66rpx;
+  opacity: 0.75;
+}
+
+.merchant-home__hero-bowl {
+  position: absolute;
+  right: -40rpx;
+  bottom: -60rpx;
+  width: 260rpx;
+  height: 180rpx;
+  border-radius: 0 0 200rpx 200rpx;
+  background: linear-gradient(180deg, #ff8a3d 0%, #a9310c 100%);
+  opacity: 0.55;
+}
+
+.merchant-home__hero-skewer {
+  position: absolute;
+  right: 190rpx;
+  bottom: 40rpx;
+  width: 150rpx;
+  height: 10rpx;
+  border-radius: 999rpx;
+  background: #ffcf99;
+  transform: rotate(-26deg);
+  opacity: 0.6;
+  box-shadow: 20rpx 20rpx 0 -2rpx rgba(255, 207, 153, 0.45);
+}
+
+.merchant-home__hero-brand {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 14rpx;
+  margin-bottom: 24rpx;
+}
+
+.merchant-home__brand-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 16rpx;
+  background: linear-gradient(135deg, #ff7a1a, #ff5a1f);
+  color: #ffffff;
+  font-size: 30rpx;
+  font-weight: 800;
+}
+
+.merchant-home__hero-kicker {
+  font-size: 22rpx;
+  letter-spacing: 2rpx;
+  color: #ffd8bf;
+}
+
+.merchant-home__hero-title {
+  position: relative;
+  display: block;
+  font-size: 52rpx;
+  font-weight: 800;
+  letter-spacing: 2rpx;
+  color: #fff8f2;
+}
+
+.merchant-home__hero-sub {
+  position: relative;
+  display: block;
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #e8c9b4;
+}
+
+.merchant-home__card,
+.merchant-home__section {
   display: flex;
   flex-direction: column;
   gap: 16rpx;
   box-sizing: border-box;
   width: 100%;
   padding: 28rpx;
-  border-radius: 16rpx;
+  border-radius: 32rpx;
   background-color: #ffffff;
+  box-shadow: 0 12rpx 40rpx rgba(40, 20, 8, 0.06);
+}
+
+.merchant-home__merchant-card {
+  margin-top: -40rpx;
+  position: relative;
+  z-index: 1;
+  padding: 32rpx;
 }
 
 .merchant-home__head {
   display: flex;
   flex-direction: row;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 16rpx;
 }
@@ -28,63 +146,243 @@
 .merchant-home__head-info {
   display: flex;
   flex-direction: column;
-  gap: 6rpx;
+  gap: 10rpx;
   flex: 1;
+  min-width: 0;
 }
 
 .merchant-home__merchant-name {
-  font-size: 36rpx;
+  font-size: 40rpx;
+  font-weight: 700;
+  color: #1f1712;
+}
+
+.merchant-home__chips {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.merchant-home__chip {
+  font-size: 22rpx;
   font-weight: 600;
-  color: #1f2329;
+  color: #6e6259;
+  background: #f6efe8;
+  border-radius: 12rpx;
+  padding: 6rpx 14rpx;
+}
+
+.merchant-home__chip--green {
+  color: #0f8a56;
+  background: #e7f6ee;
+}
+
+.merchant-home__chip--orange {
+  color: #ff5a1f;
+  background: #fff0e8;
+}
+
+.merchant-home__section-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
 }
 
 .merchant-home__section-title {
-  font-size: 30rpx;
+  font-size: 33rpx;
+  font-weight: 700;
+  color: #1f1712;
+}
+
+.merchant-home__section-extra {
+  font-size: 23rpx;
+  color: #ff5a1f;
   font-weight: 600;
-  color: #1f2329;
 }
 
 .merchant-home__desc {
-  font-size: 26rpx;
-  color: #4e5969;
-  line-height: 1.5;
+  font-size: 27rpx;
+  color: #6e6259;
+  line-height: 1.55;
 }
 
 .merchant-home__meta {
   font-size: 24rpx;
-  color: #646a73;
-  line-height: 1.5;
+  color: #6e6259;
+  line-height: 1.55;
 }
 
 .merchant-home__status {
   font-size: 26rpx;
-  color: #646a73;
+  color: #6e6259;
 }
 
 .merchant-home__login-hint {
   font-size: 24rpx;
-  color: #ad6800;
-  background-color: #fff7e6;
-  border-radius: 8rpx;
-  padding: 12rpx 16rpx;
-  line-height: 1.5;
+  color: #b45309;
+  background-color: #fff4e0;
+  border-radius: 16rpx;
+  padding: 16rpx 20rpx;
+  line-height: 1.55;
+}
+
+.merchant-home__address-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding-top: 14rpx;
+  border-top: 1px solid #f1e6db;
 }
 
 .merchant-home__session {
   display: flex;
   flex-direction: column;
-  gap: 10rpx;
-  padding: 20rpx;
-  border-radius: 12rpx;
-  background-color: #f7f9fc;
-  border: 1px solid #e5e9f0;
+  gap: 14rpx;
+  padding: 24rpx;
+  border-radius: 24rpx;
+  background-color: #fff8f2;
+  border: 2rpx solid #ffd9c2;
   cursor: pointer;
 }
 
+.merchant-home__session-top {
+  display: flex;
+  flex-direction: row;
+  gap: 18rpx;
+  align-items: flex-start;
+}
+
+.merchant-home__session-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  flex: 1;
+  min-width: 0;
+}
+
 .merchant-home__session-title {
-  font-size: 30rpx;
-  font-weight: 500;
-  color: #1f2329;
+  font-size: 31rpx;
+  font-weight: 700;
+  color: #1f1712;
+}
+
+.merchant-home__dish-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 144rpx;
+  height: 144rpx;
+  border-radius: 24rpx;
+  background: radial-gradient(circle at 30% 25%, #ffe0c2 0%, #ffb886 55%, #ff8a55 100%);
+  flex-shrink: 0;
+}
+
+.merchant-home__tile-emoji {
+  font-size: 64rpx;
+}
+
+.merchant-home__tile-steam {
+  position: absolute;
+  top: 18rpx;
+  left: 50%;
+  width: 60rpx;
+  height: 30rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.55);
+  filter: blur(8rpx);
+  transform: translateX(-50%);
+}
+
+.merchant-home__slot-chips {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.merchant-home__slot-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8rpx;
+  padding: 12rpx 18rpx;
+  border-radius: 16rpx;
+  background: #ffffff;
+  border: 1px solid #f1e6db;
+  font-size: 23rpx;
+  color: #1f1712;
+  min-height: 48rpx;
+}
+
+.merchant-home__slot-chip.is-disabled {
+  color: #a09489;
+  background: #f6efe8;
+}
+
+.merchant-home__slot-count {
+  font-size: 21rpx;
+  font-weight: 700;
+  color: #ff5a1f;
+}
+
+.merchant-home__slot-chip.is-disabled .merchant-home__slot-count {
+  color: #a09489;
+}
+
+.merchant-home__deposit-note {
+  font-size: 23rpx;
+  color: #b45309;
+  background: #fff4e0;
+  border-radius: 14rpx;
+  padding: 12rpx 16rpx;
+}
+
+.merchant-home__dish-grid {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 20rpx;
+}
+
+.merchant-home__dish-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+  width: calc(50% - 10rpx);
+  box-sizing: border-box;
+  padding: 12rpx;
+  border-radius: 24rpx;
+  background: #fff8f2;
+}
+
+.merchant-home__dish-media {
+  position: relative;
+  width: 100%;
+}
+
+.merchant-home__dish-media .merchant-home__dish-tile {
+  width: 100%;
+  height: 200rpx;
+  border-radius: 20rpx;
+}
+
+.merchant-home__dish-soldout-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 20rpx;
+  background: rgba(23, 18, 14, 0.42);
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: 700;
 }
 
 .merchant-home__menu {
@@ -96,29 +394,35 @@
 .merchant-home__menu-row {
   display: flex;
   flex-direction: row;
-  align-items: center;
-  gap: 16rpx;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8rpx;
+  flex-wrap: wrap;
 }
 
 .merchant-home__menu-name {
-  flex: 1;
-  font-size: 24rpx;
-  color: #1f2329;
+  font-size: 27rpx;
+  font-weight: 600;
+  color: #1f1712;
 }
 
 .merchant-home__menu-price {
-  font-size: 24rpx;
-  color: #d54941;
+  font-size: 32rpx;
+  font-weight: 800;
+  color: #ff5a1f;
 }
 
 .merchant-home__menu-stock {
-  font-size: 22rpx;
-  color: #8f959e;
+  font-size: 21rpx;
+  color: #a09489;
 }
 
 .merchant-home__sold-out {
   font-size: 24rpx;
-  color: #a8071a;
+  color: #b45309;
+  background: #fff4e0;
+  border-radius: 14rpx;
+  padding: 12rpx 16rpx;
 }
 
 .merchant-home__actions {
@@ -126,45 +430,160 @@
   flex-direction: row;
   flex-wrap: wrap;
   gap: 12rpx;
-  margin-top: 8rpx;
+  margin-top: 4rpx;
 }
 
 .merchant-home__empty {
   display: flex;
   flex-direction: column;
-  gap: 12rpx;
+  gap: 14rpx;
 }
 
 .merchant-home__content {
   display: flex;
   flex-direction: column;
   gap: 4rpx;
-  padding: 12rpx 0;
-  border-bottom: 1px solid #f0f1f3;
+  padding: 16rpx 0;
+  border-bottom: 1px solid #f1e6db;
 }
 
 .merchant-home__content-title {
-  font-size: 26rpx;
-  font-weight: 500;
-  color: #1f2329;
+  font-size: 27rpx;
+  font-weight: 600;
+  color: #1f1712;
 }
 
 .merchant-home__idea {
   display: flex;
   flex-direction: column;
   gap: 4rpx;
-  padding: 12rpx 0;
-  border-bottom: 1px solid #f0f1f3;
+  padding: 16rpx 0;
+  border-bottom: 1px solid #f1e6db;
 }
 
 .merchant-home__idea-title {
-  font-size: 26rpx;
-  color: #1f2329;
+  font-size: 27rpx;
+  color: #1f1712;
 }
 
 .merchant-home__share-link {
   font-size: 22rpx;
-  color: #1677ff;
+  color: #2f6bff;
   word-break: break-all;
   line-height: 1.5;
+}
+
+.merchant-home__bottom-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 16rpx;
+  padding: 18rpx 32rpx calc(20rpx + env(safe-area-inset-bottom));
+  background: rgba(255, 255, 255, 0.96);
+  border-top: 1px solid #f1e6db;
+  box-shadow: 0 -8rpx 30rpx rgba(40, 20, 8, 0.06);
+}
+
+.merchant-home__bottom-link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 96rpx;
+  min-height: 88rpx;
+  font-size: 23rpx;
+  color: #6e6259;
+}
+
+.merchant-home__bottom-bar .app-button {
+  flex: 1;
+}
+
+.merchant-home__account {
+  gap: 20rpx;
+}
+
+.merchant-home__account-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.merchant-home__avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 80rpx;
+  height: 80rpx;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ff7a1a, #ff5a1f);
+  color: #ffffff;
+  font-size: 34rpx;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.merchant-home__account-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.merchant-home__account-name {
+  font-size: 31rpx;
+  font-weight: 700;
+  color: #1f1712;
+}
+
+.merchant-home__quick-links {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.merchant-home__quick-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 136rpx;
+  min-height: 84rpx;
+  box-sizing: border-box;
+  padding: 12rpx 14rpx;
+  border-radius: 20rpx;
+  background: #fff8f2;
+  border: 1px solid #f1e6db;
+  color: #1f1712;
+  font-size: 25rpx;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
+.merchant-home__quick-link--wide {
+  flex-basis: 100%;
+  min-width: 100%;
+}
+
+.merchant-home__account-guest {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.merchant-home__login-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
 }

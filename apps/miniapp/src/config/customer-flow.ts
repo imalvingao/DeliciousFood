@@ -107,7 +107,7 @@ const STATUS_FALLBACK = '未知状态';
 
 export const BOOKING_STATUS_LABELS: Record<string, string> = {
   pending_payment: '待支付',
-  paid: '已支付（待商户确认）',
+  paid: '已支付（待接单）',
   confirmed: '已确认',
   redeemed: '已核销',
   cancelled: '已取消',
@@ -409,9 +409,12 @@ export function canCustomerCancel(status?: string | null): boolean {
   return status === 'pending_payment' || status === 'paid' || status === 'confirmed';
 }
 
-/** 顾客端是否可生成核销码（仅 confirmed）。 */
+/**
+ * 顾客端是否可生成/出示核销码。
+ * I74-185 确认口径：服务端支付成功后立即出码，paid（待接单）与 confirmed 均可出示；已核销不可再出码。
+ */
 export function canGenerateRedeemCode(status?: string | null, hasRedemption?: boolean): boolean {
-  return status === 'confirmed' && !hasRedemption;
+  return (status === 'paid' || status === 'confirmed') && !hasRedemption;
 }
 
 /** 顾客端是否可评价（仅 redeemed）。 */

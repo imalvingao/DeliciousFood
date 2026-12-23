@@ -2,128 +2,215 @@
   display: flex;
   flex-direction: column;
   gap: 20rpx;
-  padding: 32rpx;
+  padding: 28rpx 28rpx 64rpx;
   box-sizing: border-box;
+  min-height: 100vh;
+  background: #fff8f2;
 }
 
 .merchant-page__eyebrow {
-  font-size: 24rpx;
-  color: #8f959e;
+  font-size: 22rpx;
+  letter-spacing: 2rpx;
+  color: #ff5a1f;
+  font-weight: 700;
 }
 
 .merchant-page__title {
-  font-size: 42rpx;
-  font-weight: 600;
-  color: #1f2329;
+  font-size: 46rpx;
+  font-weight: 800;
+  color: #1f1712;
 }
 
 .merchant-page__desc {
   font-size: 26rpx;
-  color: #646a73;
-  line-height: 1.6;
+  color: #6e6259;
+  line-height: 1.55;
 }
 
 .merchant-page__back {
-  font-size: 28rpx;
-  color: #1677ff;
-  padding: 8rpx 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 84rpx;
+  margin-top: 12rpx;
+  border-radius: 24rpx;
+  background: #ffffff;
+  border: 1px solid #f1e6db;
+  color: #6e6259;
+  font-size: 27rpx;
+  font-weight: 600;
 }
 
+/* 商户端通用卡片、行、徽标与表单（暖橙 / 墨夜 / 暖米） */
 .merchant-card {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 28rpx;
-  border-radius: 16rpx;
-  background-color: #ffffff;
   display: flex;
   flex-direction: column;
-  gap: 14rpx;
+  gap: 16rpx;
+  padding: 30rpx;
+  border-radius: 36rpx;
+  background: #ffffff;
+  border: 1px solid #f1e6db;
+  box-shadow: 0 12rpx 40rpx rgba(40, 20, 8, 0.06);
+  box-sizing: border-box;
 }
 
 .merchant-card__title {
-  font-size: 30rpx;
-  font-weight: 600;
-  color: #1f2329;
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #1f1712;
 }
 
 .merchant-card__hint {
-  font-size: 24rpx;
-  color: #646a73;
-  line-height: 1.6;
+  font-size: 25rpx;
+  color: #6e6259;
+  line-height: 1.55;
+}
+
+.merchant-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14rpx;
+  align-items: center;
 }
 
 .merchant-row {
   display: flex;
   flex-direction: column;
-  gap: 8rpx;
-  padding: 16rpx 0;
-  border-bottom: 1px solid #f2f3f5;
+  gap: 10rpx;
+  padding: 24rpx;
+  border-radius: 28rpx;
+  background: #fffaf5;
+  border: 1px solid #f6efe8;
+  box-sizing: border-box;
 }
 
 .merchant-row__title {
-  font-size: 28rpx;
-  font-weight: 500;
-  color: #1f2329;
+  font-size: 29rpx;
+  font-weight: 700;
+  color: #1f1712;
 }
 
 .merchant-row__desc {
-  font-size: 24rpx;
-  color: #646a73;
-  line-height: 1.5;
+  font-size: 25rpx;
+  color: #6e6259;
+  line-height: 1.55;
+  word-break: break-word;
 }
 
-.merchant-actions {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 12rpx;
+.merchant-badge {
+  display: inline-flex;
   align-items: center;
+  align-self: flex-start;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 700;
+  color: #b45309;
+  background: #fff4e0;
+}
+
+.merchant-badge--success {
+  color: #0f8a56;
+  background: #e7f6ee;
+}
+
+.merchant-badge--warn {
+  color: #b45309;
+  background: #fff4e0;
+}
+
+.merchant-status {
+  font-size: 25rpx;
+  color: #a09489;
+  line-height: 1.55;
 }
 
 .merchant-field {
   display: flex;
   flex-direction: column;
-  gap: 8rpx;
+  gap: 10rpx;
 }
 
 .merchant-field__label {
-  font-size: 24rpx;
-  color: #4e5969;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #6e6259;
 }
 
 .merchant-input {
-  box-sizing: border-box;
   width: 100%;
-  min-height: 64rpx;
-  padding: 12rpx 16rpx;
-  border: 1px solid #dee0e3;
-  border-radius: 10rpx;
-  background-color: #ffffff;
-  font-size: 26rpx;
-  color: #1f2329;
+  min-height: 88rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 24rpx;
+  border: 2rpx solid #f1e6db;
+  background: #fffaf5;
+  color: #1f1712;
+  font-size: 28rpx;
+  box-sizing: border-box;
 }
 
-.merchant-badge {
-  display: inline-block;
-  padding: 4rpx 12rpx;
-  border-radius: 999rpx;
-  background-color: #e8f3ff;
-  color: #1677ff;
-  font-size: 22rpx;
+/* 商户订单页的支付待接单引导与核销入口 */
+.orders__item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14rpx;
+  flex-wrap: wrap;
+}
+
+.orders__item-link,
+.orders__guidance-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 72rpx;
+  padding: 12rpx 22rpx;
+  border-radius: 22rpx;
+  background: #fff0e8;
+  color: #ff5a1f;
+  font-size: 26rpx;
+  font-weight: 700;
+}
+
+.orders__guidance-link {
   align-self: flex-start;
 }
 
-.merchant-badge--warn {
-  background-color: #fff2e8;
-  color: #d4380d;
+/* 商户核销页的待接单引导与扫码入口 */
+.redeem-paid-guidance {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+  padding: 22rpx;
+  border-radius: 26rpx;
+  background: #fff4e0;
+  border: 1px dashed #ffd08a;
 }
 
-.merchant-badge--success {
-  background-color: #e8ffea;
-  color: #1a7f37;
+.redeem-paid-guidance__text {
+  font-size: 25rpx;
+  color: #b45309;
+  line-height: 1.55;
 }
 
-.merchant-status {
-  font-size: 26rpx;
-  color: #646a73;
+.redeem-paid-guidance__link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 76rpx;
+  padding: 14rpx 24rpx;
+  border-radius: 24rpx;
+  background: #ff5a1f;
+  color: #ffffff;
+  font-size: 27rpx;
+  font-weight: 700;
+}
+
+.redeem-paid-guidance__link--standalone {
+  align-self: flex-start;
+}
+
+.redeem-scan-card {
+  background: linear-gradient(160deg, #ffffff 0%, #fff4ec 100%);
+  border-color: #ffd9c2;
 }

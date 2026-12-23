@@ -5,6 +5,7 @@ import AppButton from '../../../components/AppButton';
 import CustomerErrorNotice from '../../../components/CustomerErrorNotice';
 import Notice from '../../../components/Notice';
 import RuleSnapshotCard from '../../../components/RuleSnapshotCard';
+import RedeemCodeCard from '../../../components/RedeemCodeCard';
 import {
   buildCreateBookingBody,
   calculateBookingTotals,
@@ -28,6 +29,7 @@ import {
   fetchMerchantSessions,
   fetchMerchantToday,
   fetchPublicSession,
+  fetchRedeemToken,
   mockConfirmPayment,
   reportShareEvent,
   waitForPaymentStatus,
@@ -36,6 +38,7 @@ import {
   type MerchantPublic,
   type MerchantTodayResponse,
   type Payment,
+  type RedeemTokenResponse,
   type TimeSlot,
 } from '../../../services/customer';
 import { safeNavigate } from '../../../services/navigation';
@@ -104,9 +107,34 @@ export default function CustomerBooking() {
   const [payError, setPayError] = useState<CustomerErrorDisplay | null>(null);
   const [payHint, setPayHint] = useState<string | null>(null);
   const [createdSnapshot, setCreatedSnapshot] = useState<RuleSnapshotLike | null>(null);
+  const [redeemToken, setRedeemToken] = useState<RedeemTokenResponse | null>(null);
+  const [redeemLoading, setRedeemLoading] = useState(false);
+  const [redeemError, setRedeemError] = useState<CustomerErrorDisplay | null>(null);
+  const redeemSeqRef = useRef(0);
 
   const resetSubmitKey = useCallback(() => {
     submitKeyRef.current = null;
+  }, []);
+
+  const loadRedeemToken = useCallback(async (bookingId: string) => {
+    const seq = ++redeemSeqRef.current;
+    setRedeemLoading(true);
+    setRedeemError(null);
+    try {
+      const token = await fetchRedeemToken(bookingId);
+      if (redeemSeqRef.current !== seq) return;
+      setRedeemToken(token);
+    } catch (caught) {
+      if (redeemSeqRef.current !== seq) return;
+      const display = describeCustomerError(caught);
+      if (display.code === 'GONE' || display.status === 410) {
+        setRedeemError(syntheticError('ALREADY_REDEEMED', '该订单已核销，请勿重复核销'));
+      } else {
+        setRedeemError(display);
+      }
+    } finally {
+      if (redeemSeqRef.current === seq) setRedeemLoading(false);
+    }
   }, []);
 
   const loadSessionDetail = useCallback(
@@ -359,6 +387,15 @@ export default function CustomerBooking() {
     }
   };
 
+  const successStatus = created ? (paymentStatus === 'paid' ? 'paid' : created.status) : null;
+
+  useEffect(() => {
+    if (step !== 'success' || !created) return;
+    if (successStatus !== 'paid' && successStatus !== 'confirmed') return;
+    // 服务端确认支付成功后立即提供核销码（paid 待接单亦可出示）
+    void loadRedeemToken(created.id);
+  }, [step, created, successStatus, loadRedeemToken]);
+
   const applyPaymentResult = useCallback((latest: Payment) => {
     setPaymentStatus(latest.status);
     if (latest.status === 'paid') {
@@ -476,29 +513,75 @@ export default function CustomerBooking() {
   }
 
   if (step === 'success' && created) {
-    const finalStatus = paymentStatus === 'paid' ? 'paid' : created.status;
+    const finalStatus = successStatus ?? created.status;
+    const showQr = finalStatus === 'paid' || finalStatus === 'confirmed';
     return (
-      <View className="booking" data-testid="booking-page">
-        <View className="booking__card" data-testid="booking-success">
+      <View className="booking booking--success" data-testid="booking-page">
+        <View className="booking__success-hero" data-testid="booking-success">
+          <View className="booking__success-badge">✓</View>
           <Text className="booking__success-title">预订成功</Text>
-          <Text className="booking__meta" data-testid="booking-success-no">
+          <Text className="booking__success-subtitle">支付成功，已为你留座！</Text>
+          <Text className="booking__success-desc">订金已支付，到店向商家出示下方核销码即可</Text>
+          <Text className="booking__meta booking__success-no" data-testid="booking-success-no">
             订单号：{created.booking_no}
           </Text>
           <Text className="booking__meta">
-            订单状态：{finalStatus === 'paid' ? '已支付（待商户确认）' : finalStatus === 'confirmed' ? '已确认' : finalStatus}
+            订单状态：{finalStatus === 'paid' ? '已支付（待商户接单）' : finalStatus === 'confirmed' ? '已确认 · 待到店' : finalStatus}
           </Text>
-          {finalStatus === 'paid' ? (
-            <Text className="booking__hint" data-testid="booking-paid-hint">
-              订金已支付，等待商户确认后可在订单详情生成核销码。
-            </Text>
-          ) : null}
-          {finalStatus === 'confirmed' ? (
-            <Text className="booking__hint">商户已确认，可前往订单详情查看核销码。</Text>
-          ) : null}
-          <View className="booking__actions">
-            <AppButton label="查看订单详情" testId="view-order-detail" onClick={goOrderDetail} />
-            <AppButton label="返回商户主页" variant="secondary" testId="booking-back-home" onClick={backToMerchantHome} />
+        </View>
+
+        {showQr ? (
+          <RedeemCodeCard
+            token={redeemToken}
+            loading={redeemLoading}
+            error={redeemError}
+            onRefresh={() => void loadRedeemToken(created.id)}
+            testId="booking-redeem-code"
+            qrTestId="booking-redeem-qr"
+            countdownTestId="booking-redeem-countdown"
+            refreshTestId="booking-redeem-refresh"
+            loadingTestId="booking-redeem-loading"
+            statusLabel={finalStatus === 'paid' ? '已支付 · 待接单' : '已确认 · 待到店'}
+          />
+        ) : null}
+
+        {finalStatus === 'paid' ? (
+          <Notice
+            variant="info"
+            message="订金已支付。订单待商户接单，核销码已可出示；到店后由店员核对订单并确认核销，不会自动核销。"
+            testId="booking-paid-hint"
+          />
+        ) : null}
+        {finalStatus === 'confirmed' ? (
+          <Notice
+            variant="success"
+            message="商户已确认，核销码已可出示；到店后向店员出示核销码，由店员核对并确认核销。"
+            testId="booking-confirmed-hint"
+          />
+        ) : null}
+
+        <View className="booking__success-info">
+          <View className="booking__row">
+            <Text className="booking__meta">已付预订订金</Text>
+            <Text className="booking__amount">{formatYuan(created.deposit_amount_fen ?? 0)}</Text>
           </View>
+          <View className="booking__row">
+            <Text className="booking__meta">菜品合计</Text>
+            <Text className="booking__meta">{formatYuan(created.items_amount_fen ?? 0)}</Text>
+          </View>
+          <View className="booking__row">
+            <Text className="booking__meta">到店另付余款</Text>
+            <Text className="booking__meta">{formatYuan(created.payable_amount_fen ?? 0)}</Text>
+          </View>
+          <Notice
+            variant="warning"
+            message={`已付金额为预订订金，不是全餐费。菜品合计 ${formatYuan(created.items_amount_fen ?? 0)}，到店另付余款 ${formatYuan(created.payable_amount_fen ?? 0)}。`}
+          />
+        </View>
+
+        <View className="booking__actions booking__actions--success">
+          <AppButton label="查看订单详情" testId="view-order-detail" onClick={goOrderDetail} />
+          <AppButton label="返回首页" variant="secondary" testId="booking-back-home" onClick={backToMerchantHome} />
         </View>
         <RuleSnapshotCard snapshot={createdSnapshot} testId="booking-order-rule-snapshot" />
       </View>
@@ -555,7 +638,7 @@ export default function CustomerBooking() {
               onClick={() => void handleRefreshPayment()}
             />
           </View>
-          <Text className="booking__hint">若订单超时未支付将自动关闭；支付成功后需等待商户确认。</Text>
+          <Text className="booking__hint">若订单超时未支付将自动关闭；支付成功后订单立即生成核销码，待商户接单期间也可到店出示。</Text>
         </View>
         <RuleSnapshotCard snapshot={createdSnapshot} testId="booking-order-rule-snapshot" />
       </View>

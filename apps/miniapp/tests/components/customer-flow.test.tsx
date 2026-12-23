@@ -13,10 +13,11 @@ import {
   MOCK_SESSION,
   customerMockState,
 } from '../mocks/customer-service';
-import { seedAccount, seedSession } from '../mocks/backend';
+import { seedAccount, seedPasswordAccount, seedSession } from '../mocks/backend';
 import { navigateTo, setClipboardData, setRouterParams } from '../mocks/taro';
 import * as customerService from '../../src/services/customer';
-import { renderWithAuth } from './helpers';
+import type { MerchantTodayResponse } from '../../src/services/customer';
+import { clickLogin, fillPasswordForm, renderWithAuth } from './helpers';
 
 function signInCustomer(): void {
   const account = seedAccount({ nickname: '测试顾客', roles: ['customer'] });
@@ -80,6 +81,114 @@ describe('商户专属主页（T12 组件）', () => {
     expect(await screen.findByTestId('share-card-invalid')).toBeTruthy();
     expect(screen.queryByTestId('merchant-card')).toBeNull();
     expect(customerService.fetchMerchantToday).not.toHaveBeenCalled();
+  });
+
+  it('商户上下文未登录：旧门户/角色申请/健康检查卡片均不渲染，账户与登录入口整合进商户主页', async () => {
+    setRouterParams({ merchant_id: 'm_test_1' });
+    renderWithAuth(<CustomerHome />);
+
+    expect(await screen.findByTestId('merchant-card')).toBeTruthy();
+    expect(screen.getByTestId('merchant-account')).toBeTruthy();
+    expect(screen.getByTestId('merchant-login-guidance')).toBeTruthy();
+    expect(screen.getByTestId('merchant-login-entry')).toBeTruthy();
+    expect(screen.getByTestId('merchant-workbench-login').getAttribute('href')).toBe(
+      '/pages/merchant/login/index',
+    );
+    expect(screen.queryByTestId('home-guest')).toBeNull();
+    expect(screen.queryByTestId('login-entry')).toBeNull();
+    expect(screen.queryByTestId('home-member')).toBeNull();
+    expect(screen.queryByTestId('home-customer-nav')).toBeNull();
+    expect(screen.queryByTestId('home-merchant-section')).toBeNull();
+    expect(screen.queryByTestId('home-merchant-apply')).toBeNull();
+    expect(screen.queryByTestId('home-auth-checking')).toBeNull();
+    expect(screen.queryByTestId('home-auth-error')).toBeNull();
+    expect(screen.getByTestId('customer-home').textContent).not.toContain('服务连通性');
+  });
+
+  it('today 延迟返回时账户卡保持单一挂载：已填写的登录表单不丢失，today 返回后可直接提交登录（I74-186 D6）', async () => {
+    const username = 'TEST_delayed_login';
+    const password = 'TEST_Delayed#Passw0rd';
+    seedPasswordAccount(username, password, { nickname: '延迟登录顾客', roles: ['customer'] });
+    let resolveToday: (value: MerchantTodayResponse) => void = () => undefined;
+    const pendingToday = new Promise<MerchantTodayResponse>((resolve) => {
+      resolveToday = resolve;
+    });
+    vi.mocked(customerService.fetchMerchantToday).mockImplementationOnce(() => pendingToday);
+    setRouterParams({ merchant_id: 'm_test_1', login: '1' });
+    renderWithAuth(<CustomerHome />);
+
+    expect(await screen.findByTestId('merchant-home-loading')).toBeTruthy();
+    await waitFor(() => {
+      expect(customerService.fetchMerchantToday).toHaveBeenCalledWith('m_test_1');
+    });
+    expect(await screen.findByTestId('login-panel')).toBeTruthy();
+    const accountCard = screen.getByTestId('merchant-account');
+    fillPasswordForm(username, password);
+    const usernameInput = screen.getByLabelText('账号') as HTMLInputElement;
+    expect(usernameInput.value).toBe(username);
+    expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe(password);
+
+    resolveToday(customerMockState.today as unknown as MerchantTodayResponse);
+    expect(await screen.findByTestId('merchant-card')).toBeTruthy();
+    // 同一 DOM 节点且输入值保留：today 返回引发重渲染但未重挂载账户卡/登录面板
+    expect(screen.getByTestId('merchant-account')).toBe(accountCard);
+    expect(screen.getByLabelText('账号')).toBe(usernameInput);
+    expect(usernameInput.value).toBe(username);
+    expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe(password);
+
+    clickLogin();
+    expect(await screen.findByTestId('merchant-account-links')).toBeTruthy();
+    expect(screen.queryByTestId('merchant-login-panel')).toBeNull();
+    expect(screen.queryByTestId('merchant-login-guidance')).toBeNull();
+    expect(screen.getByTestId('merchant-card')).toBeTruthy();
+  });
+
+  it('商户上下文已登录：账户卡整合订单/共创/个人中心入口，无商户角色不展示工作台入口与申请提示', async () => {
+    signInCustomer();
+    setRouterParams({ merchant_id: 'm_test_1' });
+    renderWithAuth(<CustomerHome />);
+
+    expect(await screen.findByTestId('merchant-account')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId('merchant-account-bookings').getAttribute('href')).toBe(
+        '/pages/customer/bookings/index',
+      );
+      expect(screen.getByTestId('merchant-account-profile').getAttribute('href')).toBe(
+        '/pages/customer/profile/index',
+      );
+    });
+    expect(screen.getByTestId('merchant-account-ideas')).toBeTruthy();
+    expect(screen.queryByTestId('merchant-account-workbench')).toBeNull();
+    expect(screen.queryByTestId('home-merchant-section')).toBeNull();
+    expect(screen.queryByTestId('home-customer-nav')).toBeNull();
+    expect(screen.queryByTestId('home-member')).toBeNull();
+    expect(screen.queryByTestId('home-merchant-apply')).toBeNull();
+    expect(screen.getByTestId('customer-home').textContent).not.toContain('服务连通性');
+    expect(screen.getByTestId('customer-home').textContent).not.toContain('申请入驻');
+  });
+
+  it('商户上下文已登录且具备商户角色：账户卡提供工作台入口，保留商户主页与预约/共创能力', async () => {
+    const account = seedAccount({
+      nickname: '测试商户老板',
+      roles: ['customer', 'merchant_owner'],
+      merchant_context: { merchant_id: 'm_test_1', merchant_name: 'TEST_夜宵小馆', role: 'merchant_owner' },
+    });
+    seedSession(account);
+    setRouterParams({ merchant_id: 'm_test_1' });
+    renderWithAuth(<CustomerHome />);
+
+    expect(await screen.findByTestId('merchant-card')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId('merchant-account-workbench').getAttribute('href')).toBe(
+        '/pages/merchant/dashboard/index',
+      );
+    });
+    expect(screen.getByTestId('merchant-account-bookings')).toBeTruthy();
+    expect(screen.getByTestId('merchant-account-ideas')).toBeTruthy();
+    expect(screen.getByTestId('merchant-account-profile')).toBeTruthy();
+    expect(screen.queryByTestId('merchant-login-guidance')).toBeNull();
+    expect(screen.queryByTestId('home-merchant-section')).toBeNull();
+    expect(screen.queryByTestId('home-customer-nav')).toBeNull();
   });
 
   it('已登录：关注/取消关注、生成分享链接并上报分享事件、进入预约页与共创页', async () => {
@@ -231,7 +340,14 @@ describe('预约与规则确认（T12 组件）', () => {
     expect(await screen.findByTestId('booking-success')).toBeTruthy();
     expect(customerService.mockConfirmPayment).toHaveBeenCalledWith('pay_test_1');
     expect(screen.getByText('预订成功')).toBeTruthy();
-    expect(screen.getByTestId('booking-paid-hint').textContent).toContain('等待商户确认');
+    expect(screen.getByTestId('booking-paid-hint').textContent).toContain('核销码');
+    // 支付成功立即提供核销码（paid 待接单亦可出示，绝不伪造二维码）
+    expect(await screen.findByTestId('booking-redeem-code')).toBeTruthy();
+    expect(customerService.fetchRedeemToken).toHaveBeenCalledWith('b_test_1');
+    const qr = screen.getByTestId('booking-redeem-qr');
+    expect(qr.getAttribute('data-qr-value')).toContain('dfredeem://rdm_test_token_123');
+    expect(screen.getByTestId('booking-redeem-qr-image')).toBeTruthy();
+    expect(screen.getByTestId('booking-redeem-countdown')).toBeTruthy();
     // 成功页仍展示订单 rule_snapshot
     expect(screen.getByTestId('booking-order-rule-snapshot').textContent).toContain(
       MOCK_RULE_SNAPSHOT.refund_policy_text,
@@ -417,8 +533,11 @@ describe('订单列表与详情（T12 组件）', () => {
 
     fireEvent.click(screen.getByTestId('redeem-code-button'));
     expect(await screen.findByTestId('redeem-code')).toBeTruthy();
-    expect(screen.getByTestId('redeem-token').textContent).toBe('rdm_test_token_123');
-    expect(screen.getByTestId('redeem-qr-payload').textContent).toContain('dfredeem://rdm_test_token_123');
+    expect(screen.getByTestId('redeem-qr').getAttribute('data-qr-value')).toContain('dfredeem://rdm_test_token_123');
+    expect(screen.queryByTestId('redeem-token')).toBeNull();
+    expect(screen.queryByTestId('redeem-qr-payload')).toBeNull();
+    expect(screen.getByTestId('redeem-code').textContent).not.toContain('rdm_test_token_123');
+    expect(screen.getByTestId('redeem-code-backup-hint').textContent).toContain('订单号');
     expect(customerService.fetchRedeemToken).toHaveBeenCalledWith('b_test_1');
   });
 
@@ -577,13 +696,32 @@ describe('订单列表与详情（T12 组件）', () => {
     expect(screen.getByTestId('booking-action-success').textContent).toContain('17.60 元');
   });
 
-  it('已支付待确认提示；仅已确认可生成核销码', async () => {
+  it('已支付待接单提示与取消入口；paid 亦可立即出示核销码', async () => {
     renderDetail();
     customerMockState.bookingDetail.booking = { ...MOCK_BOOKING, status: 'paid' };
     renderWithAuth(<CustomerBookings />);
-    expect(await screen.findByTestId('paid-wait-confirm-hint')).toBeTruthy();
-    expect(screen.queryByTestId('redeem-code-button')).toBeNull();
+    const hint = await screen.findByTestId('paid-wait-confirm-hint');
+    expect(hint.textContent).toContain('待商户接单');
+    expect(hint.textContent).toContain('核销码');
     expect(screen.getByTestId('open-cancel-panel')).toBeTruthy();
+    const button = screen.getByTestId('redeem-code-button');
+    expect(button.textContent).toContain('出示核销码');
+
+    fireEvent.click(button);
+    expect(await screen.findByTestId('redeem-code')).toBeTruthy();
+    expect(customerService.fetchRedeemToken).toHaveBeenCalledWith('b_test_1');
+    expect(screen.getByTestId('redeem-qr').getAttribute('data-qr-value')).toContain('dfredeem://rdm_test_token_123');
+    expect(screen.queryByTestId('redeem-token')).toBeNull();
+    expect(screen.queryByTestId('redeem-qr-payload')).toBeNull();
+    expect(screen.getByTestId('redeem-code').textContent).not.toContain('rdm_test_token_123');
+    expect(screen.getByTestId('redeem-code-backup-hint').textContent).toContain('订单号');
+
+    fireEvent.click(screen.getByTestId('open-fullscreen-redeem'));
+    expect(await screen.findByTestId('redeem-fullscreen')).toBeTruthy();
+    expect(screen.getByTestId('fullscreen-redeem-qr')).toBeTruthy();
+    expect(screen.getByTestId('fullscreen-order-no').textContent).toBe('BK202612220001');
+    fireEvent.click(screen.getByTestId('close-fullscreen-redeem'));
+    await waitFor(() => expect(screen.queryByTestId('redeem-fullscreen')).toBeNull());
   });
 
   it('已核销订单展示核销信息与评价入口，不展示取消按钮', async () => {

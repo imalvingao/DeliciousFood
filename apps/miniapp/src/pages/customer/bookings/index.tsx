@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, Input } from '@tarojs/components';
-import { useRouter } from '@tarojs/taro';
+import Taro, { useRouter } from '@tarojs/taro';
 import AppButton from '../../../components/AppButton';
 import CustomerErrorNotice from '../../../components/CustomerErrorNotice';
 import Notice from '../../../components/Notice';
 import RuleSnapshotCard from '../../../components/RuleSnapshotCard';
+import RedeemCodeCard from '../../../components/RedeemCodeCard';
+import QrCode from '../../../components/QrCode';
 import {
   bookingStatusLabel,
   canCustomerCancel,
@@ -73,6 +75,8 @@ export default function CustomerBookings() {
   const [actionInfo, setActionInfo] = useState<string | null>(null);
 
   const [redeemToken, setRedeemToken] = useState<RedeemTokenResponse | null>(null);
+  const [showFullscreen, setShowFullscreen] = useState(false);
+  const [copyNotice, setCopyNotice] = useState<string | null>(null);
   const [showCancelPanel, setShowCancelPanel] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const refundKeyRef = useRef<string | null>(null);
@@ -133,6 +137,8 @@ export default function CustomerBookings() {
     setActionSuccess(null);
     setActionInfo(null);
     setShowCancelPanel(false);
+    setShowFullscreen(false);
+    setCopyNotice(null);
     refundKeyRef.current = null;
     void loadDetail(selectedBookingId);
   }, [selectedBookingId, loadDetail]);
@@ -261,6 +267,25 @@ export default function CustomerBookings() {
     safeNavigate(`/pages/customer/review/index?booking_id=${encodeURIComponent(booking.id)}`);
   };
 
+  const handleCopyOrderNo = () => {
+    if (!booking) return;
+    void Taro.setClipboardData({ data: booking.booking_no })
+      .then(() => setCopyNotice('订单号已复制'))
+      .catch(() => setCopyNotice('复制失败，请长按订单号手动复制'));
+  };
+
+  const refreshRedeemToken = async () => {
+    await handleRedeemToken();
+  };
+
+  const itemStatusClass = (status: string) => {
+    if (status === 'paid' || status === 'confirmed' || status === 'redeemed') return 'bookings__status-tag--green';
+    if (status === 'pending_payment') return 'bookings__status-tag--warning';
+    if (status === 'refund_pending') return 'bookings__status-tag--purple';
+    if (status === 'cancelled' || status === 'refunded') return 'bookings__status-tag--muted';
+    return '';
+  };
+
   const backToHome = () => {
     if (booking) {
       safeNavigate(`/${HOME_ROUTE_PATH}?merchant_id=${encodeURIComponent(booking.merchant_id)}&session_id=${encodeURIComponent(booking.session_id)}`);
@@ -311,31 +336,56 @@ export default function CustomerBookings() {
               <AppButton label="返回首页" variant="secondary" testId="bookings-back-home" onClick={backToHome} />
             </View>
           ) : null}
-          {list.map((item) => (
-            <View
-              key={item.id}
-              className="bookings__card bookings__item"
-              role="button"
-              aria-label={`查看订单 ${item.booking_no}`}
-              data-testid="booking-item"
-              onClick={() => setSelectedBookingId(item.id)}
-            >
-              <View className="bookings__row">
-                <Text className="bookings__booking-no">{item.booking_no}</Text>
-                <Text className="bookings__status-tag" data-testid="booking-item-status">
-                  {bookingStatusLabel(item.status)}
-                </Text>
+          {list.map((item) => {
+            const canShowQrHint =
+              (item.status === 'paid' || item.status === 'confirmed') && !item.redeemed_at;
+            return (
+              <View
+                key={item.id}
+                className="bookings__card bookings__item"
+                role="button"
+                aria-label={`查看订单 ${item.booking_no}`}
+                data-testid="booking-item"
+                onClick={() => setSelectedBookingId(item.id)}
+              >
+                <View className="bookings__item-head">
+                  <View className="bookings__merchant-tile">夜</View>
+                  <View className="bookings__item-head-main">
+                    <Text className="bookings__booking-no">{item.booking_no}</Text>
+                    <Text className="bookings__meta">下单时间：{formatDateTime(item.created_at)}</Text>
+                  </View>
+                  <Text
+                    className={`bookings__status-tag ${itemStatusClass(item.status)}`}
+                    data-testid="booking-item-status"
+                  >
+                    {bookingStatusLabel(item.status)}
+                  </Text>
+                </View>
+                <View className="bookings__item-amount-row">
+                  <Text className="bookings__meta">
+                    {item.party_size} 人 · 菜品总额 {formatYuan(item.items_amount_fen ?? 0)}
+                  </Text>
+                  <Text className="bookings__amount">已付订金 {formatYuan(item.deposit_amount_fen ?? 0)}</Text>
+                </View>
+                {canShowQrHint ? (
+                  <View className="bookings__qr-hint" data-testid="booking-item-redeem-hint">
+                    <Text className="bookings__qr-hint-icon">▦</Text>
+                    <Text className="bookings__qr-hint-text">
+                      到店出示核销码，给商家扫码即可 · 动态码每 10 分钟刷新
+                    </Text>
+                  </View>
+                ) : null}
+                {item.status === 'pending_payment' ? (
+                  <View className="bookings__pay-hint">
+                    <Text className="bookings__pay-hint-text">请在支付截止前完成支付，超时订单将自动取消并释放席位。</Text>
+                  </View>
+                ) : null}
+                <View className="bookings__item-actions">
+                  <Text className="bookings__item-action-link">查看详情</Text>
+                </View>
               </View>
-              <Text className="bookings__meta">下单时间：{formatDateTime(item.created_at)}</Text>
-              <Text className="bookings__meta">用餐人数：{item.party_size} 人</Text>
-              <View className="bookings__row">
-                <Text className="bookings__meta">
-                  菜品总额：{formatYuan(item.items_amount_fen ?? 0)}
-                </Text>
-                <Text className="bookings__amount">本次订金：{formatYuan(item.deposit_amount_fen ?? 0)}</Text>
-              </View>
-            </View>
-          ))}
+            );
+          })}
         </>
       ) : null}
 
@@ -463,9 +513,14 @@ export default function CustomerBookings() {
                 {booking.status === 'paid' ? (
                   <Notice
                     variant="info"
-                    message="已支付订金，等待商户确认；确认后可生成核销码。"
+                    message="已支付订金，订单待商户接单；已可出示核销码，到店由店员核对订单并确认核销（不会自动核销）。"
                     testId="paid-wait-confirm-hint"
                   />
+                ) : null}
+                {booking.status === 'confirmed' ? (
+                  <Text className="bookings__redeem-tip" data-testid="redeem-detail-hint">
+                    请于开席前到店，向店员出示下方核销码，由店员核对并确认核销。
+                  </Text>
                 ) : null}
                 {booking.status === 'pending_payment' && booking.expires_at ? (
                   <Notice
@@ -492,7 +547,7 @@ export default function CustomerBookings() {
                   />
                   {canGenerateRedeemCode(booking.status, Boolean(redemption)) ? (
                     <AppButton
-                      label={actionBusy ? '生成中…' : '生成核销码'}
+                      label={actionBusy ? '获取中…' : '出示核销码'}
                       testId="redeem-code-button"
                       disabled={actionBusy}
                       onClick={() => void handleRedeemToken()}
@@ -513,20 +568,19 @@ export default function CustomerBookings() {
                 </View>
 
                 {redeemToken ? (
-                  <View className="bookings__redeem" data-testid="redeem-code">
-                    <Text className="bookings__section-title">核销凭证</Text>
-                    <Text className="bookings__meta">核销码：</Text>
-                    <Text className="bookings__redeem-code" data-testid="redeem-token">
-                      {redeemToken.redeem_token}
-                    </Text>
-                    <Text className="bookings__meta" data-testid="redeem-qr-payload">
-                      二维码内容：{redeemToken.qr_payload}
-                    </Text>
-                    <Text className="bookings__meta">
-                      有效期至：{formatDateTime(redeemToken.expires_at)}
-                    </Text>
-                    <Text className="bookings__hint">请到店出示核销码，由商户扫码/输码核销。</Text>
-                  </View>
+                  <>
+                    <RedeemCodeCard
+                      token={redeemToken}
+                      loading={actionBusy}
+                      onRefresh={() => void refreshRedeemToken()}
+                      statusLabel={booking.status === 'paid' ? '已支付 · 待接单' : '已确认 · 待到店'}
+                    />
+                    <AppButton
+                      label="全屏出示核销码"
+                      testId="open-fullscreen-redeem"
+                      onClick={() => setShowFullscreen(true)}
+                    />
+                  </>
                 ) : null}
 
                 {showCancelPanel && canCustomerCancel(booking.status) ? (
@@ -629,6 +683,51 @@ export default function CustomerBookings() {
             </>
           ) : null}
         </>
+      ) : null}
+
+      {showFullscreen && redeemToken && booking ? (
+        <View className="redeem-fullscreen" data-testid="redeem-fullscreen">
+          <View className="redeem-fullscreen__top">
+            <View
+              className="redeem-fullscreen__close"
+              role="button"
+              aria-label="关闭全屏核销码"
+              data-testid="close-fullscreen-redeem"
+              onClick={() => setShowFullscreen(false)}
+            >
+              <Text>×</Text>
+            </View>
+            <Text className="redeem-fullscreen__title">出示核销码</Text>
+            <View className="redeem-fullscreen__close" />
+          </View>
+          <Text className="redeem-fullscreen__merchant">{sessionInfo?.title || `订单 ${booking.booking_no}`}</Text>
+          <Text className="redeem-fullscreen__meta">
+            {booking.party_size} 人 · 订金已付 {formatYuan(booking.deposit_amount_fen ?? 0)}
+          </Text>
+          <View className="redeem-fullscreen__card">
+            <QrCode value={redeemToken.qr_payload} size={260} testId="fullscreen-redeem-qr" />
+          </View>
+          <Text className="redeem-fullscreen__tip">请调高屏幕亮度，将二维码对准店员的扫码设备</Text>
+          <View className="redeem-fullscreen__order">
+            <Text className="redeem-fullscreen__order-label">无法扫码？向店员提供订单号</Text>
+            <Text className="redeem-fullscreen__order-no" data-testid="fullscreen-order-no">
+              {booking.booking_no}
+            </Text>
+            <AppButton label="复制订单号" variant="secondary" testId="copy-order-no" onClick={handleCopyOrderNo} />
+            {copyNotice ? <Text className="redeem-fullscreen__copy">{copyNotice}</Text> : null}
+          </View>
+          <Text className="redeem-fullscreen__safety">
+            核销码 10 分钟内有效，请勿截图或转发给他人；过期后点击下方按钮刷新。
+          </Text>
+          <View className="redeem-fullscreen__bottom">
+            <AppButton
+              label={actionBusy ? '刷新中…' : '刷新核销码'}
+              testId="fullscreen-redeem-refresh"
+              disabled={actionBusy}
+              onClick={() => void refreshRedeemToken()}
+            />
+          </View>
+        </View>
       ) : null}
     </View>
   );

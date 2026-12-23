@@ -235,13 +235,82 @@ export function validateSessionDraft(input: {
 export const REDEEM_CODE_MAX_LENGTH = 2048;
 
 /** 核销输入识别：含单个点号且非空视为核销凭证（redeem_token），否则按订单号提交。 */
-export function buildRedeemRequest(input: string): { booking_no?: string; redeem_token?: string } {
+export function buildRedeemRequest(
+  input: string,
+  options?: { confirmOrder?: boolean },
+): { booking_no?: string; redeem_token?: string; confirm_order?: boolean } {
   const value = input.trim();
   const dotCount = value.split('.').length - 1;
-  if (dotCount === 1) {
-    return { redeem_token: value };
+  const base = dotCount === 1 ? { redeem_token: value } : { booking_no: value };
+  if (options?.confirmOrder === true) {
+    return { ...base, confirm_order: true };
   }
-  return { booking_no: value };
+  return base;
+}
+
+/**
+ * 解析扫码结果中的核销凭证/订单号：
+ * - 支持服务端 HTTPS 落地页 `.../pages/merchant/redeem-confirm/index?code=xxx`；
+ * - 支持历史占位协议 `dfredeem://xxx`；
+ * - 支持直接扫描到裸核销码或订单号（扫码枪/手工贴码场景）。
+ * 不合法或空内容返回空字符串，由页面给出明确错误提示。
+ */
+export function extractRedeemCodeFromScan(raw: string): string {
+  const value = (raw ?? '').trim();
+  if (!value) {
+    return '';
+  }
+  if (value.startsWith('dfredeem://')) {
+    return value.slice('dfredeem://'.length).trim();
+  }
+  if (/^https?:\/\//i.test(value) || value.startsWith('/pages/')) {
+    const queryIndex = value.indexOf('?');
+    if (queryIndex < 0) {
+      return '';
+    }
+    const pathAndQuery = value.slice(queryIndex);
+    const pathPart = /^https?:\/\//i.test(value)
+      ? value.replace(/^https?:\/\//i, '').split('?')[0].split('#')[0].replace(/^[^/]*/, '')
+      : value.split('?')[0].split('#')[0];
+    if (!pathPart.startsWith('/pages/merchant/redeem-confirm/index')) {
+      return '';
+    }
+    const query = pathAndQuery.slice(1).split('#')[0];
+    for (const part of query.split('&')) {
+      const eq = part.indexOf('=');
+      const key = eq >= 0 ? part.slice(0, eq) : part;
+      if (key !== 'code') continue;
+      const rawVal = eq >= 0 ? part.slice(eq + 1) : '';
+      try {
+        return decodeURIComponent(rawVal).trim();
+      } catch {
+        return '';
+      }
+    }
+    return '';
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) {
+    return '';
+  }
+  return value;
+}
+
+/** 待接单订单的扫码确认页动作提示（探索阶段不自动接单）。 */
+export function isPaidAwaitingConfirm(lookup: {
+  booking?: { status?: string | null } | null;
+  can_redeem?: boolean | null;
+  requires_order_confirm?: boolean | null;
+}): boolean {
+  const status = lookup.booking?.status;
+  return Boolean(lookup.requires_order_confirm) || (status === 'paid' && !lookup.can_redeem);
+}
+
+/** 商户订单状态补充标签：paid 明确展示为待接单，其余沿用状态中文。 */
+export function merchantBookingStatusLabel(status?: string | null): string {
+  if (status === 'paid') {
+    return '已支付·待接单';
+  }
+  return statusLabel(BOOKING_STATUS_LABELS, status ?? undefined);
 }
 
 /** 看板指标展示：unit=fen 转元；unit=ratio 转百分比；空值/NaN 统一显示 —。 */

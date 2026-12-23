@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, request as playwrightRequest, test, type APIRequestContext, type APIResponse, type Locator, type Page } from '@playwright/test';
+import { loadE2eAuthTokens, applyAuthSession } from './auth-tokens';
 
 /**
  * T12 顾客端全流程 Playwright E2E（H5 构建产物 + 真实 Go API + MySQL 隔离测试库）。
@@ -58,14 +59,8 @@ const MAIN_MISSED_TEXT = 'TEST_开席后未到店（爽约）的，订金不予�
 const CHANGE_REFUND_TEXT = 'TEST_变更场规则：开席前通知取消全额退还订金。';
 const CHANGE_MISSED_TEXT = 'TEST_变更场规则：爽约订金不予退还。';
 
-const MERCHANT_USERNAME = process.env.T12_MERCHANT_USERNAME ?? 'TEST_merchant_owner';
-const MERCHANT_PASSWORD = process.env.T12_MERCHANT_PASSWORD ?? 'TEST_Merchant#Passw0rd';
 const CUSTOMER_USERNAME = process.env.T12_CUSTOMER_USERNAME ?? 'TEST_customer';
 const CUSTOMER_PASSWORD = process.env.T12_CUSTOMER_PASSWORD ?? 'TEST_Customer#Passw0rd';
-
-interface LoginPayload {
-  access_token: string;
-}
 
 interface BookingPayload {
   id: string;
@@ -104,15 +99,6 @@ async function expectOk<T>(response: APIResponse, label: string): Promise<T> {
     throw new Error(`${label} 失败（HTTP ${response.status()}）：${text}`);
   }
   return JSON.parse(text) as T;
-}
-
-async function apiLogin(username: string, password: string): Promise<string> {
-  const response = await apiCtx.post('/v1/auth/login', {
-    data: { provider: 'password', username, password },
-  });
-  const payload = await expectOk<LoginPayload>(response, `登录 ${username}`);
-  expect(payload.access_token).toBeTruthy();
-  return payload.access_token;
 }
 
 async function createPaidBookingApi(
@@ -214,13 +200,19 @@ function tid(page: Page, testId: string): Locator {
   return tidAll(page, testId).last();
 }
 
-async function loginCustomerViaUi(page: Page): Promise<void> {
-  await page.goto('/pages/customer/home/index?login=1');
-  await expect(tid(page, 'login-panel')).toBeVisible();
-  await tid(page, 'login-username').fill(CUSTOMER_USERNAME);
-  await tid(page, 'login-password').fill(CUSTOMER_PASSWORD);
-  await tid(page, 'login-submit').click();
-  await expect(tid(page, 'home-member')).toBeVisible();
+async function applyCustomerSession(page: Page): Promise<void> {
+  await applyAuthSession(page, customerToken);
+}
+
+function tokenFromQrPayload(payload: string): string {
+  if (payload.startsWith('dfredeem://')) {
+    return payload.slice('dfredeem://'.length).split(/[/?#]/)[0] ?? '';
+  }
+  try {
+    return new URL(payload).searchParams.get('code') ?? '';
+  } catch {
+    return '';
+  }
 }
 
 async function openBookingPage(page: Page, params: Record<string, string>): Promise<void> {
@@ -252,8 +244,11 @@ async function selectSlotAndDish(
 
 test.beforeAll(async () => {
   apiCtx = await playwrightRequest.newContext({ baseURL: API_BASE });
-  merchantToken = await apiLogin(MERCHANT_USERNAME, MERCHANT_PASSWORD);
-  customerToken = await apiLogin(CUSTOMER_USERNAME, CUSTOMER_PASSWORD);
+  const cachedAuth = loadE2eAuthTokens();
+  merchantToken = cachedAuth.merchant_owner;
+  customerToken = cachedAuth.customer;
+  expect(merchantToken).toBeTruthy();
+  expect(customerToken).toBeTruthy();
 
   for (const sessionId of [MAIN_SESSION_ID, CHANGE_SESSION_ID]) {
     const cardResponse = await apiCtx.post('/v1/merchant/share-cards', {
@@ -292,18 +287,72 @@ test('分享卡落地：未登录浏览商户主页并引导登录，登录后�
   await expect(tid(page, 'share-card')).toBeVisible();
   expectMainRuleText((await tid(page, 'home-rule-snapshot').innerText()).replace(/\s+/g, ' '));
 
-  // 未登录点击预约：跳转到登录引导并保留分享上下文
-  await tid(page, 'booking-entry').click();
-  await expect(tid(page, 'login-panel')).toBeVisible();
-  expect(page.url()).toContain('login=1');
-  expect(page.url()).toContain(`share_token=${mainShareToken}`);
+  // D6 回归：延迟登录页的今日数据请求，验证 today 返回时账户卡/登录面板不重挂载、已填输入保留
+  let markTodayStarted: () => void = () => undefined;
+  const todayStarted = new Promise<void>((resolve) => {
+    markTodayStarted = resolve;
+  });
+  let releaseToday: () => void = () => undefined;
+  let delayedTodayCount = 0;
+  const todayPattern = '**/api/v1/merchants/*/today';
+  await page.route(todayPattern, async (route) => {
+    if (delayedTodayCount === 0) {
+      delayedTodayCount = 1;
+      const gate = new Promise<void>((resolve) => {
+        releaseToday = resolve;
+      });
+      markTodayStarted();
+      await gate;
+    }
+    await route.continue();
+  });
 
-  await tid(page, 'login-username').fill(CUSTOMER_USERNAME);
-  await tid(page, 'login-password').fill(CUSTOMER_PASSWORD);
-  await tid(page, 'login-submit').click();
-  await expect(tid(page, 'home-member')).toBeVisible();
+  try {
+    // 未登录点击预约：跳转到登录引导并保留分享上下文
+    await tid(page, 'booking-entry').click();
+    await expect(tid(page, 'login-panel')).toBeVisible();
+    expect(page.url()).toContain('login=1');
+    expect(page.url()).toContain(`share_token=${mainShareToken}`);
+
+    // 确认登录页的 today 请求已发出但尚未返回，在此期间填写登录表单
+    await todayStarted;
+    await tid(page, 'login-username').fill(CUSTOMER_USERNAME);
+    await tid(page, 'login-password').fill(CUSTOMER_PASSWORD);
+    await expect(tid(page, 'login-username')).toHaveValue(CUSTOMER_USERNAME);
+    await expect(tid(page, 'login-password')).toHaveValue(CUSTOMER_PASSWORD);
+
+    // 放行延迟的 today 响应：首页切换到完整布局后，登录表单输入不得被清空
+    releaseToday();
+    await expect(tid(page, 'merchant-card')).toBeVisible();
+    await expect(tid(page, 'login-panel')).toBeVisible();
+    await expect(tid(page, 'login-username')).toHaveValue(CUSTOMER_USERNAME);
+    await expect(tid(page, 'login-password')).toHaveValue(CUSTOMER_PASSWORD);
+    // 记录延迟 today 返回后登录表单仍保留输入值的真实浏览器画面
+    const screenshotDir = process.env.I74_185_SCREENSHOT_DIR;
+    if (screenshotDir) {
+      mkdirSync(screenshotDir, { recursive: true });
+      await tid(page, 'login-panel').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(screenshotDir, 'c-login-delayed-today.png') });
+    }
+    await expect(tid(page, 'login-username')).toHaveValue(CUSTOMER_USERNAME);
+    await expect(tid(page, 'login-password')).toHaveValue(CUSTOMER_PASSWORD);
+    await page.unroute(todayPattern);
+    await tid(page, 'login-submit').click();
+  } finally {
+    releaseToday();
+    await page.unroute(todayPattern).catch(() => undefined);
+  }
+  // D1：商户上下文的顾客主页使用统一设计，账户能力归入主页账户卡，不再渲染旧会员/导航/门户/健康检查卡片
+  await expect(tid(page, 'merchant-account')).toBeVisible();
   await expect(tid(page, 'merchant-card')).toBeVisible();
   await expect(tid(page, 'merchant-login-guidance')).toHaveCount(0);
+  await expect(tidAll(page, 'home-member')).toHaveCount(0);
+  await expect(tidAll(page, 'home-customer-nav')).toHaveCount(0);
+  await expect(tidAll(page, 'home-merchant-section')).toHaveCount(0);
+  await expect(page.getByText('服务连通性')).toHaveCount(0);
+  await expect(tid(page, 'merchant-account-bookings')).toBeVisible();
+  await expect(tid(page, 'merchant-account-ideas')).toBeVisible();
+  await expect(tid(page, 'merchant-account-profile')).toBeVisible();
 
   // 关注/取消关注
   await expect(tid(page, 'follow-button')).toBeVisible();
@@ -334,7 +383,7 @@ test('分享卡落地：未登录浏览商户主页并引导登录，登录后�
 });
 
 test('全链路：选时段/菜品 → 规则确认（rule_snapshot）→ Mock 支付 → 商户确认 → 核销码 → 商户核销 → 评价', async ({ page }) => {
-  await loginCustomerViaUi(page);
+  await applyCustomerSession(page);
   await openBookingPage(page, {
     merchant_id: MERCHANT_ID,
     session_id: MAIN_SESSION_ID,
@@ -364,7 +413,16 @@ test('全链路：选时段/菜品 → 规则确认（rule_snapshot）→ Mock �
 
   await tid(page, 'mock-pay-confirm').click();
   await expect(tid(page, 'booking-success')).toBeVisible();
-  await expect(tid(page, 'booking-paid-hint')).toContainText('等待商户确认');
+  await expect(tid(page, 'booking-paid-hint')).toContainText('待商户接单');
+  await expect(tid(page, 'booking-paid-hint')).toContainText('核销码已可出示');
+  const successQrCard = tid(page, 'booking-redeem-code');
+  await expect(successQrCard).toBeVisible();
+  await expect(successQrCard.getByTestId('booking-redeem-qr-image')).toBeVisible();
+  const successQrPayload = await successQrCard.getByTestId('booking-redeem-qr').getAttribute('data-qr-value');
+  expect(successQrPayload).toContain('/pages/merchant/redeem-confirm/index?code=');
+  await expect(successQrCard.getByTestId('redeem-token')).toHaveCount(0);
+  await expect(successQrCard.getByTestId('redeem-qr-payload')).toHaveCount(0);
+  await expect(successQrCard.getByTestId('booking-redeem-code-backup-hint')).toContainText('订单号');
   const bookingNoText = await tid(page, 'booking-success-no').innerText();
   const bookingNo = bookingNoText.replace('订单号：', '').trim();
   expect(bookingNo.length).toBeGreaterThan(8);
@@ -380,8 +438,9 @@ test('全链路：选时段/菜品 → 规则确认（rule_snapshot）→ Mock �
   await expect(tid(page, 'booking-detail')).toBeVisible();
   await expect(tid(page, 'booking-no')).toContainText(bookingNo);
   await expect(tid(page, 'booking-status')).toContainText('已支付');
-  await expect(tid(page, 'paid-wait-confirm-hint')).toBeVisible();
-  await expect(tid(page, 'redeem-code-button')).toHaveCount(0);
+  await expect(tid(page, 'paid-wait-confirm-hint')).toContainText('待商户接单');
+  await expect(tid(page, 'paid-wait-confirm-hint')).toContainText('已可出示核销码');
+  await expect(tid(page, 'redeem-code-button')).toBeVisible();
   const orderRule = tid(page, 'order-rule-snapshot');
   await expect(orderRule.getByTestId('rule-deduction-note')).toContainText('抵扣');
   expectMainRuleText((await orderRule.innerText()).replace(/\s+/g, ' '));
@@ -392,9 +451,13 @@ test('全链路：选时段/菜品 → 规则确认（rule_snapshot）→ Mock �
   await expect(tid(page, 'booking-status')).toContainText('已确认');
   await tid(page, 'redeem-code-button').click();
   await expect(tid(page, 'redeem-code')).toBeVisible();
-  const redeemToken = (await tid(page, 'redeem-token').innerText()).trim();
+  const detailQrPayload = await tid(page, 'redeem-qr').getAttribute('data-qr-value');
+  expect(detailQrPayload).toContain('/pages/merchant/redeem-confirm/index?code=');
+  const redeemToken = tokenFromQrPayload(detailQrPayload ?? '');
   expect(redeemToken.length).toBeGreaterThan(10);
-  await expect(tid(page, 'redeem-qr-payload')).toContainText(`dfredeem://${redeemToken}`);
+  await expect(tid(page, 'redeem-token')).toHaveCount(0);
+  await expect(tid(page, 'redeem-qr-payload')).toHaveCount(0);
+  await expect(tid(page, 'redeem-code-backup-hint')).toContainText('订单号');
 
   // 商户核销后：订单变为已核销，进入评价页提交评价
   await merchantRedeem(redeemToken);
@@ -435,7 +498,7 @@ test('地点变更通知：展示变更后地址与规则快照，可确认知�
   );
   await merchantChangeSessionLocation(CHANGE_SESSION_ID, 'TEST_变更后地点 C 座');
 
-  await loginCustomerViaUi(page);
+  await applyCustomerSession(page);
 
   // 订单 A：展示地点变更通知与变更场规则快照，点击确认知悉
   await page.goto(`/pages/customer/bookings/index?booking_id=${bookingA.id}`);
@@ -464,7 +527,7 @@ test('地点变更通知：展示变更后地址与规则快照，可确认知�
 });
 
 test('下单错误提示：时段被抢占 SLOT_FULL、库存被抢占 STOCK_INSUFFICIENT', async ({ page }) => {
-  await loginCustomerViaUi(page);
+  await applyCustomerSession(page);
   await openBookingPage(page, { merchant_id: MERCHANT_ID, session_id: MAIN_SESSION_ID });
 
   // 时段竞态
@@ -491,7 +554,7 @@ test('下单错误提示：时段被抢占 SLOT_FULL、库存被抢占 STOCK_INS
 });
 
 test('共创提议：提交提议、投票、评论并在列表展示计数与进度', async ({ page }) => {
-  await loginCustomerViaUi(page);
+  await applyCustomerSession(page);
   await page.goto(`/pages/customer/ideas/index?merchant_id=${MERCHANT_ID}`);
   await expect(tid(page, 'idea-create-form')).toBeVisible();
 

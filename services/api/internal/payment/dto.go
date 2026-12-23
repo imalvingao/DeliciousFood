@@ -261,8 +261,9 @@ func RedeemBookingResponseDTO(res *MerchantRedeemResult) httpapi.RedeemBookingRe
 // RedemptionLookupResponseDTO 组装核销查询响应。
 func RedemptionLookupResponseDTO(res *RedemptionLookupResult) httpapi.RedemptionLookupResponse {
 	out := httpapi.RedemptionLookupResponse{
-		Booking:   BookingDTO(res.Booking.Booking, res.Booking.Items),
-		CanRedeem: res.CanRedeem,
+		Booking:              BookingDTO(res.Booking.Booking, res.Booking.Items),
+		CanRedeem:            res.CanRedeem,
+		RequiresOrderConfirm: boolPtr(res.RequiresOrderConfirm),
 	}
 	if res.Reason != "" {
 		reason := res.Reason

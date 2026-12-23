@@ -4,45 +4,53 @@
   gap: 8rpx;
   box-sizing: border-box;
   width: 100%;
-  padding: 20rpx 24rpx;
-  border-radius: 12rpx;
-  background-color: #f0f5ff;
-  border: 1px solid #adc6ff;
+  padding: 22rpx 26rpx;
+  border-radius: 24rpx;
+  background-color: #fff0e8;
+  border: 1px solid #ffd9c2;
 }
 
 .notice__title {
   font-size: 28rpx;
-  font-weight: 600;
-  color: #1f2329;
+  font-weight: 700;
+  color: #1f1712;
 }
 
 .notice__message {
   font-size: 26rpx;
-  color: #4e5969;
-  line-height: 1.5;
+  color: #6e6259;
+  line-height: 1.55;
   word-break: break-word;
 }
 
 .notice__code {
   font-size: 22rpx;
-  color: #8f959e;
+  color: #a09489;
 }
 
 .notice--success {
-  background-color: #e8f8f2;
-  border-color: #9ad8c0;
+  background-color: #e7f6ee;
+  border-color: #b7e8d0;
+}
+
+.notice--success .notice__message {
+  color: #0f6b45;
 }
 
 .notice--warning {
-  background-color: #fff7e6;
-  border-color: #ffd591;
+  background-color: #fff4e0;
+  border-color: #ffe2b8;
+}
+
+.notice--warning .notice__message {
+  color: #b45309;
 }
 
 .notice--error {
-  background-color: #fff1f0;
-  border-color: #ffa39e;
+  background-color: #ffe9ea;
+  border-color: #ffc9cb;
 }
 
 .notice--error .notice__message {
-  color: #a8071a;
+  color: #b4232a;
 }

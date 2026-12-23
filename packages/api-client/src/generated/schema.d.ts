@@ -3988,13 +3988,15 @@ export interface components {
              * @description 过期时间（RFC3339 UTC）
              */
             expires_at: string;
-            /** @description 二维码内容（可选） */
+            /** @description 二维码内容（可选；配置 REDEEM_LANDING_BASE_URL/PUBLIC_BASE_URL 时为核销确认页 HTTPS 落地地址，否则为 dfredeem:// 占位协议） */
             qr_payload?: string;
         };
         RedemptionLookupResponse: {
             booking: components["schemas"]["Booking"];
-            /** @description 是否可核销 */
+            /** @description 是否可直接核销（仅 confirmed 且无核销记录时为 true；paid 待接单为 false 且 requires_order_confirm=true，需商户在确认页显式确认接单并核销） */
             can_redeem: boolean;
+            /** @description 订单为 paid 待接单，需商户在确认页显式确认接单并核销时为 true（此时 can_redeem=false） */
+            requires_order_confirm?: boolean;
             /** @description 不可核销原因（可空） */
             reason?: string;
         };
@@ -4003,6 +4005,8 @@ export interface components {
             booking_no?: string;
             /** @description 核销凭证 */
             redeem_token?: string;
+            /** @description 仅当订单为 paid 待接单时使用；true 表示商户已显式确认接单，服务端在同一事务内先确认接单（paid→confirmed）再核销（→redeemed）；缺省/false 时拒绝待接单订单，不自动接单 */
+            confirm_order?: boolean;
         };
         Review: {
             /**

@@ -43,7 +43,10 @@ type Config struct {
 	S3AccessKey    string
 	S3SecretKey    string
 	PublicBaseURL  string
-	AdminWebOrigin string
+	// RedeemLandingBaseURL 是顾客核销二维码编码的核销确认页落地地址前缀（如 https://df.example.com）；
+	// 未显式配置时回退 PUBLIC_BASE_URL；均未配置时 qr_payload 保留 dfredeem:// 占位协议。
+	RedeemLandingBaseURL string
+	AdminWebOrigin       string
 	AIProvider     string
 	AIAPIBase      string
 	AIAPIKey       string
@@ -89,6 +92,7 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		S3AccessKey:                  getenv("S3_ACCESS_KEY"),
 		S3SecretKey:                  getenv("S3_SECRET_KEY"),
 		PublicBaseURL:                strings.TrimRight(strings.TrimSpace(getenv("PUBLIC_BASE_URL")), "/"),
+		RedeemLandingBaseURL:         strings.TrimRight(strings.TrimSpace(getenv("REDEEM_LANDING_BASE_URL")), "/"),
 		AdminWebOrigin:               strings.TrimRight(strings.TrimSpace(getenv("ADMIN_WEB_ORIGIN")), "/"),
 		AIProvider:                   strings.TrimSpace(getenv("AI_PROVIDER")),
 		AIAPIBase:                    strings.TrimSpace(getenv("AI_API_BASE")),
@@ -120,6 +124,9 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("config: BOOKING_PAYMENT_TIMEOUT_MINUTES 非法: %q（允许 1-1440）", raw)
 		}
 		c.BookingPaymentTimeoutMinutes = n
+	}
+	if c.RedeemLandingBaseURL == "" {
+		c.RedeemLandingBaseURL = c.PublicBaseURL
 	}
 	if c.DatabaseURL != "" {
 		c.DatabaseURL = NormalizeDSN(c.DatabaseURL)

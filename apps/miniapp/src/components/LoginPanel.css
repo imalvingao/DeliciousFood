@@ -1,15 +1,24 @@
 .login-panel {
   display: flex;
   flex-direction: column;
-  gap: 20rpx;
+  gap: 22rpx;
   box-sizing: border-box;
   width: 100%;
+}
+
+.login-panel__title {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #17120e;
 }
 
 .login-panel__modes {
   display: flex;
   flex-direction: row;
-  gap: 12rpx;
+  gap: 10rpx;
+  padding: 8rpx;
+  border-radius: 22rpx;
+  background: #f6efe8;
 }
 
 .login-panel__mode {
@@ -17,16 +26,16 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 14rpx 8rpx;
-  border-radius: 10rpx;
-  background-color: #f2f3f5;
-  border: 1px solid transparent;
+  min-height: 68rpx;
+  padding: 10rpx 6rpx;
+  border-radius: 16rpx;
+  background: transparent;
   cursor: pointer;
 }
 
 .login-panel__mode--active {
-  background-color: #ffffff;
-  border-color: #1677ff;
+  background: #ffffff;
+  box-shadow: 0 4rpx 12rpx rgba(40, 20, 8, 0.08);
 }
 
 .login-panel__mode--disabled {
@@ -35,7 +44,12 @@
 
 .login-panel__mode-label {
   font-size: 24rpx;
-  color: #1f2329;
+  font-weight: 600;
+  color: #6e6259;
+}
+
+.login-panel__mode--active .login-panel__mode-label {
+  color: #ff5a1f;
 }
 
 .login-panel__fields {
@@ -51,49 +65,44 @@
 }
 
 .login-panel__label {
-  font-size: 26rpx;
-  color: #4e5969;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #4b4038;
 }
 
 .login-panel__input {
   box-sizing: border-box;
   width: 100%;
-  min-height: 76rpx;
-  padding: 12rpx 20rpx;
-  border-radius: 10rpx;
-  border: 1px solid #d9d9d9;
-  background-color: #ffffff;
+  min-height: 84rpx;
+  padding: 14rpx 22rpx;
+  border-radius: 20rpx;
+  border: 1px solid #f1e6db;
+  background: #fffaf6;
   font-size: 28rpx;
-  color: #1f2329;
+  color: #1f1712;
 }
 
 .login-panel__field-error {
-  font-size: 24rpx;
-  color: #d54941;
+  font-size: 23rpx;
+  color: #d93a3f;
 }
 
 .login-panel__hint {
   font-size: 22rpx;
-  color: #8f959e;
-  line-height: 1.5;
+  color: #a09489;
+  line-height: 1.55;
 }
 
 .login-panel__channel-notice {
   font-size: 24rpx;
-  color: #b26a00;
-  line-height: 1.5;
+  color: #b45309;
+  line-height: 1.55;
 }
 
 .login-panel__channel-notice--disabled {
-  color: #d54941;
+  color: #d93a3f;
 }
 
 .login-panel__submit-row {
   margin-top: 4rpx;
-}
-
-.login-panel__title {
-  font-size: 34rpx;
-  font-weight: 600;
-  color: #1f2329;
 }

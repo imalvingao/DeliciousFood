@@ -51,6 +51,7 @@ playwright-report/
 blob-report/
 services/api/blobs/
 apps/miniapp/e2e/.merchant-id
+apps/miniapp/e2e/.e2e-auth.json
 
 # ---- Multica / 运行期托管文件（不得提交） ----
 .multica/

@@ -82,18 +82,24 @@ type t10Env struct {
 
 func t10Router(t *testing.T, gdb *gorm.DB, clk *t10MutableClock, provider string, wechat payment.WechatConfig) http.Handler {
 	t.Helper()
+	return t10RouterWithLanding(t, gdb, clk, provider, wechat, "")
+}
+
+func t10RouterWithLanding(t *testing.T, gdb *gorm.DB, clk *t10MutableClock, provider string, wechat payment.WechatConfig, redeemLandingBaseURL string) http.Handler {
+	t.Helper()
 	resolver := featureflag.NewResolver(gdb, nil)
 	return httpapi.NewRouter(httpapi.Deps{
 		DB: gdb,
 		Server: app.NewServer(app.ServerDeps{
-			DB:                  gdb,
-			Clock:               clk,
-			AppEnv:              "test",
-			PaymentProvider:     provider,
-			PaymentTimeout:      t10PaymentTimeout,
-			MockPaymentSecret:   t10MockSecret,
-			TokenSecret:         t10TokenSecret,
-			WeChatPaymentConfig: wechat,
+			DB:                   gdb,
+			Clock:                clk,
+			AppEnv:               "test",
+			PaymentProvider:      provider,
+			PaymentTimeout:       t10PaymentTimeout,
+			MockPaymentSecret:    t10MockSecret,
+			TokenSecret:          t10TokenSecret,
+			WeChatPaymentConfig:  wechat,
+			RedeemLandingBaseURL: redeemLandingBaseURL,
 		}),
 		Auth:         app.NewSessionResolver(gdb),
 		Authorizer:   authz.NewDBAuthorizer(gdb),
@@ -267,9 +273,10 @@ type t10RedeemResp struct {
 }
 
 type t10LookupResp struct {
-	Booking   t10Booking `json:"booking"`
-	CanRedeem bool       `json:"can_redeem"`
-	Reason    *string    `json:"reason"`
+	Booking              t10Booking `json:"booking"`
+	CanRedeem            bool       `json:"can_redeem"`
+	RequiresOrderConfirm *bool      `json:"requires_order_confirm"`
+	Reason               *string    `json:"reason"`
 }
 
 type t10RedeemTokenResp struct {

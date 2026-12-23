@@ -9,6 +9,9 @@ import {
   buildDefaultSessionDraft,
   buildRedeemRequest,
   combineDayTime,
+  extractRedeemCodeFromScan,
+  isPaidAwaitingConfirm,
+  merchantBookingStatusLabel,
   formatDateTime,
   formatMetricValue,
   formatYuan,
@@ -123,6 +126,48 @@ test('buildRedeemRequest：单个点号识别为 redeem_token，其余按 bookin
   assert.deepEqual(buildRedeemRequest('BK20261222'), { booking_no: 'BK20261222' });
   assert.deepEqual(buildRedeemRequest('a.b.c'), { booking_no: 'a.b.c' });
   assert.deepEqual(buildRedeemRequest('   '), { booking_no: '' });
+});
+
+test('buildRedeemRequest：仅显式确认订单时附带 confirm_order=true', () => {
+  assert.deepEqual(buildRedeemRequest('BK20261222', { confirmOrder: true }), {
+    booking_no: 'BK20261222',
+    confirm_order: true,
+  });
+  assert.deepEqual(buildRedeemRequest('tok.sig', { confirmOrder: false }), { redeem_token: 'tok.sig' });
+  assert.deepEqual(buildRedeemRequest('tok.sig', { confirmOrder: true }), {
+    redeem_token: 'tok.sig',
+    confirm_order: true,
+  });
+});
+
+test('extractRedeemCodeFromScan：解析 HTTPS 落地链接/占位协议/裸码，非法返回空串', () => {
+  assert.equal(
+    extractRedeemCodeFromScan('https://shop.example.com/pages/merchant/redeem-confirm/index?code=abc.def_123'),
+    'abc.def_123',
+  );
+  assert.equal(
+    extractRedeemCodeFromScan('/pages/merchant/redeem-confirm/index?code=BK%2D2026'),
+    'BK-2026',
+  );
+  assert.equal(extractRedeemCodeFromScan('dfredeem://rdm_test_token_123'), 'rdm_test_token_123');
+  assert.equal(extractRedeemCodeFromScan('BK202612220001'), 'BK202612220001');
+  assert.equal(extractRedeemCodeFromScan('https://shop.example.com/pages/merchant/home/index'), '');
+  assert.equal(extractRedeemCodeFromScan('https://evil.example.com/other?code=bad'), '');
+  assert.equal(extractRedeemCodeFromScan('/pages/merchant/home/index?code=bad'), '');
+  assert.equal(extractRedeemCodeFromScan('javascript:alert(1)'), '');
+  assert.equal(extractRedeemCodeFromScan(''), '');
+});
+
+test('isPaidAwaitingConfirm 与 merchantBookingStatusLabel：paid 明确区分为待接单', () => {
+  assert.equal(isPaidAwaitingConfirm({ booking: { status: 'paid' }, can_redeem: false }), true);
+  assert.equal(
+    isPaidAwaitingConfirm({ booking: { status: 'paid' }, can_redeem: false, requires_order_confirm: true }),
+    true,
+  );
+  assert.equal(isPaidAwaitingConfirm({ booking: { status: 'confirmed' }, can_redeem: true }), false);
+  assert.equal(merchantBookingStatusLabel('paid'), '已支付·待接单');
+  assert.equal(merchantBookingStatusLabel('confirmed'), '已确认');
+  assert.equal(merchantBookingStatusLabel('redeemed'), '已核销');
 });
 
 test('formatMetricValue：fen 转元、ratio 转百分比、count 与自定义单位、空值 —', () => {

@@ -1,13 +1,13 @@
 .rule-snapshot {
   display: flex;
   flex-direction: column;
-  gap: 12rpx;
+  gap: 14rpx;
   box-sizing: border-box;
   width: 100%;
-  padding: 24rpx;
-  border-radius: 12rpx;
-  background-color: #f7f9fc;
-  border: 1px solid #dbe4f0;
+  padding: 26rpx;
+  border-radius: 28rpx;
+  background-color: #fff8f2;
+  border: 1px solid #f1e6db;
 }
 
 .rule-snapshot__head {
@@ -20,13 +20,13 @@
 
 .rule-snapshot__title {
   font-size: 28rpx;
-  font-weight: 600;
-  color: #1f2329;
+  font-weight: 700;
+  color: #1f1712;
 }
 
 .rule-snapshot__version {
   font-size: 22rpx;
-  color: #8f959e;
+  color: #a09489;
 }
 
 .rule-snapshot__row {
@@ -40,49 +40,49 @@
   flex: none;
   width: 120rpx;
   font-size: 24rpx;
-  color: #646a73;
+  color: #6e6259;
 }
 
 .rule-snapshot__value {
   flex: 1;
   font-size: 24rpx;
-  color: #1f2329;
-  line-height: 1.5;
+  color: #1f1712;
+  line-height: 1.55;
 }
 
 .rule-snapshot__deduction {
   font-size: 24rpx;
-  color: #4e5969;
-  line-height: 1.5;
+  color: #6e6259;
+  line-height: 1.55;
 }
 
 .rule-snapshot__policy {
   display: flex;
   flex-direction: column;
-  gap: 4rpx;
-  padding-top: 8rpx;
-  border-top: 1px solid #e5e9f0;
+  gap: 6rpx;
+  padding-top: 12rpx;
+  border-top: 1px solid #f1e6db;
 }
 
 .rule-snapshot__policy-label {
   font-size: 24rpx;
-  font-weight: 500;
-  color: #4e5969;
+  font-weight: 600;
+  color: #6e6259;
 }
 
 .rule-snapshot__policy-text {
   font-size: 24rpx;
-  color: #1f2329;
+  color: #1f1712;
   line-height: 1.6;
   word-break: break-word;
 }
 
 .rule-snapshot__missing {
   font-size: 24rpx;
-  color: #a8071a;
+  color: #d93a3f;
 }
 
 .rule-snapshot--missing {
-  background-color: #fff1f0;
-  border-color: #ffa39e;
+  background-color: #fff1f1;
+  border-color: #ffc9cb;
 }
