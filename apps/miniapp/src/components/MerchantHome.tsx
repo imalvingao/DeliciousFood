@@ -402,8 +402,6 @@ export default function MerchantHome({
 
       {error ? <CustomerErrorNotice display={error} title="商户主页加载失败" onRetry={() => resolvedMerchantId && void loadToday(resolvedMerchantId)} /> : null}
 
-      {!today ? accountCard : null}
-
       {today && merchant ? (
         <>
           <View className="merchant-home__hero">
@@ -464,8 +462,14 @@ export default function MerchantHome({
             ) : null}
           </View>
 
-          {accountCard}
+        </>
+      ) : null}
 
+      {/* 账户卡固定挂载于单一位置：today 延迟返回时不会在分支间重挂载，保留登录表单状态（I74-186 D6）。 */}
+      {accountCard}
+
+      {today && merchant ? (
+        <>
           <View className="merchant-home__section" data-testid="today-sessions">
             <View className="merchant-home__section-head">
               <Text className="merchant-home__section-title">今日可约场次</Text>

@@ -92,6 +92,7 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
   const [lookupError, setLookupError] = useState<ApiErrorDisplay | null>(null);
   const [actionError, setActionError] = useState<ApiErrorDisplay | null>(null);
   const [duplicate, setDuplicate] = useState<ApiErrorDisplay | null>(null);
+  const [operatorUnconfirmed, setOperatorUnconfirmed] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [noticeText, setNoticeText] = useState('');
   const [loading, setLoading] = useState(false);
@@ -118,6 +119,7 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
     pendingAttemptRef.current = null;
     setActionError(null);
     setDuplicate(null);
+    setOperatorUnconfirmed(false);
     setUncertain(false);
     setNoticeText('');
     setAcceptedNotice('');
@@ -135,6 +137,7 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
         setUncertain(false);
         setResult(null);
         setDuplicate(null);
+        setOperatorUnconfirmed(false);
         setVerifiedByLookup(false);
         setActionError({
           ...attempt.display,
@@ -146,6 +149,7 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
 
       // 查询核销详情以核对实际操作人与时间，避免把同商户其他成员已完成的核销误判为本次新成功。
       let redemption: { redeemed_by?: string; redeemed_at?: string } | null = null;
+      let detailFailed = false;
       try {
         const detail = await getBookingDetail(verifiedBooking.id);
         redemption = detail.redemption ?? null;
@@ -154,7 +158,8 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
           auth.clearSession();
           return;
         }
-        // 详情读取失败时退化为使用查询结果中的核销时间做保守判断。
+        // 详情读取失败时只保留查询结果中的核销时间，无法确认实际操作人。
+        detailFailed = true;
       }
 
       const redeemedAt = redemption?.redeemed_at || verifiedBooking.redeemed_at || '';
@@ -164,11 +169,15 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
       const byOtherOperator = Boolean(redeemedBy && currentUserId && redeemedBy !== currentUserId);
       const redeemedBeforeAttempt =
         Number.isFinite(redeemedMs) && redeemedMs < attempt.attemptedAt - VERIFICATION_CLOCK_TOLERANCE_MS;
+      // 仅当详情读取成功、有明确操作人且时间可判定时，才允许视为本次操作人的核销结果。
+      const operatorConfirmed = Boolean(!detailFailed && redemption && redeemedBy && currentUserId);
+      const timeConfirmed = Number.isFinite(redeemedMs);
 
       setUncertain(false);
       setActionError(null);
       setLookupError(null);
       if (byOtherOperator || redeemedBeforeAttempt) {
+        setOperatorUnconfirmed(false);
         setResult(null);
         setVerifiedByLookup(false);
         setSuccessMethod(attempt.method);
@@ -186,6 +195,20 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
         return;
       }
 
+      if (!operatorConfirmed || !timeConfirmed) {
+        // 证据不足（例如详情读取失败且核销时间落在本次尝试附近）：
+        // 不判为本次成功、不将当前账号补记为操作人，也不重复提交，仅展示中性待确认结果。
+        setResult(null);
+        setDuplicate(null);
+        setVerifiedByLookup(false);
+        setSuccessMethod(attempt.method);
+        setOperatorUnconfirmed(true);
+        setStep(3);
+        // 保留 pendingAttemptRef，允许通过“重新查询订单状态”继续查明。
+        return;
+      }
+
+      setOperatorUnconfirmed(false);
       setDuplicate(null);
       setSuccessMethod(attempt.method);
       setVerifiedByLookup(true);
@@ -194,8 +217,8 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
         redemption: {
           id: `lookup-${verifiedBooking.id}`,
           booking_id: verifiedBooking.id,
-          redeemed_by: redeemedBy || currentUserId,
-          redeemed_at: redeemedAt || new Date().toISOString(),
+          redeemed_by: redeemedBy,
+          redeemed_at: redeemedAt,
         },
       });
       setStep(3);
@@ -292,6 +315,7 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
     setBusyAction('redeem');
     setActionError(null);
     setDuplicate(null);
+    setOperatorUnconfirmed(false);
     setUncertain(false);
     setNoticeText('');
     setResult(null);
@@ -418,6 +442,7 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
         setLookupError(null);
         setUncertain(false);
         setActionError(null);
+        setOperatorUnconfirmed(false);
         setResult(null);
         setVerifiedByLookup(false);
         setStep(verified.booking?.status === 'redeemed' ? 3 : 2);
@@ -681,7 +706,51 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
         </View>
       ) : null}
 
-      {lookup && isRedeemedLookup && !result && !duplicate && !uncertain ? (
+      {operatorUnconfirmed ? (
+        <View
+          className="redeem-confirm__card redeem-confirm__card--warning"
+          data-testid="redeem-confirm-operator-unconfirmed"
+        >
+          <Notice
+            variant="warning"
+            title="订单已核销、操作人待确认"
+            message={`订单 ${booking?.booking_no ?? ''} 已核销，但订单详情读取失败或缺少操作人信息，暂时无法确认实际操作人；系统不会将当前账号补记为操作人，也不会重复提交核销。可点击“重新查询订单状态”继续查明。`}
+            testId="redeem-confirm-operator-unconfirmed-notice"
+          />
+          {actionError ? (
+            <Notice
+              variant="error"
+              title="重新查询失败"
+              message={actionError.message}
+              code={actionError.code}
+              testId="redeem-confirm-operator-unconfirmed-error"
+            />
+          ) : null}
+          <View className="redeem-confirm__actions">
+            <AppButton
+              label={busyAction === 'verify' ? '正在查询…' : '重新查询订单状态'}
+              testId="redeem-confirm-verify-retry"
+              disabled={busy}
+              onClick={() => void handleRetryVerify()}
+            />
+            <AppButton
+              label="查看订单列表"
+              variant="secondary"
+              testId="redeem-confirm-operator-unconfirmed-orders"
+              disabled={busy}
+              onClick={() => safeNavigate('/pages/merchant/orders/index')}
+            />
+            <AppButton
+              label="返回工作台"
+              variant="text"
+              testId="redeem-confirm-back-dashboard"
+              onClick={() => safeRedirect(`/${MERCHANT_DASHBOARD_ROUTE_PATH}`)}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      {lookup && isRedeemedLookup && !result && !duplicate && !operatorUnconfirmed && !uncertain ? (
         <View className="redeem-confirm__card redeem-confirm__card--warning" data-testid="redeem-confirm-redeemed">
           <Notice
             variant="warning"
@@ -703,7 +772,7 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
         </View>
       ) : null}
 
-      {lookup && booking && !result && !duplicate ? (
+      {lookup && booking && !result && !duplicate && !operatorUnconfirmed ? (
         <View className="redeem-confirm__card" data-testid="redeem-confirm-result">
           <View className="redeem-confirm__result-head">
             <View className="redeem-confirm__result-title-wrap">

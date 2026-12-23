@@ -548,6 +548,74 @@ test('D3 响应丢失：服务端已核销但响应丢失且自动复查失败 �
     const merchantOrders = await listMerchantOrders('redeemed');
     expect(merchantOrders.find((item) => item.id === booking.id)?.status).toBe('redeemed');
     await capture(scanPage, 'm-scan-d3-requery-success');
+
+    await scanPage.unroute('**/api/v1/merchant/redemptions');
+    await scanPage.unroute('**/api/v1/merchant/redemptions/lookup*');
+
+    // D3 边界：他人刚完成核销 + 当前请求响应丢失 + 订单详情读取失败时，
+    // 不得判为本次核销成功，也不得将当前账号补记为操作人，仅展示中性待确认并允许查明。
+    const boundaryBooking = await createPaidBookingApi('TEST_I74_185_边界_他人刚核销详情失败');
+    await confirmOrderApi(boundaryBooking.id);
+    const boundaryPayload = (await fetchRedeemTokenApi(boundaryBooking.id)).qr_payload ?? '';
+    const boundaryToken = tokenFromPayload(boundaryPayload);
+    await scanPage.goto(landingPath(boundaryPayload));
+    await expect(tid(scanPage, 'redeem-confirm-result')).toBeVisible();
+    await expect(tid(scanPage, 'redeem-confirm-submit')).toContainText('确认核销');
+
+    // 模拟另一位操作先完成核销（服务端已落库，时间接近当前尝试）
+    const otherRedeemResponse = await apiCtx.post('/v1/merchant/redemptions', {
+      headers: auth(merchantToken),
+      data: { redeem_token: boundaryToken },
+    });
+    await expectOk(otherRedeemResponse, '模拟其他操作先完成核销');
+
+    let boundaryRedeemPostCount = 0;
+    await scanPage.route('**/api/v1/merchant/redemptions', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.continue();
+        return;
+      }
+      boundaryRedeemPostCount += 1;
+      await route.abort('failed');
+    });
+    await scanPage.route('**/api/v1/bookings/*', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue();
+        return;
+      }
+      await route.abort('failed');
+    });
+
+    await tid(scanPage, 'redeem-confirm-submit').click();
+    const neutral = tid(scanPage, 'redeem-confirm-operator-unconfirmed');
+    await expect(neutral).toBeVisible();
+    await expect(neutral).toContainText('订单已核销、操作人待确认');
+    await expect(tid(scanPage, 'redeem-confirm-operator-unconfirmed-notice')).toContainText(
+      '不会将当前账号补记为操作人',
+    );
+    await expect(neutral).not.toContainText('操作人：');
+    await expect(neutral).not.toContainText('商户管理员');
+    await expect(tid(scanPage, 'redeem-confirm-success')).toHaveCount(0);
+    await expect(tidAll(scanPage, 'redeem-confirm-success-operator')).toHaveCount(0);
+    await expect(tidAll(scanPage, 'redeem-confirm-redeemed-notice')).toHaveCount(0);
+    await expect(tidAll(scanPage, 'redeem-confirm-uncertain')).toHaveCount(0);
+    await expect(tidAll(scanPage, 'redeem-confirm-submit')).toHaveCount(0);
+    await expect(tid(scanPage, 'redeem-confirm-verify-retry')).toBeVisible();
+    await expect(tid(scanPage, 'redeem-confirm-operator-unconfirmed-orders')).toBeVisible();
+    expect(boundaryRedeemPostCount).toBe(1);
+
+    const boundaryDetail = await fetchCustomerBooking(boundaryBooking.id);
+    expect(boundaryDetail.booking.status).toBe('redeemed');
+    expect(boundaryDetail.redemption?.id).toBeTruthy();
+    await capture(scanPage, 'm-scan-d3-boundary-unconfirmed');
+
+    // 允许查明：可从待确认状态进入订单列表核对已核销订单，仍不重提核销
+    await tid(scanPage, 'redeem-confirm-operator-unconfirmed-orders').click();
+    await expect(tid(scanPage, 'merchant-orders-page')).toBeVisible();
+    await expect(
+      scanPage.locator(`[data-testid="order-${boundaryBooking.id}"]`).filter({ visible: true }).last(),
+    ).toContainText('已核销');
+    expect(boundaryRedeemPostCount).toBe(1);
   } finally {
     await scanContext.close();
   }

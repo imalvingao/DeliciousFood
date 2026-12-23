@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, request as playwrightRequest, test, type APIRequestContext, type APIResponse, type Locator, type Page } from '@playwright/test';
 import { loadE2eAuthTokens, applyAuthSession } from './auth-tokens';
@@ -287,15 +287,61 @@ test('分享卡落地：未登录浏览商户主页并引导登录，登录后�
   await expect(tid(page, 'share-card')).toBeVisible();
   expectMainRuleText((await tid(page, 'home-rule-snapshot').innerText()).replace(/\s+/g, ' '));
 
-  // 未登录点击预约：跳转到登录引导并保留分享上下文
-  await tid(page, 'booking-entry').click();
-  await expect(tid(page, 'login-panel')).toBeVisible();
-  expect(page.url()).toContain('login=1');
-  expect(page.url()).toContain(`share_token=${mainShareToken}`);
+  // D6 回归：延迟登录页的今日数据请求，验证 today 返回时账户卡/登录面板不重挂载、已填输入保留
+  let markTodayStarted: () => void = () => undefined;
+  const todayStarted = new Promise<void>((resolve) => {
+    markTodayStarted = resolve;
+  });
+  let releaseToday: () => void = () => undefined;
+  let delayedTodayCount = 0;
+  const todayPattern = '**/api/v1/merchants/*/today';
+  await page.route(todayPattern, async (route) => {
+    if (delayedTodayCount === 0) {
+      delayedTodayCount = 1;
+      const gate = new Promise<void>((resolve) => {
+        releaseToday = resolve;
+      });
+      markTodayStarted();
+      await gate;
+    }
+    await route.continue();
+  });
 
-  await tid(page, 'login-username').fill(CUSTOMER_USERNAME);
-  await tid(page, 'login-password').fill(CUSTOMER_PASSWORD);
-  await tid(page, 'login-submit').click();
+  try {
+    // 未登录点击预约：跳转到登录引导并保留分享上下文
+    await tid(page, 'booking-entry').click();
+    await expect(tid(page, 'login-panel')).toBeVisible();
+    expect(page.url()).toContain('login=1');
+    expect(page.url()).toContain(`share_token=${mainShareToken}`);
+
+    // 确认登录页的 today 请求已发出但尚未返回，在此期间填写登录表单
+    await todayStarted;
+    await tid(page, 'login-username').fill(CUSTOMER_USERNAME);
+    await tid(page, 'login-password').fill(CUSTOMER_PASSWORD);
+    await expect(tid(page, 'login-username')).toHaveValue(CUSTOMER_USERNAME);
+    await expect(tid(page, 'login-password')).toHaveValue(CUSTOMER_PASSWORD);
+
+    // 放行延迟的 today 响应：首页切换到完整布局后，登录表单输入不得被清空
+    releaseToday();
+    await expect(tid(page, 'merchant-card')).toBeVisible();
+    await expect(tid(page, 'login-panel')).toBeVisible();
+    await expect(tid(page, 'login-username')).toHaveValue(CUSTOMER_USERNAME);
+    await expect(tid(page, 'login-password')).toHaveValue(CUSTOMER_PASSWORD);
+    // 记录延迟 today 返回后登录表单仍保留输入值的真实浏览器画面
+    const screenshotDir = process.env.I74_185_SCREENSHOT_DIR;
+    if (screenshotDir) {
+      mkdirSync(screenshotDir, { recursive: true });
+      await tid(page, 'login-panel').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(screenshotDir, 'c-login-delayed-today.png') });
+    }
+    await expect(tid(page, 'login-username')).toHaveValue(CUSTOMER_USERNAME);
+    await expect(tid(page, 'login-password')).toHaveValue(CUSTOMER_PASSWORD);
+    await page.unroute(todayPattern);
+    await tid(page, 'login-submit').click();
+  } finally {
+    releaseToday();
+    await page.unroute(todayPattern).catch(() => undefined);
+  }
   // D1：商户上下文的顾客主页使用统一设计，账户能力归入主页账户卡，不再渲染旧会员/导航/门户/健康检查卡片
   await expect(tid(page, 'merchant-account')).toBeVisible();
   await expect(tid(page, 'merchant-card')).toBeVisible();

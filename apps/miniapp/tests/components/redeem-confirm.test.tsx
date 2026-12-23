@@ -330,6 +330,10 @@ describe('扫码核销确认页（组件）', () => {
       requires_order_confirm: false,
       reason: '订单已核销，不可重复核销',
     });
+    // 即使详情读取失败，核销时间明显早于本次尝试仍可判定“操作前已核销”。
+    getBookingDetail.mockRejectedValueOnce(
+      new ApiError({ code: 'NETWORK_ERROR', status: 0, message: '网络连接失败' }),
+    );
     fireEvent.click(screen.getByTestId('redeem-confirm-verify-retry'));
     const redeemed = await screen.findByTestId('redeem-confirm-redeemed-notice');
     expect(redeemed.textContent).toContain('该订单已核销');
@@ -338,6 +342,83 @@ describe('扫码核销确认页（组件）', () => {
     expect(screen.queryByTestId('redeem-confirm-action-error')).toBeNull();
     expect(screen.queryByTestId('redeem-confirm-uncertain')).toBeNull();
     expect(redeemMerchant).toHaveBeenCalledTimes(1);
+  });
+
+  it('D3 边界：他人刚核销且订单详情读取失败时仅展示中性待确认，不判本次成功、不补当前用户为操作人，重查查明且不重提', async () => {
+    const owner = loginAsOwner();
+    const booking = seedOrderMock({
+      id: 'booking-net-detail-fail',
+      booking_no: 'BK_NET_DETAIL_FAIL',
+      status: 'confirmed',
+    });
+    redeemMerchant.mockRejectedValueOnce(
+      new ApiError({ code: 'NETWORK_ERROR', status: 0, message: '网络连接失败' }),
+    );
+    openConfirmWithCode(TOKEN, 'BK_NET_DETAIL_FAIL');
+    await screen.findByTestId('redeem-confirm-result');
+
+    const redeemedAt = new Date(Date.now() - 1000).toISOString();
+    const redeemedBooking = { ...booking, status: 'redeemed' as const, redeemed_at: redeemedAt };
+    lookupRedemption.mockResolvedValueOnce({
+      booking: redeemedBooking,
+      can_redeem: false,
+      requires_order_confirm: false,
+      reason: '订单已核销，不可重复核销',
+    });
+    getBookingDetail.mockRejectedValueOnce(
+      new ApiError({ code: 'NETWORK_ERROR', status: 0, message: '网络连接失败' }),
+    );
+
+    fireEvent.click(screen.getByTestId('redeem-confirm-submit'));
+    const neutral = await screen.findByTestId('redeem-confirm-operator-unconfirmed');
+    expect(screen.getByTestId('redeem-confirm-operator-unconfirmed-notice').textContent).toContain(
+      '订单已核销、操作人待确认',
+    );
+    expect(neutral.textContent).not.toContain('核销成功');
+    expect(neutral.textContent).not.toContain(owner.user.nickname);
+    expect(screen.queryByTestId('redeem-confirm-success')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-success-operator')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-redeemed-notice')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-uncertain')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-submit')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-action-error')).toBeNull();
+    expect(screen.getByTestId('redeem-confirm-verify-retry')).toBeTruthy();
+    expect(screen.getByTestId('redeem-confirm-operator-unconfirmed-orders')).toBeTruthy();
+    expect(redeemMerchant).toHaveBeenCalledTimes(1);
+    // 初始查询 1 次 + 响应丢失后自动核实 1 次
+    expect(lookupRedemption).toHaveBeenCalledTimes(2);
+    expect(getBookingDetail).toHaveBeenCalledWith(booking.id);
+    expect(getBookingDetail).toHaveBeenCalledTimes(1);
+
+    // 允许继续查明：重新查询读取到详情后确认由同商户其他成员核销，始终不再次提交核销
+    lookupRedemption.mockResolvedValueOnce({
+      booking: redeemedBooking,
+      can_redeem: false,
+      requires_order_confirm: false,
+      reason: '订单已核销，不可重复核销',
+    });
+    getBookingDetail.mockResolvedValueOnce({
+      booking: redeemedBooking,
+      payment: null,
+      refunds: [],
+      redemption: {
+        id: 'red-other-staff',
+        booking_id: booking.id,
+        redeemed_by: 'user-someone-else',
+        redeemed_at: redeemedAt,
+      },
+    } as never);
+    fireEvent.click(screen.getByTestId('redeem-confirm-verify-retry'));
+    const redeemed = await screen.findByTestId('redeem-confirm-redeemed-notice');
+    expect(redeemed.textContent).toContain('同商户其他成员');
+    expect(redeemed.textContent).toContain('本次不会重复核销');
+    expect(screen.queryByTestId('redeem-confirm-operator-unconfirmed')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-success')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-action-error')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-uncertain')).toBeNull();
+    expect(redeemMerchant).toHaveBeenCalledTimes(1);
+    expect(lookupRedemption).toHaveBeenCalledTimes(3);
+    expect(getBookingDetail).toHaveBeenCalledTimes(2);
   });
 
   it('核销响应不确定：手动重查发现由同商户其他成员核销，提示其他成员且不计为本次成功', async () => {

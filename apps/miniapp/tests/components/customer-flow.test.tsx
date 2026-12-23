@@ -13,10 +13,11 @@ import {
   MOCK_SESSION,
   customerMockState,
 } from '../mocks/customer-service';
-import { seedAccount, seedSession } from '../mocks/backend';
+import { seedAccount, seedPasswordAccount, seedSession } from '../mocks/backend';
 import { navigateTo, setClipboardData, setRouterParams } from '../mocks/taro';
 import * as customerService from '../../src/services/customer';
-import { renderWithAuth } from './helpers';
+import type { MerchantTodayResponse } from '../../src/services/customer';
+import { clickLogin, fillPasswordForm, renderWithAuth } from './helpers';
 
 function signInCustomer(): void {
   const account = seedAccount({ nickname: '测试顾客', roles: ['customer'] });
@@ -102,6 +103,44 @@ describe('商户专属主页（T12 组件）', () => {
     expect(screen.queryByTestId('home-auth-checking')).toBeNull();
     expect(screen.queryByTestId('home-auth-error')).toBeNull();
     expect(screen.getByTestId('customer-home').textContent).not.toContain('服务连通性');
+  });
+
+  it('today 延迟返回时账户卡保持单一挂载：已填写的登录表单不丢失，today 返回后可直接提交登录（I74-186 D6）', async () => {
+    const username = 'TEST_delayed_login';
+    const password = 'TEST_Delayed#Passw0rd';
+    seedPasswordAccount(username, password, { nickname: '延迟登录顾客', roles: ['customer'] });
+    let resolveToday: (value: MerchantTodayResponse) => void = () => undefined;
+    const pendingToday = new Promise<MerchantTodayResponse>((resolve) => {
+      resolveToday = resolve;
+    });
+    vi.mocked(customerService.fetchMerchantToday).mockImplementationOnce(() => pendingToday);
+    setRouterParams({ merchant_id: 'm_test_1', login: '1' });
+    renderWithAuth(<CustomerHome />);
+
+    expect(await screen.findByTestId('merchant-home-loading')).toBeTruthy();
+    await waitFor(() => {
+      expect(customerService.fetchMerchantToday).toHaveBeenCalledWith('m_test_1');
+    });
+    expect(await screen.findByTestId('login-panel')).toBeTruthy();
+    const accountCard = screen.getByTestId('merchant-account');
+    fillPasswordForm(username, password);
+    const usernameInput = screen.getByLabelText('账号') as HTMLInputElement;
+    expect(usernameInput.value).toBe(username);
+    expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe(password);
+
+    resolveToday(customerMockState.today as unknown as MerchantTodayResponse);
+    expect(await screen.findByTestId('merchant-card')).toBeTruthy();
+    // 同一 DOM 节点且输入值保留：today 返回引发重渲染但未重挂载账户卡/登录面板
+    expect(screen.getByTestId('merchant-account')).toBe(accountCard);
+    expect(screen.getByLabelText('账号')).toBe(usernameInput);
+    expect(usernameInput.value).toBe(username);
+    expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe(password);
+
+    clickLogin();
+    expect(await screen.findByTestId('merchant-account-links')).toBeTruthy();
+    expect(screen.queryByTestId('merchant-login-panel')).toBeNull();
+    expect(screen.queryByTestId('merchant-login-guidance')).toBeNull();
+    expect(screen.getByTestId('merchant-card')).toBeTruthy();
   });
 
   it('商户上下文已登录：账户卡整合订单/共创/个人中心入口，无商户角色不展示工作台入口与申请提示', async () => {
