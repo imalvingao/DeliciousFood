@@ -195,6 +195,26 @@ services:
       retries: 12
       start_period: 10s
 
+  # 预览辅助：周期性刷新 TEST_ 夹具场次/时段时间窗，保证 24h TTL 内场次始终可预约；
+  # 只更新夹具场次与时段的时间，不修改菜单库存/订单等其他业务数据。
+  fixture-refresh:
+    image: mysql:8.0
+    restart: unless-stopped
+    stop_grace_period: 5s
+    entrypoint: ['/bin/sh', '/scripts/preview-refresh-loop.sh']
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: '3306'
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-deliciousfood}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD 必填}
+      FIXTURE_REFRESH_INTERVAL_SECONDS: ${FIXTURE_REFRESH_INTERVAL_SECONDS:-900}
+    volumes:
+      - ./scripts/preview-refresh-loop.sh:/scripts/preview-refresh-loop.sh:ro
+      - ./mysql/preview-refresh-fixture-times.sql:/scripts/preview-refresh-fixture-times.sql:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+
 volumes:
   mysql_data:
   redis_data:
