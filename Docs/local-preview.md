@@ -18,6 +18,7 @@
 | `admin-web` | `infra/Dockerfile.admin-web` | 运营后台（React + AntD），Nginx 静态托管 |
 | `h5-web` | `infra/Dockerfile.h5-web` + `infra/nginx.h5.conf` | **H5 顾客端/商户端**（Taro H5 构建产物），Nginx 托管并反代 `/api`、`/v1`、`/media` 到 `api` |
 | `caddy` | `infra/Dockerfile.caddy` + `infra/Caddyfile` | 运营后台/API 反向代理（本预览用 HTTP，避免本机自签证书） |
+| `fixture-refresh` | `mysql:8.0` + `infra/scripts/preview-refresh-loop.sh` + `infra/mysql/preview-refresh-fixture-times.sql` | 每 15 分钟刷新 `TEST_` 夹具场次/时段时间窗，保证 24h TTL 内始终可预约（只更新时间，不改库存/订单） |
 
 端口（由 Multica 动态分配，仅监听 `127.0.0.1`，不对公网/LAN 暴露）：
 
@@ -51,7 +52,7 @@ multica env stop local-preview          # 停止容器与网络（保留数据�
 3. `/app/seed --test`：写入 `TEST_` 前缀隔离租户与测试账号（`TEST_platform_admin`、`TEST_merchant_owner`）；
 4. 导入仓库既有测试夹具 `apps/miniapp/tests/integration/fixtures/test-customer.sql` 与 `t12-customer-flow.sql`：
    - `TEST_customer` 顾客账号；
-   - `TEST_MERCHANT` 商户、`TEST_主流程夜宵场` / `TEST_地点变更夜宵场` 营业场次（每次启动按当前时间刷新场次时间，保持可操作）；
+   - `TEST_MERCHANT` 商户、`TEST_主流程夜宵场` / `TEST_地点变更夜宵场` 营业场次（启动时及之后每 15 分钟按当前时间刷新场次/时段时间窗，保证 24h 预览期内始终未开始、可预约；只更新时间，不改菜单库存/售罄与订单）；
    - 菜品/菜单项（可售、售罄、限量）与时段（含可售与已满时段）。
 5. 预置一张 `TEST_主流程夜宵场` 分享卡，导出 H5 顾客端分享入口链接（写入 `.multica/preview-<env>.info`，含访问令牌，权限 600，不打印到日志、不入库）。
 
