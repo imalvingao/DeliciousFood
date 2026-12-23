@@ -1,0 +1,18 @@
+# Multica 本机容器化验收预览环境（I74-182）
+#
+# 由 Multica daemon 托管：multica env start local-preview
+#   - 启动 infra/docker-compose.preview.yml（MySQL/Redis/API/Worker/admin-web/H5 静态服务/Caddy）
+#   - 动态端口：MULTICA_PORT = 运营后台/API 边缘；MULTICA_PORT+1 = H5 顾客端/商户端
+#   - 隔离 compose 项目与数据卷；stop/restart 不删除数据卷
+#   - 容器入口仅发布到 127.0.0.1；同端口另由 preview-tailnet-proxy.py 仅绑定 Tailscale IPv4（100.x）供 tailnet 内设备访问
+#   - 不启用公网 Funnel、不修改 Tailscale Serve 路由/ACL/账户权限；代理随环境进程组/stop 退出，无持久路由残留
+#   - 默认 TTL 24h，到期由 daemon 停止
+# 说明：仅用于本机/Tailscale 内网验收预览（mock 支付 / AI 降级），不是生产部署配置。
+
+[environments.local-preview]
+label = "验收预览（H5 + 运营后台 + API｜本机/Tailscale）"
+start = "sh infra/scripts/preview-start.sh"
+stop = "sh infra/scripts/preview-stop.sh"
+url = "http://localhost:$MULTICA_PORT"
+ready = "http://localhost:$MULTICA_PORT/healthz"
+ttl = "24h"
