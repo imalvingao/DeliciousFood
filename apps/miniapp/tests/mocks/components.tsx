@@ -163,8 +163,9 @@ export function Textarea({
   );
 }
 
-export function Image({ className, src }: { className?: string; src?: string }) {
-  return <img className={className} src={src} alt="" />;
+export function Image({ className, src, ...rest }: BaseProps & { src?: string }) {
+  const { alt, ...domRest } = domProps(rest) as Record<string, unknown> & { alt?: string };
+  return <img className={className} src={src} alt={(alt as string) ?? ''} {...domRest} />;
 }
 
 export function ScrollView({ children, className }: BaseProps) {

@@ -1,0 +1,74 @@
+.redeem-code-card {
+  background: #ffffff;
+  border: 2px dashed #ff8a55;
+  border-radius: 24px;
+  padding: 16px;
+  margin: 12px 0;
+  box-shadow: 0 6px 20px rgba(40, 20, 8, 0.06);
+}
+
+.redeem-code-card__head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.redeem-code-card__title {
+  font-size: 17px;
+  font-weight: 700;
+  color: #1f1712;
+}
+
+.redeem-code-card__status {
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f8a56;
+  background: #e7f6ee;
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.redeem-code-card__qr {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 8px 0;
+}
+
+.redeem-code-card__countdown {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f8a56;
+  margin-bottom: 8px;
+}
+
+.redeem-code-card__countdown--expired {
+  color: #d93a3f;
+}
+
+.redeem-code-card__raw {
+  display: block;
+  font-size: 11px;
+  color: #a09489;
+  word-break: break-all;
+  margin: 2px 0;
+}
+
+.redeem-code-card__meta {
+  display: block;
+  font-size: 12px;
+  color: #6e6259;
+  margin: 4px 0;
+}
+
+.redeem-code-card__hint {
+  display: block;
+  font-size: 12px;
+  color: #6e6259;
+  line-height: 1.6;
+  margin: 8px 0 12px;
+}

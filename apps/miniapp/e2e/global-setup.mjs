@@ -12,6 +12,7 @@
  *   T12_E2E_DB_HOST(127.0.0.1) / T12_E2E_DB_PORT(13306) / T12_E2E_DB_USER(root) / T12_E2E_DB_PASSWORD
  *   T12_E2E_DB_NAME(deliciousfood_t12_test) / T12_E2E_MYSQL_BIN(mysql)
  *   T12_E2E_WEB_PORT(4173) / T12_E2E_MERCHANT_ID（可选覆盖）
+ *   T12_E2E_REDEEM_LANDING_BASE_URL（可选，默认 H5 地址，用于核销二维码落地 URL）
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,6 +25,10 @@ const apiCwd = path.join(repoRoot, 'services/api');
 const fixturePath = path.join(
   repoRoot,
   'apps/miniapp/tests/integration/fixtures/t12-customer-flow.sql',
+);
+const redeemFixturePath = path.join(
+  repoRoot,
+  'apps/miniapp/tests/integration/fixtures/i74-185-other-merchant.sql',
 );
 
 const webPort = Number(process.env.T12_E2E_WEB_PORT ?? 4173);
@@ -141,25 +146,30 @@ async function teardown() {
   rmSync(merchantIdFile, { force: true });
 }
 
-function importFixture() {
-  if (process.env.T12_E2E_SKIP_FIXTURE === '1') {
-    console.log('[e2e] 跳过 T12 夹具导入（T12_E2E_SKIP_FIXTURE=1）');
-    return;
-  }
+function importSqlFixture(filePath, label) {
   const args = [...mysqlBaseArgs(), dbName];
   const result = spawnSync(mysqlBin, args, {
-    input: readFileSync(fixturePath, 'utf8'),
+    input: readFileSync(filePath, 'utf8'),
     env: mysqlEnv(),
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
   });
   if (result.error) {
-    throw new Error(`导入 T12 夹具失败（mysql 命令不可用？请设置 T12_E2E_MYSQL_BIN）：${result.error.message}`);
+    throw new Error(`导入 ${label} 失败（mysql 命令不可用？请设置 T12_E2E_MYSQL_BIN）：${result.error.message}`);
   }
   if (result.status !== 0) {
-    throw new Error(`导入 T12 夹具失败（exit=${result.status}）：${result.stderr}`);
+    throw new Error(`导入 ${label} 失败（exit=${result.status}）：${result.stderr}`);
   }
-  console.log('[e2e] 已导入 T12 夹具（t12-customer-flow.sql）');
+  console.log(`[e2e] 已导入夹具（${label}）`);
+}
+
+function importFixture() {
+  if (process.env.T12_E2E_SKIP_FIXTURE === '1') {
+    console.log('[e2e] 跳过 T12 夹具导入（T12_E2E_SKIP_FIXTURE=1）');
+    return;
+  }
+  importSqlFixture(fixturePath, 't12-customer-flow.sql');
+  importSqlFixture(redeemFixturePath, 'i74-185-other-merchant.sql');
 }
 
 function resolveMerchantId() {
@@ -220,6 +230,7 @@ export default async function globalSetup() {
         PAYMENT_PROVIDER: 'mock',
         MOCK_PAYMENT_SECRET: process.env.T12_E2E_MOCK_PAYMENT_SECRET ?? 'test-mock-secret',
         PUBLIC_BASE_URL: apiOrigin,
+        REDEEM_LANDING_BASE_URL: process.env.T12_E2E_REDEEM_LANDING_BASE_URL ?? webOrigin,
         LOG_LEVEL: 'warn',
       },
     });

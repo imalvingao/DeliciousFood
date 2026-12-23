@@ -4,7 +4,7 @@ import AppButton from './AppButton';
 import MerchantApplyNotice from './MerchantApplyNotice';
 import Notice from './Notice';
 import PermissionDeniedNotice from './PermissionDeniedNotice';
-import { evaluateRouteAccess, type AccessContext } from '../config/roles';
+import { buildLoginUrlForPath, evaluateRouteAccess, type AccessContext } from '../config/roles';
 import { HOME_ROUTE_PATH, type MiniappRoute } from '../config/routes';
 import { useAuth } from '../services/auth-context';
 import { safeRedirect, safeRelaunch } from '../services/navigation';
@@ -13,6 +13,8 @@ import './RouteGuard.css';
 interface RouteGuardProps {
   route: MiniappRoute;
   children: ReactNode;
+  /** 未登录回跳的完整入口路径（可含受控 query，如核销确认页的 code） */
+  entryPath?: string;
 }
 
 /**
@@ -22,7 +24,7 @@ interface RouteGuardProps {
  * - 无商户角色：展示「申请入驻」提示，不渲染页面内容；
  * - 商户页面无对应权限：展示无权限提示，不渲染页面内容。
  */
-export default function RouteGuard({ route, children }: RouteGuardProps) {
+export default function RouteGuard({ route, children, entryPath }: RouteGuardProps) {
   const auth = useAuth();
   const context: AccessContext = {
     authenticated: auth.status === 'authenticated',
@@ -31,16 +33,16 @@ export default function RouteGuard({ route, children }: RouteGuardProps) {
     permissions: auth.me?.permissions,
   };
   const decision = evaluateRouteAccess(route.path, context);
+  const loginUrl =
+    decision.status === 'login-required'
+      ? buildLoginUrlForPath(entryPath || route.path)
+      : decision.loginUrl;
 
   useEffect(() => {
-    if (
-      auth.status === 'unauthenticated' &&
-      decision.status === 'login-required' &&
-      decision.loginUrl
-    ) {
-      safeRedirect(decision.loginUrl);
+    if (auth.status === 'unauthenticated' && decision.status === 'login-required' && loginUrl) {
+      safeRedirect(loginUrl);
     }
-  }, [auth.status, decision.status, decision.loginUrl]);
+  }, [auth.status, decision.status, loginUrl]);
 
   if (auth.status === 'checking') {
     return (
@@ -71,11 +73,11 @@ export default function RouteGuard({ route, children }: RouteGuardProps) {
   }
 
   if (decision.status === 'login-required') {
-    const loginUrl = decision.loginUrl ?? `/${HOME_ROUTE_PATH}`;
+    const target = loginUrl ?? `/${HOME_ROUTE_PATH}`;
     return (
       <View className="route-guard" data-testid="login-required">
         <Text className="route-guard__text">未登录，正在前往登录…</Text>
-        <Navigator className="route-guard__link" url={loginUrl} data-testid="login-required-link">
+        <Navigator className="route-guard__link" url={target} data-testid="login-required-link">
           前往登录
         </Navigator>
       </View>

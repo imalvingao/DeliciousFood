@@ -360,7 +360,8 @@ describe('T12 真实后端顾客端全流程', () => {
     fireEvent.click(screen.getByTestId('mock-pay-confirm'));
     expect(await screen.findByTestId('booking-success')).toBeTruthy();
     expect(screen.getByText('预订成功')).toBeTruthy();
-    expect(screen.getByTestId('booking-paid-hint').textContent).toContain('等待商户确认');
+    expect(screen.getByTestId('booking-paid-hint').textContent).toContain('核销码');
+    expect(await screen.findByTestId('booking-redeem-code')).toBeTruthy();
     const bookingNoText = screen.getByTestId('booking-success-no').textContent ?? '';
     const bookingNo = bookingNoText.replace('订单号：', '').trim();
     expect(bookingNo.length).toBeGreaterThan(8);
@@ -378,7 +379,8 @@ describe('T12 真实后端顾客端全流程', () => {
     expect(await screen.findByTestId('booking-detail')).toBeTruthy();
     expect(screen.getByTestId('booking-status').textContent).toContain('已支付');
     expect(screen.getByTestId('paid-wait-confirm-hint')).toBeTruthy();
-    expect(screen.queryByTestId('redeem-code-button')).toBeNull();
+    // 支付成功后立即提供核销码，paid 待接单亦可出示
+    expect(screen.getByTestId('redeem-code-button')).toBeTruthy();
     const orderCard = screen.getByTestId('order-rule-snapshot');
     expectMainRuleText(orderCard.textContent ?? '', backendSession.rule_snapshot as RuleSnapshot);
     expect(within(orderCard).getByTestId('rule-deduction-note').textContent).toContain('抵扣');

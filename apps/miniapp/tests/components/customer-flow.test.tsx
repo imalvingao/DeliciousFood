@@ -231,7 +231,14 @@ describe('预约与规则确认（T12 组件）', () => {
     expect(await screen.findByTestId('booking-success')).toBeTruthy();
     expect(customerService.mockConfirmPayment).toHaveBeenCalledWith('pay_test_1');
     expect(screen.getByText('预订成功')).toBeTruthy();
-    expect(screen.getByTestId('booking-paid-hint').textContent).toContain('等待商户确认');
+    expect(screen.getByTestId('booking-paid-hint').textContent).toContain('核销码');
+    // 支付成功立即提供核销码（paid 待接单亦可出示，绝不伪造二维码）
+    expect(await screen.findByTestId('booking-redeem-code')).toBeTruthy();
+    expect(customerService.fetchRedeemToken).toHaveBeenCalledWith('b_test_1');
+    const qr = screen.getByTestId('booking-redeem-qr');
+    expect(qr.getAttribute('data-qr-value')).toContain('dfredeem://rdm_test_token_123');
+    expect(screen.getByTestId('booking-redeem-qr-image')).toBeTruthy();
+    expect(screen.getByTestId('booking-redeem-countdown')).toBeTruthy();
     // 成功页仍展示订单 rule_snapshot
     expect(screen.getByTestId('booking-order-rule-snapshot').textContent).toContain(
       MOCK_RULE_SNAPSHOT.refund_policy_text,
@@ -577,13 +584,29 @@ describe('订单列表与详情（T12 组件）', () => {
     expect(screen.getByTestId('booking-action-success').textContent).toContain('17.60 元');
   });
 
-  it('已支付待确认提示；仅已确认可生成核销码', async () => {
+  it('已支付待接单提示与取消入口；paid 亦可立即出示核销码', async () => {
     renderDetail();
     customerMockState.bookingDetail.booking = { ...MOCK_BOOKING, status: 'paid' };
     renderWithAuth(<CustomerBookings />);
-    expect(await screen.findByTestId('paid-wait-confirm-hint')).toBeTruthy();
-    expect(screen.queryByTestId('redeem-code-button')).toBeNull();
+    const hint = await screen.findByTestId('paid-wait-confirm-hint');
+    expect(hint.textContent).toContain('待商户接单');
+    expect(hint.textContent).toContain('核销码');
     expect(screen.getByTestId('open-cancel-panel')).toBeTruthy();
+    const button = screen.getByTestId('redeem-code-button');
+    expect(button.textContent).toContain('出示核销码');
+
+    fireEvent.click(button);
+    expect(await screen.findByTestId('redeem-code')).toBeTruthy();
+    expect(customerService.fetchRedeemToken).toHaveBeenCalledWith('b_test_1');
+    expect(screen.getByTestId('redeem-token').textContent).toBe('rdm_test_token_123');
+    expect(screen.getByTestId('redeem-qr').getAttribute('data-qr-value')).toContain('dfredeem://rdm_test_token_123');
+
+    fireEvent.click(screen.getByTestId('open-fullscreen-redeem'));
+    expect(await screen.findByTestId('redeem-fullscreen')).toBeTruthy();
+    expect(screen.getByTestId('fullscreen-redeem-qr')).toBeTruthy();
+    expect(screen.getByTestId('fullscreen-order-no').textContent).toBe('BK202612220001');
+    fireEvent.click(screen.getByTestId('close-fullscreen-redeem'));
+    await waitFor(() => expect(screen.queryByTestId('redeem-fullscreen')).toBeNull());
   });
 
   it('已核销订单展示核销信息与评价入口，不展示取消按钮', async () => {

@@ -11,6 +11,7 @@ import {
   MERCHANT_BILLS_ROUTE_PATH,
   MERCHANT_DASHBOARD_ROUTE_PATH,
   MERCHANT_LOGIN_ROUTE_PATH,
+  MERCHANT_REDEEM_CONFIRM_ROUTE_PATH,
   MERCHANT_ROUTES,
 } from './routes.ts';
 import {
@@ -163,9 +164,9 @@ test('resolveMerchantAccess：无角色 / 无上下文时不具备工作台权�
   assert.deepEqual(staff.permissions, [PERM_CONTENT_PUBLISH, PERM_TRADE_REDEEM]);
 });
 
-test('ROUTE_REQUIREMENTS 覆盖全部 18 条路由', () => {
-  assert.equal(ALL_ROUTES.length, 18);
-  assert.equal(Object.keys(ROUTE_REQUIREMENTS).length, 18);
+test('ROUTE_REQUIREMENTS 覆盖全部 19 条路由', () => {
+  assert.equal(ALL_ROUTES.length, 19);
+  assert.equal(Object.keys(ROUTE_REQUIREMENTS).length, 19);
   for (const route of ALL_ROUTES) {
     assert.ok(ROUTE_REQUIREMENTS[route.path], `缺少路由访问要求：${route.path}`);
   }
@@ -197,6 +198,12 @@ test('evaluateRouteAccess：未登录访问受保护页返回 login-required 并
     buildLoginUrlForPath(MERCHANT_BILLS_ROUTE_PATH),
     `/${MERCHANT_LOGIN_ROUTE_PATH}?redirect=${encodeURIComponent(`/${MERCHANT_BILLS_ROUTE_PATH}`)}`,
   );
+  // 扫码落地页保留 code：仍应进入商户登录页而非顾客首页
+  const landing = `/${MERCHANT_REDEEM_CONFIRM_ROUTE_PATH}?code=tok.sig`;
+  assert.equal(
+    buildLoginUrlForPath(landing),
+    `/${MERCHANT_LOGIN_ROUTE_PATH}?redirect=${encodeURIComponent(landing)}`,
+  );
 });
 
 test('evaluateRouteAccess：顾客登录后可访问顾客端受保护页', () => {
@@ -216,6 +223,7 @@ test('evaluateRouteAccess：顾客访问商户页返回 merchant-apply（提示�
     MERCHANT_DASHBOARD_ROUTE_PATH,
     'pages/merchant/orders/index',
     'pages/merchant/redeem/index',
+    'pages/merchant/redeem-confirm/index',
     'pages/merchant/refunds/index',
     MERCHANT_BILLS_ROUTE_PATH,
   ]) {
@@ -248,6 +256,7 @@ test('evaluateRouteAccess：merchant_staff 默认可访问 dashboard/orders/rede
   assert.equal(evaluateRouteAccess(MERCHANT_DASHBOARD_ROUTE_PATH, staffAuth).status, 'allow');
   assert.equal(evaluateRouteAccess('pages/merchant/orders/index', staffAuth).status, 'allow');
   assert.equal(evaluateRouteAccess('pages/merchant/redeem/index', staffAuth).status, 'allow');
+  assert.equal(evaluateRouteAccess('pages/merchant/redeem-confirm/index', staffAuth).status, 'allow');
   assert.equal(evaluateRouteAccess(MERCHANT_BILLS_ROUTE_PATH, staffAuth).status, 'allow');
   assert.equal(evaluateRouteAccess(MERCHANT_AI_MATERIAL_ROUTE_PATH, staffAuth).status, 'allow');
   assert.equal(evaluateRouteAccess(MERCHANT_AI_BUSINESS_ROUTE_PATH, staffAuth).status, 'allow');
@@ -267,6 +276,7 @@ test('evaluateRouteAccess：显式权限覆盖默认权限；owner 专属页面�
   assert.equal(evaluateRouteAccess('pages/merchant/reviews/index', staffWithPublish).status, 'allow');
   assert.equal(evaluateRouteAccess('pages/merchant/session-media/index', staffWithPublish).status, 'allow');
   assert.equal(evaluateRouteAccess('pages/merchant/redeem/index', staffWithPublish).status, 'forbidden');
+  assert.equal(evaluateRouteAccess('pages/merchant/redeem-confirm/index', staffWithPublish).status, 'forbidden');
   assert.equal(evaluateRouteAccess('pages/merchant/session-edit/index', staffWithPublish).status, 'forbidden');
 
   const staffWithAll: AccessContext = {
@@ -294,7 +304,13 @@ test('evaluateRouteAccess：显式权限覆盖默认权限；owner 专属页面�
 test('merchantRoutesFor：仅返回已授权入口，排除登录页', () => {
   const ownerRoutes = merchantRoutesFor(ownerAuth).map((route) => route.path);
   assert.equal(ownerRoutes.includes(MERCHANT_LOGIN_ROUTE_PATH), false);
-  assert.equal(ownerRoutes.length, MERCHANT_ROUTES.length - 1);
+  assert.equal(
+    ownerRoutes.length,
+    MERCHANT_ROUTES.filter(
+      (route) => route.path !== MERCHANT_LOGIN_ROUTE_PATH && !route.hiddenInNav,
+    ).length,
+  );
+  assert.equal(ownerRoutes.includes('pages/merchant/redeem-confirm/index'), false);
   assert.equal(ownerRoutes.includes(MERCHANT_DASHBOARD_ROUTE_PATH), true);
   assert.equal(ownerRoutes.includes(MERCHANT_BILLS_ROUTE_PATH), true);
 

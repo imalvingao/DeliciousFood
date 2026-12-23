@@ -127,6 +127,13 @@ func merchantRouteRule(method, route string) authz.Check {
 	both := authz.Check{Roles: []string{authz.RoleMerchantOwner, authz.RoleMerchantStaff}}
 	ownerOnly := authz.Check{Roles: []string{authz.RoleMerchantOwner}}
 	if method == http.MethodGet {
+		if route == "/v1/merchant/redemptions/lookup" {
+			return authz.Check{
+				Roles:              []string{authz.RoleMerchantOwner, authz.RoleMerchantStaff},
+				Permission:         authz.PermTradeRedeem,
+				AllowPlatformAdmin: false,
+			}
+		}
 		return both
 	}
 	withPerm := func(perm string) authz.Check {

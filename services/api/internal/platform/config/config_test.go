@@ -56,6 +56,37 @@ func TestLoadProductNameAndSeedCityCodeOverride(t *testing.T) {
 	}
 }
 
+func TestRedeemLandingBaseURLFallback(t *testing.T) {
+	c, err := LoadFrom(envMap(map[string]string{
+		"PUBLIC_BASE_URL": "https://df.example.com/",
+	}))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if c.RedeemLandingBaseURL != "https://df.example.com" {
+		t.Errorf("RedeemLandingBaseURL = %q, want fallback to PublicBaseURL", c.RedeemLandingBaseURL)
+	}
+
+	override, err := LoadFrom(envMap(map[string]string{
+		"PUBLIC_BASE_URL":         "https://df.example.com",
+		"REDEEM_LANDING_BASE_URL": "https://redeem.example.com/",
+	}))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if override.RedeemLandingBaseURL != "https://redeem.example.com" {
+		t.Errorf("RedeemLandingBaseURL = %q, want explicit REDEEM_LANDING_BASE_URL", override.RedeemLandingBaseURL)
+	}
+
+	empty, err := LoadFrom(envMap(nil))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if empty.RedeemLandingBaseURL != "" {
+		t.Errorf("RedeemLandingBaseURL = %q, want empty when neither configured", empty.RedeemLandingBaseURL)
+	}
+}
+
 func TestNormalizeDSN(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"mysql://u:p@tcp(127.0.0.1:3306)/db?parseTime=true", "u:p@tcp(127.0.0.1:3306)/db?parseTime=true"},

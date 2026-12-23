@@ -2495,6 +2495,9 @@ type MerchantRedeemRequest struct {
 	// BookingNo 订单号（与 redeem_token 二选一）
 	BookingNo *string `json:"booking_no,omitempty"`
 
+	// ConfirmOrder 仅当订单为 paid 待接单时使用；true 表示商户已显式确认接单，服务端在同一事务内先确认接单（paid→confirmed）再核销（→redeemed）；缺省/false 时拒绝待接单订单，不自动接单
+	ConfirmOrder *bool `json:"confirm_order,omitempty"`
+
 	// RedeemToken 核销凭证
 	RedeemToken *string `json:"redeem_token,omitempty"`
 }
@@ -3362,7 +3365,7 @@ type RedeemTokenResponse struct {
 	// ExpiresAt 过期时间（RFC3339 UTC）
 	ExpiresAt time.Time `json:"expires_at"`
 
-	// QrPayload 二维码内容（可选）
+	// QrPayload 二维码内容（可选；配置 REDEEM_LANDING_BASE_URL/PUBLIC_BASE_URL 时为核销确认页 HTTPS 落地地址，否则为 dfredeem:// 占位协议）
 	QrPayload *string `json:"qr_payload,omitempty"`
 
 	// RedeemToken 核销凭证（短时效）
@@ -3400,11 +3403,14 @@ type Redemption struct {
 type RedemptionLookupResponse struct {
 	Booking Booking `json:"booking"`
 
-	// CanRedeem 是否可核销
+	// CanRedeem 是否可直接核销（仅 confirmed 且无核销记录时为 true；paid 待接单为 false 且 requires_order_confirm=true，需商户在确认页显式确认接单并核销）
 	CanRedeem bool `json:"can_redeem"`
 
 	// Reason 不可核销原因（可空）
 	Reason *string `json:"reason,omitempty"`
+
+	// RequiresOrderConfirm 订单为 paid 待接单，需商户在确认页显式确认接单并核销时为 true（此时 can_redeem=false）
+	RequiresOrderConfirm *bool `json:"requires_order_confirm,omitempty"`
 }
 
 // Refund defines model for Refund.

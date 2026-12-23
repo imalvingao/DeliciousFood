@@ -3,42 +3,71 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  min-height: 80rpx;
-  padding: 16rpx 32rpx;
-  border-radius: 12rpx;
-  background-color: #1677ff;
+  min-height: 88rpx;
+  padding: 20rpx 32rpx;
+  border-radius: 28rpx;
+  background: linear-gradient(135deg, #ff7a1a 0%, #ff5a1f 100%);
   color: #ffffff;
   font-size: 30rpx;
-  font-weight: 500;
+  font-weight: 700;
   text-align: center;
   cursor: pointer;
+  box-shadow: 0 10rpx 24rpx rgba(255, 90, 31, 0.24);
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.app-button:active {
+  background: #e2470f;
+  transform: scale(0.985);
+  box-shadow: 0 4rpx 14rpx rgba(226, 71, 15, 0.24);
 }
 
 .app-button__label {
   color: inherit;
   font-size: inherit;
+  font-weight: inherit;
 }
 
 .app-button--secondary {
-  background-color: #ffffff;
-  color: #1677ff;
-  border: 1px solid #1677ff;
+  background: #ffffff;
+  color: #1f1712;
+  border: 1px solid #f1e6db;
+  box-shadow: none;
+}
+
+.app-button--secondary:active {
+  background: #f6efe8;
+  transform: scale(0.985);
 }
 
 .app-button--danger {
-  background-color: #d54941;
-  color: #ffffff;
+  background: #ffe9ea;
+  color: #d93a3f;
+  border: 1px solid #ffc9cb;
+  box-shadow: none;
+}
+
+.app-button--danger:active {
+  background: #ffd6d7;
+  transform: scale(0.985);
 }
 
 .app-button--text {
-  background-color: transparent;
-  color: #1677ff;
+  background: transparent;
+  color: #ff5a1f;
   border: none;
-  min-height: 64rpx;
+  box-shadow: none;
+  min-height: 72rpx;
   padding: 8rpx 16rpx;
 }
 
+.app-button--text:active {
+  background: #fff0e8;
+  transform: none;
+}
+
 .app-button--disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
+  box-shadow: none;
 }

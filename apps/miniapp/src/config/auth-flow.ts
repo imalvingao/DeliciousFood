@@ -9,6 +9,7 @@ import type { components } from 'api-client';
 import {
   findRoute,
   MERCHANT_DASHBOARD_ROUTE_PATH,
+  MERCHANT_REDEEM_CONFIRM_ROUTE_PATH,
   sectionOf,
   type MiniappSection,
 } from './routes.ts';
@@ -266,6 +267,70 @@ export function sanitizeRedirectPath(raw?: string | null): string | undefined {
   return value;
 }
 
+/** 核销凭证允许字符（base64url + '.' 签名，或订单号）；限制长度防止超长回跳参数。 */
+const SAFE_REDEEM_CODE_PATTERN = /^[A-Za-z0-9._~-]{1,2048}$/;
+
+function readQueryParam(query: string, key: string): string | undefined {
+  for (const part of query.split('&')) {
+    if (!part) continue;
+    const eq = part.indexOf('=');
+    const name = eq >= 0 ? part.slice(0, eq) : part;
+    if (name !== key) continue;
+    const rawValue = eq >= 0 ? part.slice(eq + 1) : '';
+    try {
+      return decodeURIComponent(rawValue.replace(/\+/g, ' '));
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 回跳目标白名单（保留核销确认页的 code 参数，其余页面照旧剥离 query/hash）：
+ * - 微信扫码落地页 pages/merchant/redeem-confirm/index 需要跨登录保留 ?code=核销凭证；
+ * - 仅保留经过字符校验的 code 参数，拒绝其他参数和外链；
+ * - 其他页面继续使用 sanitizeRedirectPath，保持原有行为不变。
+ */
+export function sanitizeRedirectTarget(raw?: string | null): string | undefined {
+  let value = (raw ?? '').trim();
+  if (!value) {
+    return undefined;
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith('//')) {
+    return undefined;
+  }
+  if (/%2f|%3f|%23|%3d/i.test(value)) {
+    try {
+      value = decodeURIComponent(value);
+    } catch {
+      return undefined;
+    }
+  }
+  value = value.split('#')[0];
+  const queryIndex = value.indexOf('?');
+  const pathPart = queryIndex >= 0 ? value.slice(0, queryIndex) : value;
+  const queryPart = queryIndex >= 0 ? value.slice(queryIndex + 1) : '';
+  const safePath = sanitizeRedirectPath(pathPart);
+  if (!safePath) {
+    return undefined;
+  }
+  if (safePath !== MERCHANT_REDEEM_CONFIRM_ROUTE_PATH) {
+    return safePath;
+  }
+  const code = readQueryParam(queryPart, 'code')?.trim();
+  if (code && SAFE_REDEEM_CODE_PATTERN.test(code)) {
+    return `${safePath}?code=${encodeURIComponent(code)}`;
+  }
+  return safePath;
+}
+
+/** 回跳目标是否为核销确认页（用于登录页展示扫码上下文提示）。 */
+export function isRedeemConfirmRedirect(raw?: string | null): boolean {
+  const target = sanitizeRedirectTarget(raw);
+  return target === MERCHANT_REDEEM_CONFIRM_ROUTE_PATH || Boolean(target?.startsWith(`${MERCHANT_REDEEM_CONFIRM_ROUTE_PATH}?`));
+}
+
 export interface PostLoginDestinationInput {
   /** 发起登录的入口端：顾客端首页登录面板 / 商户登录页 */
   section: MiniappSection;
@@ -282,10 +347,11 @@ export interface PostLoginDestinationInput {
  *   无商户权限返回 undefined（停留在登录页并展示「申请入驻」提示）。
  */
 export function resolvePostLoginDestination(input: PostLoginDestinationInput): string | undefined {
-  const redirect = sanitizeRedirectPath(input.redirect);
+  const redirect = sanitizeRedirectTarget(input.redirect);
   if (input.section === 'merchant') {
     if (redirect) {
-      if (sectionOf(redirect) === 'merchant') {
+      const redirectPath = redirect.split('?')[0] ?? redirect;
+      if (sectionOf(redirectPath) === 'merchant') {
         return input.hasMerchantAccess ? `/${redirect}` : undefined;
       }
       return `/${redirect}`;

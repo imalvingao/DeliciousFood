@@ -364,7 +364,14 @@ test('全链路：选时段/菜品 → 规则确认（rule_snapshot）→ Mock �
 
   await tid(page, 'mock-pay-confirm').click();
   await expect(tid(page, 'booking-success')).toBeVisible();
-  await expect(tid(page, 'booking-paid-hint')).toContainText('等待商户确认');
+  await expect(tid(page, 'booking-paid-hint')).toContainText('待商户接单');
+  await expect(tid(page, 'booking-paid-hint')).toContainText('核销码已可出示');
+  const successQrCard = tid(page, 'booking-redeem-code');
+  await expect(successQrCard).toBeVisible();
+  await expect(successQrCard.getByTestId('booking-redeem-qr-image')).toBeVisible();
+  await expect(successQrCard.getByTestId('redeem-qr-payload')).toContainText(
+    '/pages/merchant/redeem-confirm/index?code=',
+  );
   const bookingNoText = await tid(page, 'booking-success-no').innerText();
   const bookingNo = bookingNoText.replace('订单号：', '').trim();
   expect(bookingNo.length).toBeGreaterThan(8);
@@ -380,8 +387,9 @@ test('全链路：选时段/菜品 → 规则确认（rule_snapshot）→ Mock �
   await expect(tid(page, 'booking-detail')).toBeVisible();
   await expect(tid(page, 'booking-no')).toContainText(bookingNo);
   await expect(tid(page, 'booking-status')).toContainText('已支付');
-  await expect(tid(page, 'paid-wait-confirm-hint')).toBeVisible();
-  await expect(tid(page, 'redeem-code-button')).toHaveCount(0);
+  await expect(tid(page, 'paid-wait-confirm-hint')).toContainText('待商户接单');
+  await expect(tid(page, 'paid-wait-confirm-hint')).toContainText('已可出示核销码');
+  await expect(tid(page, 'redeem-code-button')).toBeVisible();
   const orderRule = tid(page, 'order-rule-snapshot');
   await expect(orderRule.getByTestId('rule-deduction-note')).toContainText('抵扣');
   expectMainRuleText((await orderRule.innerText()).replace(/\s+/g, ' '));
@@ -394,7 +402,7 @@ test('全链路：选时段/菜品 → 规则确认（rule_snapshot）→ Mock �
   await expect(tid(page, 'redeem-code')).toBeVisible();
   const redeemToken = (await tid(page, 'redeem-token').innerText()).trim();
   expect(redeemToken.length).toBeGreaterThan(10);
-  await expect(tid(page, 'redeem-qr-payload')).toContainText(`dfredeem://${redeemToken}`);
+  await expect(tid(page, 'redeem-qr-payload')).toContainText('/pages/merchant/redeem-confirm/index?code=');
 
   // 商户核销后：订单变为已核销，进入评价页提交评价
   await merchantRedeem(redeemToken);

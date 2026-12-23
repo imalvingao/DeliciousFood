@@ -579,6 +579,17 @@ async function defaultRequestBookingRefund(
   return { refund, booking: updated };
 }
 
+const REDEEM_BLOCK_REASONS: Record<string, string> = {
+  pending_payment: '订单未支付，不可核销',
+  paid: '订单已支付，待商户确认接单；确认接单并核销后可完成核销',
+  refund_pending: '订单退款中，不可核销',
+  refunded: '订单已退款，不可核销',
+  cancelled: '订单已取消，不可核销',
+  expired: '订单已过期，不可核销',
+  closed_no_show: '订单已爽约关闭，不可核销',
+  redeemed: '订单已核销，不可重复核销',
+};
+
 async function defaultLookupRedemption(code: string): Promise<RedemptionLookupResponse> {
   const override = merchantState.redemptionLookupOverrides.get(code);
   if (override) {
@@ -589,13 +600,24 @@ async function defaultLookupRedemption(code: string): Promise<RedemptionLookupRe
     (item) => item.booking_no === (mappedBookingNo ?? code),
   );
   if (!booking) {
-    throw notFound('订单不存在');
+    throw notFound('订单不存在或不属于当前商户');
   }
-  const canRedeem = booking.status === 'confirmed';
+  if (booking.status === 'confirmed') {
+    return { booking, can_redeem: true, requires_order_confirm: false };
+  }
+  if (booking.status === 'paid') {
+    return {
+      booking,
+      can_redeem: false,
+      requires_order_confirm: true,
+      reason: REDEEM_BLOCK_REASONS.paid,
+    };
+  }
   return {
     booking,
-    can_redeem: canRedeem,
-    reason: canRedeem ? undefined : '订单状态不可核销',
+    can_redeem: false,
+    requires_order_confirm: false,
+    reason: REDEEM_BLOCK_REASONS[booking.status] ?? '订单当前状态不可核销',
   };
 }
 
@@ -612,8 +634,21 @@ async function defaultRedeemMerchant(body: MerchantRedeemRequest): Promise<Redee
   if (order.status === 'redeemed') {
     throw new ApiError({ code: 'ALREADY_REDEEMED', status: 409, message: '订单已核销，不可重复核销' });
   }
-  if (order.status !== 'confirmed') {
-    throw new ApiError({ code: 'INVALID_STATE_TRANSITION', status: 409, message: '当前订单状态不可核销' });
+  if (order.status === 'paid') {
+    if (body.confirm_order !== true) {
+      throw new ApiError({
+        code: 'INVALID_STATE_TRANSITION',
+        status: 409,
+        message: '订单待接单，请先确认接单后再核销',
+      });
+    }
+    updateOrderStatus(order.id, { status: 'confirmed' });
+  } else if (order.status !== 'confirmed') {
+    throw new ApiError({
+      code: 'INVALID_STATE_TRANSITION',
+      status: 409,
+      message: REDEEM_BLOCK_REASONS[order.status] ?? '订单当前状态不可核销',
+    });
   }
   const now = nowIso();
   const updated = updateOrderStatus(order.id, { status: 'redeemed', redeemed_at: now });

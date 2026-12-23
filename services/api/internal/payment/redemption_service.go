@@ -26,7 +26,8 @@ type redeemTokenPayload struct {
 	ExpiresAt int64  `json:"exp"`
 }
 
-// GenerateRedeemToken 为已确认订单生成短期签名核销凭证（仅下单顾客本人或平台管理员）。
+// GenerateRedeemToken 为已支付/已确认订单生成短期签名核销凭证（仅下单顾客本人或平台管理员）。
+// 业务规则：服务端确认支付成功后立即允许出码（paid 待接单与 confirmed 均可），未支付/退款/取消/已核销等状态拒绝。
 func (s *Service) GenerateRedeemToken(ctx context.Context, access Access, bookingID string) (string, time.Time, error) {
 	b, err := s.repo.GetBookingByID(ctx, bookingID)
 	if err != nil {
@@ -41,8 +42,8 @@ func (s *Service) GenerateRedeemToken(ctx context.Context, access Access, bookin
 	if b.Status == BookingStatusRedeemed {
 		return "", time.Time{}, apperr.Gone("订单已核销")
 	}
-	if b.Status != BookingStatusConfirmed {
-		return "", time.Time{}, apperr.InvalidStateTransition(b.Status, BookingStatusRedeemed, "仅已确认订单可生成核销凭证")
+	if b.Status != BookingStatusPaid && b.Status != BookingStatusConfirmed {
+		return "", time.Time{}, apperr.InvalidStateTransition(b.Status, BookingStatusRedeemed, redeemBlockReason(b.Status))
 	}
 	now := s.now()
 	exp := now.Add(redeemTokenTTL)
@@ -96,14 +97,39 @@ func looksLikeRedeemToken(code string) bool {
 
 // RedemptionLookupResult 是商户核销查询结果。
 type RedemptionLookupResult struct {
-	Booking   CreateBookingView
-	CanRedeem bool
-	Reason    string
+	Booking              CreateBookingView
+	CanRedeem            bool
+	RequiresOrderConfirm bool
+	Reason               string
+}
+
+// redeemBlockReason 返回不可核销状态的统一文案（不泄露其他订单信息）。
+func redeemBlockReason(status string) string {
+	switch status {
+	case BookingStatusPendingPayment:
+		return "订单未支付，不可核销"
+	case BookingStatusPaid:
+		return "订单已支付，待商户确认接单；确认接单并核销后可完成核销"
+	case BookingStatusRefundPending:
+		return "订单退款中，不可核销"
+	case BookingStatusRefunded:
+		return "订单已退款，不可核销"
+	case BookingStatusCancelled:
+		return "订单已取消，不可核销"
+	case BookingStatusExpired:
+		return "订单已过期，不可核销"
+	case BookingStatusClosedNoShow:
+		return "订单已爽约关闭，不可核销"
+	case BookingStatusRedeemed:
+		return "订单已核销，不可重复核销"
+	default:
+		return "订单当前状态不可核销"
+	}
 }
 
 // MerchantLookup 商户扫码/输入凭证查询订单是否可核销。code 可为核销凭证（redeem_token）或订单号。
 func (s *Service) MerchantLookup(ctx context.Context, access Access, code string) (*RedemptionLookupResult, error) {
-	if access.MerchantID == "" || !access.merchantRole() {
+	if access.MerchantID == "" || !access.merchantRole() || !access.CanRedeem {
 		return nil, apperr.Forbidden("没有操作权限")
 	}
 	code = strings.TrimSpace(code)
@@ -128,19 +154,23 @@ func (s *Service) MerchantLookup(ctx context.Context, access Access, code string
 		return nil, dberr.Map(err, "", "")
 	}
 	if b == nil || b.MerchantID != access.MerchantID {
-		return nil, apperr.NotFound("订单不存在")
+		return nil, apperr.NotFound("订单不存在或不属于当前商户")
 	}
 	view, err := s.buildBookingView(ctx, b)
 	if err != nil {
 		return nil, err
 	}
-	res := &RedemptionLookupResult{Booking: *view, CanRedeem: true}
+	res := &RedemptionLookupResult{Booking: *view, CanRedeem: false}
 	if b.Status == BookingStatusRedeemed || view.Redemption != nil {
-		res.CanRedeem = false
-		res.Reason = "订单已核销，不可重复核销"
-	} else if b.Status != BookingStatusConfirmed {
-		res.CanRedeem = false
-		res.Reason = "订单当前状态不可核销: " + b.Status
+		res.Reason = redeemBlockReason(BookingStatusRedeemed)
+	} else if b.Status == BookingStatusPaid {
+		// paid 待接单：凭证可查询，但必须由商户在确认页显式确认接单后才能核销，不静默自动接单。
+		res.RequiresOrderConfirm = true
+		res.Reason = redeemBlockReason(BookingStatusPaid)
+	} else if b.Status == BookingStatusConfirmed {
+		res.CanRedeem = true
+	} else {
+		res.Reason = redeemBlockReason(b.Status)
 	}
 	return res, nil
 }
@@ -152,8 +182,14 @@ type MerchantRedeemResult struct {
 }
 
 // MerchantRedeem 商户核销：支持订单号或签名核销凭证（凭证优先），同一订单仅可成功核销一次。
+// 默认不自动确认待接单（paid）订单；需要显式确认接单时使用 MerchantRedeemWithConfirm。
 func (s *Service) MerchantRedeem(ctx context.Context, access Access, bookingNo, redeemToken string) (*MerchantRedeemResult, error) {
-	if access.MerchantID == "" || !access.merchantRole() {
+	return s.MerchantRedeemWithConfirm(ctx, access, bookingNo, redeemToken, false)
+}
+
+// MerchantRedeemWithConfirm 商户核销；confirmOrder=true 且订单为 paid 时，在同一事务内先确认接单再核销。
+func (s *Service) MerchantRedeemWithConfirm(ctx context.Context, access Access, bookingNo, redeemToken string, confirmOrder bool) (*MerchantRedeemResult, error) {
+	if access.MerchantID == "" || !access.merchantRole() || !access.CanRedeem {
 		return nil, apperr.Forbidden("没有操作权限")
 	}
 	bookingNo = strings.TrimSpace(bookingNo)
@@ -163,7 +199,7 @@ func (s *Service) MerchantRedeem(ctx context.Context, access Access, bookingNo, 
 		if err != nil {
 			return nil, err
 		}
-		return s.redeemBooking(ctx, access, bookingID, redeemToken, RedeemMethodMerchantScan)
+		return s.redeemBooking(ctx, access, bookingID, redeemToken, RedeemMethodMerchantScan, confirmOrder)
 	}
 	if bookingNo == "" {
 		return nil, validationErr("请输入订单号或出示核销凭证", map[string]string{"booking_no": "与 redeem_token 至少填写一项"})
@@ -173,21 +209,21 @@ func (s *Service) MerchantRedeem(ctx context.Context, access Access, bookingNo, 
 		return nil, dberr.Map(err, "", "")
 	}
 	if b == nil || b.MerchantID != access.MerchantID {
-		return nil, apperr.NotFound("订单不存在")
+		return nil, apperr.NotFound("订单不存在或不属于当前商户")
 	}
-	return s.redeemBooking(ctx, access, b.ID, bookingNo, RedeemMethodStaffConfirm)
+	return s.redeemBooking(ctx, access, b.ID, bookingNo, RedeemMethodStaffConfirm, confirmOrder)
 }
 
 // RedeemBookingByID 按订单 ID 核销（POST /v1/bookings/{id}/redeem）。
 func (s *Service) RedeemBookingByID(ctx context.Context, access Access, bookingID, code string) (*MerchantRedeemResult, error) {
-	if access.MerchantID == "" || !access.merchantRole() {
+	if access.MerchantID == "" || !access.merchantRole() || !access.CanRedeem {
 		return nil, apperr.Forbidden("没有操作权限")
 	}
 	// 按订单 ID 核销属于商户人工确认（staff_confirm）；顾客扫码核销走 POST /v1/merchant/redemptions。
-	return s.redeemBooking(ctx, access, bookingID, strings.TrimSpace(code), RedeemMethodStaffConfirm)
+	return s.redeemBooking(ctx, access, bookingID, strings.TrimSpace(code), RedeemMethodStaffConfirm, false)
 }
 
-func (s *Service) redeemBooking(ctx context.Context, access Access, bookingID, rawCode, method string) (*MerchantRedeemResult, error) {
+func (s *Service) redeemBooking(ctx context.Context, access Access, bookingID, rawCode, method string, confirmOrder bool) (*MerchantRedeemResult, error) {
 	var result *MerchantRedeemResult
 	err := s.withWriteTx(ctx, func(tx *gorm.DB) error {
 		txCtx := db.TxContext(ctx, tx)
@@ -197,7 +233,7 @@ func (s *Service) redeemBooking(ctx context.Context, access Access, bookingID, r
 			return dberr.Map(err, "", "")
 		}
 		if b == nil || b.MerchantID != access.MerchantID {
-			return apperr.NotFound("订单不存在")
+			return apperr.NotFound("订单不存在或不属于当前商户")
 		}
 		existing, err := s.repo.GetRedemptionByBooking(txCtx, b.ID)
 		if err != nil {
@@ -206,8 +242,24 @@ func (s *Service) redeemBooking(ctx context.Context, access Access, bookingID, r
 		if b.Status == BookingStatusRedeemed || existing != nil {
 			return apperr.AlreadyRedeemed("订单已核销，不可重复核销")
 		}
-		if b.Status != BookingStatusConfirmed {
-			return apperr.InvalidStateTransition(b.Status, BookingStatusRedeemed, "仅已确认订单可核销")
+		fromStatus := b.Status
+		if b.Status == BookingStatusPaid {
+			if !confirmOrder {
+				return apperr.InvalidStateTransition(b.Status, BookingStatusRedeemed, "订单待接单，请先确认接单后再核销")
+			}
+			// 商户在核销确认页显式点击“确认接单并核销”：同一事务内先完成既有接单确认（paid→confirmed），再核销。
+			if err := s.repo.UpdateBookingFields(txCtx, b.ID, map[string]any{
+				"status": BookingStatusConfirmed, "confirmed_at": now, "updated_at": now,
+			}); err != nil {
+				return dberr.Map(err, "", "")
+			}
+			if err := audit.Record(txCtx, tx, access.event("merchant", b.MerchantID, "booking.confirm", "booking", b.ID,
+				map[string]any{"status": fromStatus}, map[string]any{"status": BookingStatusConfirmed, "via": "redeem_confirm"})); err != nil {
+				return err
+			}
+			b.Status = BookingStatusConfirmed
+		} else if b.Status != BookingStatusConfirmed {
+			return apperr.InvalidStateTransition(b.Status, BookingStatusRedeemed, redeemBlockReason(b.Status))
 		}
 		hashInput := rawCode
 		if hashInput == "" {

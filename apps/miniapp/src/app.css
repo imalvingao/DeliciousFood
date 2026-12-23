@@ -1,5 +1,37 @@
-page {
-  background-color: #f7f8fa;
-  color: #1f2329;
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+page,
+body {
+  background-color: #fff8f2;
+  color: #1f1712;
+  font-family: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 28rpx;
+  line-height: 1.5;
+}
+
+view,
+text,
+input,
+textarea {
+  box-sizing: border-box;
+}
+
+/* 品牌通用 Tokens（I74-184 暖橙 / 墨黑 / 暖米底） */
+:root {
+  --df-orange: #ff5a1f;
+  --df-orange-press: #e2470f;
+  --df-orange-mist: #fff0e8;
+  --df-amber: #ffb020;
+  --df-ink: #17120e;
+  --df-text: #1f1712;
+  --df-text-secondary: #6e6259;
+  --df-text-weak: #a09489;
+  --df-cream: #fff8f2;
+  --df-warm-gray: #f6efe8;
+  --df-border: #f1e6db;
+  --df-success: #0f8a56;
+  --df-success-bg: #e7f6ee;
+  --df-warning: #b45309;
+  --df-warning-bg: #fff4e0;
+  --df-danger: #d93a3f;
+  --df-info: #2f6bff;
+  --df-purple: #6d3fd4;
 }

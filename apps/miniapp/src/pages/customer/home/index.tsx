@@ -135,13 +135,20 @@ export default function CustomerHome() {
   const roleText = orderRoles(auth.roles).map(roleLabel).join(' / ') || '顾客';
 
   return (
-    <View className="home" data-testid="customer-home">
-      <Text className="home__title">{productName}</Text>
-      <Text className="home__subtitle">{homeRoute.description}</Text>
-      <Text className="home__hint">
-        商家端 SaaS 日费：{formatFenAsYuan(SAAS_DAY_FEE_FEN)} 元 / 有效营业日（
-        {SAAS_DAY_FEE_FEN} 分）
-      </Text>
+    <View className={`home ${hasMerchantContext ? 'home--merchant' : ''}`} data-testid="customer-home">
+      {!hasMerchantContext ? (
+        <View className="home__hero">
+          <View className="home__hero-mark">
+            <Text>夜</Text>
+          </View>
+          <Text className="home__title">{productName}</Text>
+          <Text className="home__subtitle">{homeRoute.description}</Text>
+          <Text className="home__hint">
+            商家端 SaaS 日费：{formatFenAsYuan(SAAS_DAY_FEE_FEN)} 元 / 有效营业日（
+            {SAAS_DAY_FEE_FEN} 分）
+          </Text>
+        </View>
+      ) : null}
 
       {hasMerchantContext ? (
         <MerchantHome

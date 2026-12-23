@@ -4,16 +4,18 @@
   box-sizing: border-box;
   padding: 96rpx 48rpx;
   gap: 24rpx;
+  background: #fff8f2;
 }
 
 .route-guard__text {
   font-size: 30rpx;
-  color: #646a73;
+  color: #6e6259;
 }
 
 .route-guard__link {
   font-size: 30rpx;
-  color: #1677ff;
+  color: #ff5a1f;
+  font-weight: 600;
 }
 
 .merchant-apply {
@@ -22,28 +24,31 @@
   box-sizing: border-box;
   padding: 96rpx 48rpx;
   gap: 20rpx;
+  background: #fff8f2;
 }
 
 .merchant-apply__eyebrow {
   font-size: 24rpx;
-  color: #646a73;
+  color: #ff5a1f;
+  font-weight: 700;
+  letter-spacing: 2rpx;
 }
 
 .merchant-apply__title {
   font-size: 44rpx;
-  font-weight: 600;
-  color: #1f2329;
+  font-weight: 800;
+  color: #17120e;
 }
 
 .merchant-apply__desc {
   font-size: 28rpx;
-  color: #4e5969;
+  color: #6e6259;
   line-height: 1.6;
 }
 
 .merchant-apply__hint {
   font-size: 24rpx;
-  color: #8f959e;
+  color: #a09489;
 }
 
 .merchant-apply__actions {
@@ -59,22 +64,24 @@
   box-sizing: border-box;
   padding: 96rpx 48rpx;
   gap: 20rpx;
+  background: #fff8f2;
 }
 
 .permission-denied__title {
   font-size: 40rpx;
-  font-weight: 600;
-  color: #1f2329;
+  font-weight: 800;
+  color: #17120e;
 }
 
 .permission-denied__desc {
   font-size: 28rpx;
-  color: #646a73;
+  color: #6e6259;
   line-height: 1.6;
 }
 
 .permission-denied__link {
   margin-top: 8rpx;
   font-size: 30rpx;
-  color: #1677ff;
+  color: #ff5a1f;
+  font-weight: 600;
 }

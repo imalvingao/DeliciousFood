@@ -8,6 +8,7 @@ import RuleSnapshotCard from './RuleSnapshotCard';
 import {
   describeCustomerError,
   formatDateTime,
+  formatDepositRatio,
   formatTime,
   formatYuan,
   ideaStatusLabel,
@@ -242,6 +243,11 @@ export default function MerchantHome({ shareToken, merchantId: initialMerchantId
     setShareStatus('分享链接已准备，可复制链接发送给好友。');
   };
 
+  const activeItems = activeSession?.items ?? [];
+  const depositRatioText = activeSession?.rule_snapshot?.deposit_ratio_bp
+    ? formatDepositRatio(activeSession.rule_snapshot.deposit_ratio_bp)
+    : null;
+
   return (
     <View className="merchant-home" data-testid="merchant-home">
       {shareInvalid ? (
@@ -272,18 +278,41 @@ export default function MerchantHome({ shareToken, merchantId: initialMerchantId
 
       {today && merchant ? (
         <>
-          <View className="merchant-home__card" data-testid="merchant-card">
+          <View className="merchant-home__hero">
+            <View className="merchant-home__hero-art" aria-hidden="true">
+              <View className="merchant-home__hero-lantern merchant-home__hero-lantern--a" />
+              <View className="merchant-home__hero-lantern merchant-home__hero-lantern--b" />
+              <View className="merchant-home__hero-bowl" />
+              <View className="merchant-home__hero-skewer" />
+            </View>
+            <View className="merchant-home__hero-brand">
+              <View className="merchant-home__brand-mark">
+                <Text>夜</Text>
+              </View>
+              <Text className="merchant-home__hero-kicker">夜宵 · 实时预约</Text>
+            </View>
+            <Text className="merchant-home__hero-title">今晚，吃点好的</Text>
+            <Text className="merchant-home__hero-sub">选时段 · 订金锁座 · 到店付余款</Text>
+          </View>
+
+          <View className="merchant-home__card merchant-home__merchant-card" data-testid="merchant-card">
             <View className="merchant-home__head">
               <View className="merchant-home__head-info">
                 <Text className="merchant-home__merchant-name" data-testid="merchant-name">
                   {merchant.name}
                 </Text>
-                {merchant.category ? <Text className="merchant-home__meta">{merchant.category}</Text> : null}
+                <View className="merchant-home__chips">
+                  {merchant.category ? <Text className="merchant-home__chip">{merchant.category}</Text> : null}
+                  {session ? <Text className="merchant-home__chip merchant-home__chip--green">可预订</Text> : null}
+                  {depositRatioText ? (
+                    <Text className="merchant-home__chip merchant-home__chip--orange">订金 {depositRatioText}</Text>
+                  ) : null}
+                </View>
               </View>
               {auth.status === 'authenticated' ? (
                 <AppButton
-                  label={merchant.following ? '取消关注' : '关注商户'}
-                  variant={merchant.following ? 'secondary' : 'primary'}
+                  label={merchant.following ? '已收藏' : '♡ 收藏'}
+                  variant={merchant.following ? 'secondary' : 'secondary'}
                   testId="follow-button"
                   disabled={followBusy}
                   onClick={() => {
@@ -294,9 +323,11 @@ export default function MerchantHome({ shareToken, merchantId: initialMerchantId
             </View>
             {merchant.description ? <Text className="merchant-home__desc">{merchant.description}</Text> : null}
             {merchant.address ? (
-              <Text className="merchant-home__meta" data-testid="merchant-address">
-                地址：{merchant.address}
-              </Text>
+              <View className="merchant-home__address-row">
+                <Text className="merchant-home__meta" data-testid="merchant-address">
+                  地址：{merchant.address}
+                </Text>
+              </View>
             ) : null}
             {auth.status !== 'authenticated' ? (
               <Text className="merchant-home__login-hint" data-testid="merchant-login-guidance">
@@ -305,8 +336,11 @@ export default function MerchantHome({ shareToken, merchantId: initialMerchantId
             ) : null}
           </View>
 
-          <View className="merchant-home__card" data-testid="today-sessions">
-            <Text className="merchant-home__section-title">今日场次</Text>
+          <View className="merchant-home__section" data-testid="today-sessions">
+            <View className="merchant-home__section-head">
+              <Text className="merchant-home__section-title">今日可约场次</Text>
+              {session ? <Text className="merchant-home__section-extra">按时段预约</Text> : null}
+            </View>
             {session ? (
               <View
                 className="merchant-home__session"
@@ -315,40 +349,55 @@ export default function MerchantHome({ shareToken, merchantId: initialMerchantId
                 aria-label={`查看场次 ${session.title ?? '今日场次'}`}
                 onClick={() => goBooking(session.id)}
               >
-                <Text className="merchant-home__session-title">{session.title || '今日场次'}</Text>
-                <Text className="merchant-home__meta">
-                  时间：{formatDateTime(session.start_at)} - {formatTime(session.end_at)}
-                </Text>
-                {session.address ? <Text className="merchant-home__meta">地点：{session.address}</Text> : null}
-                {session.note ? <Text className="merchant-home__meta">备注：{session.note}</Text> : null}
-                {(session.items ?? []).length > 0 ? (
-                  <View className="merchant-home__menu" data-testid="session-menu-preview">
-                    {(session.items ?? []).map((item) => (
-                      <View key={item.id} className="merchant-home__menu-row" data-testid="menu-preview-item">
-                        <Text className="merchant-home__menu-name">{item.name}</Text>
-                        <Text className="merchant-home__menu-price">{formatYuan(item.price_fen)}</Text>
-                        <Text className="merchant-home__menu-stock">
-                          {item.is_sold_out ? '已售罄' : `剩余 ${item.remaining_qty ?? 0} 份`}
-                        </Text>
-                      </View>
-                    ))}
+                <View className="merchant-home__session-top">
+                  <View className="merchant-home__dish-tile">
+                    <View className="merchant-home__tile-steam" />
+                    <Text className="merchant-home__tile-emoji">🍢</Text>
+                  </View>
+                  <View className="merchant-home__session-main">
+                    <Text className="merchant-home__session-title">{session.title || '今日场次'}</Text>
+                    <Text className="merchant-home__meta">
+                      时间：{formatDateTime(session.start_at)} - {formatTime(session.end_at)}
+                    </Text>
+                    {session.address ? <Text className="merchant-home__meta">地点：{session.address}</Text> : null}
+                    {session.note ? <Text className="merchant-home__meta">备注：{session.note}</Text> : null}
+                  </View>
+                </View>
+                {(session.slots ?? []).length > 0 ? (
+                  <View className="merchant-home__slot-chips">
+                    {(session.slots ?? []).map((slot) => {
+                      const remaining = Math.max((slot.capacity ?? 0) - (slot.booked_count ?? 0), 0);
+                      const label =
+                        slot.status === 'full'
+                          ? '已满'
+                          : slot.status === 'closed'
+                            ? '已关闭'
+                            : `余 ${remaining}`;
+                      return (
+                        <View
+                          key={slot.id}
+                          className={`merchant-home__slot-chip ${slot.status !== 'active' ? 'is-disabled' : ''}`}
+                        >
+                          <Text>{formatTime(slot.start_at)}-{formatTime(slot.end_at)}</Text>
+                          <Text className="merchant-home__slot-count">{label}</Text>
+                        </View>
+                      );
+                    })}
                   </View>
                 ) : null}
-                {(session.items ?? []).some((item) => item.is_sold_out) ? (
-                  <Text className="merchant-home__sold-out" data-testid="sold-out-notice">
-                    部分菜品已售罄，可在预约页选择其他菜品。
-                  </Text>
-                ) : null}
-                {(session.slots ?? []).length > 0 ? (
-                  <Text className="merchant-home__meta">
-                    可选时段：
-                    {(session.slots ?? [])
-                      .map((slot) => `${formatTime(slot.start_at)}-${formatTime(slot.end_at)}${slot.status === 'full' ? '（已满）' : slot.status === 'closed' ? '（已关闭）' : ''}`)
-                      .join('、')}
+                <Text className="merchant-home__meta">
+                  可选时段：
+                  {(session.slots ?? [])
+                    .map((slot) => `${formatTime(slot.start_at)}-${formatTime(slot.end_at)}${slot.status === 'full' ? '（已满）' : slot.status === 'closed' ? '（已关闭）' : ''}`)
+                    .join('、')}
+                </Text>
+                {depositRatioText ? (
+                  <Text className="merchant-home__deposit-note">
+                    订金按菜品 {depositRatioText} 计算，到店付余款
                   </Text>
                 ) : null}
                 <View className="merchant-home__actions">
-                  <AppButton label="立即预约" testId="booking-entry" onClick={() => goBooking(session.id)} />
+                  <AppButton label="选时段预约 ›" testId="booking-entry" onClick={() => goBooking(session.id)} />
                 </View>
               </View>
             ) : (
@@ -378,8 +427,46 @@ export default function MerchantHome({ shareToken, merchantId: initialMerchantId
             )}
           </View>
 
+          {activeItems.length > 0 ? (
+            <View className="merchant-home__section" data-testid="session-menu-preview">
+              <View className="merchant-home__section-head">
+                <Text className="merchant-home__section-title">招牌菜品</Text>
+                <Text className="merchant-home__section-extra">场次菜单</Text>
+              </View>
+              <View className="merchant-home__dish-grid">
+                {activeItems.map((item) => (
+                  <View key={item.id} className="merchant-home__dish-card" data-testid="menu-preview-item">
+                    <View className="merchant-home__dish-media">
+                      <View className="merchant-home__dish-tile">
+                        <View className="merchant-home__tile-steam" />
+                        <Text className="merchant-home__tile-emoji">🍲</Text>
+                      </View>
+                      {item.is_sold_out ? (
+                        <View className="merchant-home__dish-soldout-mask">
+                          <Text>已售罄</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text className="merchant-home__menu-name">{item.name}</Text>
+                    <View className="merchant-home__menu-row">
+                      <Text className="merchant-home__menu-price">{formatYuan(item.price_fen)}</Text>
+                      <Text className="merchant-home__menu-stock">
+                        {item.is_sold_out ? '已售罄' : `剩余 ${item.remaining_qty ?? 0} 份`}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+              {(activeItems ?? []).some((item) => item.is_sold_out) ? (
+                <Text className="merchant-home__sold-out" data-testid="sold-out-notice">
+                  部分菜品已售罄，可在预约页选择其他菜品。
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+
           {activeSession ? (
-            <View className="merchant-home__card">
+            <View className="merchant-home__section">
               <RuleSnapshotCard snapshot={today.rule_snapshot} title="订金与退款规则" testId="home-rule-snapshot" />
             </View>
           ) : null}
@@ -433,6 +520,22 @@ export default function MerchantHome({ shareToken, merchantId: initialMerchantId
                 onClick={() => safeNavigate(`/${CUSTOMER_BOOKINGS_ROUTE_PATH}`)}
               />
             </View>
+          </View>
+
+          <View className="merchant-home__bottom-bar">
+            <View
+              className="merchant-home__bottom-link"
+              role="button"
+              aria-label="分享商户主页"
+              onClick={() => void handleShare()}
+            >
+              <Text>分享</Text>
+            </View>
+            <AppButton
+              label={depositRatioText ? `立即预约 · 订金 ${depositRatioText} 起` : '立即预约'}
+              testId="booking-entry-bottom"
+              onClick={() => goBooking(bookingSessionId)}
+            />
           </View>
         </>
       ) : null}

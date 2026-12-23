@@ -301,8 +301,11 @@ test('业务谓词与规则快照一致性', () => {
 
   assert.equal(canGenerateRedeemCode('confirmed'), true);
   assert.equal(canGenerateRedeemCode('confirmed', true), false);
-  assert.equal(canGenerateRedeemCode('paid'), false);
+  assert.equal(canGenerateRedeemCode('paid'), true);
+  assert.equal(canGenerateRedeemCode('paid', true), false);
   assert.equal(canGenerateRedeemCode('redeemed'), false);
+  assert.equal(canGenerateRedeemCode('pending_payment'), false);
+  assert.equal(canGenerateRedeemCode('cancelled'), false);
 
   assert.equal(canReviewBooking('redeemed'), true);
   assert.equal(canReviewBooking('confirmed'), false);

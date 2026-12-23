@@ -31,6 +31,7 @@
     "@tarojs/shared": "4.3.3",
     "@tarojs/taro": "4.3.3",
     "api-client": "workspace:*",
+    "qrcode-generator": "1.4.4",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },

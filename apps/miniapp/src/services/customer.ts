@@ -205,7 +205,7 @@ export function acknowledgeBookingChange(id: string): Promise<Booking> {
   );
 }
 
-/** POST /v1/bookings/{id}/redeem-token：生成短期核销凭证（仅 confirmed；已核销 410 GONE）。 */
+/** POST /v1/bookings/{id}/redeem-token：生成短期核销凭证（支付成功后 paid/confirmed 均可出码；已核销 410 GONE）。 */
 export function fetchRedeemToken(id: string): Promise<RedeemTokenResponse> {
   return executeApiCall(
     async () =>

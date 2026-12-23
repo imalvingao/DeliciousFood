@@ -23,6 +23,7 @@ export const navigateTo = vi.fn(async (_options: { url: string }) => ({}));
 export const navigateBack = vi.fn(async (_options?: { delta?: number }) => ({}));
 export const setClipboardData = vi.fn(async (_options: { data: string }) => ({}));
 export const requestPayment = vi.fn(async (_options?: Record<string, unknown>) => ({}));
+export const scanCode = vi.fn(async (_options?: Record<string, unknown>) => ({ result: '' }));
 
 export const request = vi.fn((options: Record<string, unknown>) =>
   Promise.resolve(requestHandler(options)),
@@ -84,6 +85,7 @@ export function resetTaroMock(): void {
   navigateBack.mockClear();
   setClipboardData.mockReset().mockImplementation(async () => ({}));
   requestPayment.mockClear();
+  scanCode.mockReset().mockImplementation(async () => ({ result: '' }));
   request.mockClear();
   chooseImage.mockReset().mockImplementation(defaultChooseImage);
   chooseVideo.mockReset().mockImplementation(defaultChooseVideo);
@@ -110,6 +112,7 @@ const Taro = {
   navigateBack,
   setClipboardData,
   requestPayment,
+  scanCode,
   useRouter,
   useLoad,
   useDidShow,

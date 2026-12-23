@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -23,13 +24,27 @@ type AccessResolver interface {
 
 // Handler 是预订/支付/退款/核销/对账 HTTP 处理器集合。
 type Handler struct {
-	svc    *Service
-	access AccessResolver
+	svc         *Service
+	access      AccessResolver
+	landingBase string
 }
 
-// NewHandler 构造 payment HTTP 处理器。
-func NewHandler(svc *Service, access AccessResolver) *Handler {
-	return &Handler{svc: svc, access: access}
+// NewHandler 构造 payment HTTP 处理器；landingBase 为核销确认页落地地址前缀（可选）。
+func NewHandler(svc *Service, access AccessResolver, landingBase ...string) *Handler {
+	base := ""
+	if len(landingBase) > 0 {
+		base = strings.TrimRight(strings.TrimSpace(landingBase[0]), "/")
+	}
+	return &Handler{svc: svc, access: access, landingBase: base}
+}
+
+// qrPayload 生成二维码内容：配置落地基址时编码 HTTPS 核销确认页地址（保留 token 签名与 TTL 机制不变），
+// 未配置时保留历史 dfredeem:// 占位协议（微信扫一扫不可直接打开，需配置正式域名/HTTPS）。
+func (h *Handler) qrPayload(token string) string {
+	if h.landingBase == "" {
+		return "dfredeem://" + token
+	}
+	return h.landingBase + "/pages/merchant/redeem-confirm/index?code=" + url.QueryEscape(token)
 }
 
 func requireSession(c *gin.Context) (*httpapi.Session, *apperr.E) {
@@ -237,7 +252,7 @@ func (h *Handler) PostBookingRedeemToken(c *gin.Context, id string) {
 		httpapi.WriteError(c, err)
 		return
 	}
-	qr := "dfredeem://" + token
+	qr := h.qrPayload(token)
 	c.JSON(http.StatusOK, httpapi.RedeemTokenResponse{RedeemToken: token, ExpiresAt: exp, QrPayload: &qr})
 }
 
@@ -413,7 +428,7 @@ func (h *Handler) PostMerchantRedemptions(c *gin.Context) {
 	if req.RedeemToken != nil {
 		token = *req.RedeemToken
 	}
-	res, err := h.svc.MerchantRedeem(c.Request.Context(), access, bookingNo, token)
+	res, err := h.svc.MerchantRedeemWithConfirm(c.Request.Context(), access, bookingNo, token, req.ConfirmOrder != nil && *req.ConfirmOrder)
 	if err != nil {
 		httpapi.WriteError(c, err)
 		return

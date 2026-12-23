@@ -12,10 +12,12 @@ import {
   hasFieldErrors,
   identityProviderLabel,
   isChannelLoginDisabled,
+  isRedeemConfirmRedirect,
   maskIdentityUid,
   mergeFieldErrors,
   resolvePostLoginDestination,
   sanitizeRedirectPath,
+  sanitizeRedirectTarget,
   validateBindForm,
   validateLoginForm,
   type BindFormValues,
@@ -218,6 +220,51 @@ test('sanitizeRedirectPath：仅允许已登记的小程序页面路径，拒绝
   assert.equal(sanitizeRedirectPath(''), undefined);
   assert.equal(sanitizeRedirectPath(null), undefined);
   assert.equal(sanitizeRedirectPath(undefined), undefined);
+});
+
+test('sanitizeRedirectTarget：核销确认页保留安全的 code 参数，其余页面仍剥离 query', () => {
+  assert.equal(
+    sanitizeRedirectTarget('/pages/merchant/redeem-confirm/index?code=abc.def_123'),
+    'pages/merchant/redeem-confirm/index?code=abc.def_123',
+  );
+  assert.equal(
+    sanitizeRedirectTarget(
+      encodeURIComponent('/pages/merchant/redeem-confirm/index?code=abc.def_123'),
+    ),
+    'pages/merchant/redeem-confirm/index?code=abc.def_123',
+  );
+  assert.equal(
+    sanitizeRedirectTarget('/pages/merchant/redeem-confirm/index?code=abc&next=https://evil.example'),
+    'pages/merchant/redeem-confirm/index?code=abc',
+  );
+  assert.equal(
+    sanitizeRedirectTarget('/pages/merchant/redeem-confirm/index?code=https://evil.example'),
+    'pages/merchant/redeem-confirm/index',
+  );
+  assert.equal(
+    sanitizeRedirectTarget('/pages/customer/profile/index?code=abc&from=home'),
+    'pages/customer/profile/index',
+  );
+  assert.equal(sanitizeRedirectTarget('https://evil.example/pages/merchant/redeem-confirm/index?code=abc'), undefined);
+  assert.equal(sanitizeRedirectTarget('/pages/customer/unknown/index?code=abc'), undefined);
+  assert.equal(isRedeemConfirmRedirect('/pages/merchant/redeem-confirm/index?code=abc'), true);
+  assert.equal(isRedeemConfirmRedirect('/pages/merchant/dashboard/index'), false);
+  assert.equal(
+    resolvePostLoginDestination({
+      section: 'merchant',
+      redirect: '/pages/merchant/redeem-confirm/index?code=abc.def',
+      hasMerchantAccess: true,
+    }),
+    '/pages/merchant/redeem-confirm/index?code=abc.def',
+  );
+  assert.equal(
+    resolvePostLoginDestination({
+      section: 'merchant',
+      redirect: '/pages/merchant/redeem-confirm/index?code=abc.def',
+      hasMerchantAccess: false,
+    }),
+    undefined,
+  );
 });
 
 test('resolvePostLoginDestination：顾客端与商户端登录后的落点规则', () => {
