@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """本地容器化验收预览冒烟检查（I74-182）。
 
-读取 `.multica/preview-<env>.info` 中的实际入口地址，验证：
-  1. 运营后台边缘与 H5 入口健康检查、页面 HTML 与静态资源可访问；
+读取 `.multica/preview-<env>.info` 中的实际入口地址（启用 Tailscale 时为 Tailscale IP 地址），验证：
+  1. 入口地址使用实际 Tailscale 地址（非 localhost），运营后台边缘与 H5 入口健康检查、页面 HTML 与首屏静态资源经该地址可访问；
   2. 平台运营 / 商户 / 顾客三个测试角色可通过真实登录接口登录；
-  3. 一条顾客→商户业务路径：顾客创建预订（Mock 支付）→ Mock 支付确认 → 商户确认订单 → 商户核销；
-  4. 明确标记的降级项：AI 助手降级（AI_PROVIDER 为空）、微信渠道未配置。
+  3. 顾客→商户业务路径：顾客创建预订（Mock 支付）→ Mock 支付确认 → 商户确认订单 → 商户核销；
+  4. 分享卡链接（API landing_url、H5 分享卡入口）使用实际 Tailscale 地址而非 localhost，且经 Tailscale 入口可解析；
+  5. 明确标记的降级项：AI 助手降级（AI_PROVIDER 为空）、微信渠道未配置。
 
 用法（仓库根目录）：
   python3 infra/scripts/preview-smoke.py [env-name]
@@ -14,11 +15,13 @@
 
 from __future__ import annotations
 
+import html.parser
 import json
 import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -39,6 +42,28 @@ class CheckError(RuntimeError):
     pass
 
 
+class _AssetParser(html.parser.HTMLParser):
+    """提取首屏 HTML 引用的 script/stylesheet/modulepreload 资源。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.refs: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        attrs_map = dict(attrs)
+        if tag == "script" and attrs_map.get("src"):
+            self.refs.append(attrs_map["src"])
+        elif tag == "link":
+            rels = (attrs_map.get("rel") or "").lower().split()
+            href = attrs_map.get("href")
+            if href and ("stylesheet" in rels or "modulepreload" in rels or "preload" in rels):
+                self.refs.append(href)
+
+
+# 直接连接目标地址，避免环境中的 HTTP_PROXY 把 Tailscale 内网请求转发到代理。
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def request(method: str, url: str, payload=None, headers=None, expect=200):
     data = None
     hdrs = {"Accept": "application/json, text/html;q=0.9, */*;q=0.8"}
@@ -49,7 +74,7 @@ def request(method: str, url: str, payload=None, headers=None, expect=200):
         hdrs["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with _OPENER.open(req, timeout=20) as resp:
             status = resp.status
             body = resp.read()
             ctype = resp.headers.get("Content-Type", "")
@@ -93,6 +118,7 @@ def main() -> int:
     info = read_info(env_name)
     admin_base = info["admin_url"].rstrip("/")
     h5_base = info["h5_url"].rstrip("/")
+    tailnet_ip = info.get("tailnet_ip", "")
     merchant_id = info["merchant_id"]
     share_token = info["share_token"]
 
@@ -104,6 +130,48 @@ def main() -> int:
             results.append((True, name, str(detail or "")))
         except Exception as exc:  # noqa: BLE001
             results.append((False, name, str(exc)))
+
+    def assert_entry_origin(base: str, label: str) -> str:
+        parsed = urllib.parse.urlparse(base)
+        if parsed.scheme != "http" or not parsed.hostname:
+            raise CheckError(f"{label} 地址格式异常: {base}")
+        if parsed.hostname in ("localhost", "127.0.0.1", "::1"):
+            if tailnet_ip:
+                raise CheckError(f"{label} 仍指向本机地址 {parsed.hostname}（应使用 Tailscale 地址 {tailnet_ip}）")
+            return f"本机回退 host={parsed.hostname}:{parsed.port}"
+        if tailnet_ip and parsed.hostname != tailnet_ip:
+            raise CheckError(f"{label} host={parsed.hostname} 与 info 中 tailnet_ip={tailnet_ip} 不一致")
+        return f"host={parsed.hostname}:{parsed.port}"
+
+    def verify_assets(base: str, label: str) -> str:
+        _, _, body = request("GET", f"{base}/", headers={"Accept": "text/html"})
+        text = body.decode("utf-8", "replace")
+        for bad in ("http://localhost", "http://127.0.0.1", "//localhost", "//127.0.0.1"):
+            if bad in text:
+                raise CheckError(f"{label} 首页 HTML 含本机硬编码地址: {bad}")
+        parser = _AssetParser()
+        parser.feed(text)
+        if not parser.refs:
+            raise CheckError(f"{label} 首页 HTML 未发现可校验的静态资源")
+        checked: set[str] = set()
+        for ref in parser.refs:
+            if ref.startswith(("data:", "blob:")):
+                continue
+            asset_url = urllib.parse.urljoin(f"{base}/", ref)
+            parsed = urllib.parse.urlparse(asset_url)
+            if parsed.hostname in ("localhost", "127.0.0.1", "::1"):
+                raise CheckError(f"{label} 静态资源仍引用本机地址: {ref}")
+            if tailnet_ip and parsed.hostname != tailnet_ip:
+                raise CheckError(f"{label} 静态资源 host={parsed.hostname} 与 Tailscale 地址 {tailnet_ip} 不一致: {ref}")
+            request("GET", asset_url, headers={"Accept": "*/*"})
+            checked.add(ref)
+        return f"HTML {len(body)} bytes，{len(checked)} 项首屏静态资源经 {urllib.parse.urlparse(base).hostname} 均 HTTP 200"
+
+    # ---- 0. 入口地址（跨机 Tailscale / 本机回退） ----
+    check(
+        "入口地址使用实际 Tailscale 地址（非 localhost）",
+        lambda: f"{assert_entry_origin(admin_base, 'admin_url')}; {assert_entry_origin(h5_base, 'h5_url')}",
+    )
 
     # ---- 1. 健康检查与页面 ----
     check("运营后台边缘 /healthz", lambda: json_request("GET", f"{admin_base}/healthz").get("status"))
@@ -154,13 +222,22 @@ def main() -> int:
     check("H5 /pages/customer/home/index 路由回退", h5_route)
 
     def h5_share_link() -> str:
-        url = f"{h5_base}/pages/customer/home/index?share_token={share_token}"
+        url = info.get("h5_customer_url") or f"{h5_base}/pages/customer/home/index?share_token={share_token}"
+        parsed = urllib.parse.urlparse(url)
+        if parsed.hostname in ("localhost", "127.0.0.1", "::1"):
+            raise CheckError(f"分享卡入口仍使用本机地址: {parsed.hostname}")
+        if tailnet_ip and parsed.hostname != tailnet_ip:
+            raise CheckError(f"分享卡入口 host={parsed.hostname} 不是 Tailscale 地址 {tailnet_ip}")
+        if not url.startswith(f"{h5_base}/pages/customer/home/index"):
+            raise CheckError("分享卡入口前缀与 H5 Tailscale 地址不一致")
         _, _, body = request("GET", url, headers={"Accept": "text/html"})
         if "<!doctype html" not in body.decode("utf-8", "replace").lower():
             raise CheckError("分享卡入口页面不可访问")
-        return "分享卡入口页面可访问"
+        return f"分享卡入口页面可访问（host={parsed.hostname}）"
 
     check("H5 分享卡验收入口", h5_share_link)
+    check("运营后台首屏静态资源（Tailscale 入口）", lambda: verify_assets(admin_base, "运营后台"))
+    check("H5 首屏静态资源（Tailscale 入口）", lambda: verify_assets(h5_base, "H5"))
 
     # ---- 2. 三角色真实登录 ----
     tokens: dict[str, str] = {}
@@ -211,6 +288,36 @@ def main() -> int:
         return "登录成功"
 
     check("顾客登录（TEST_customer）", login_customer)
+
+    def share_card_tailnet_origin() -> str:
+        if "merchant" not in tokens:
+            raise CheckError("商户未登录，无法生成分享卡")
+        card = json_request(
+            "POST",
+            f"{admin_base}/api/v1/merchant/share-cards",
+            {"merchant_id": merchant_id, "session_id": MAIN_SESSION_ID, "channel": "miniapp"},
+            token=tokens["merchant"],
+            expect=201,
+        )
+        token = card.get("token") or ""
+        landing_url = card.get("landing_url") or ""
+        image_url = card.get("image_url") or ""
+        if not token or not landing_url or not image_url:
+            raise CheckError("分享卡响应缺少 token/landing_url/image_url")
+        for label, url in (("landing_url", landing_url), ("image_url", image_url)):
+            parsed = urllib.parse.urlparse(url)
+            if parsed.hostname in ("localhost", "127.0.0.1", "::1"):
+                raise CheckError(f"分享卡 {label} 仍使用本机地址: {parsed.hostname}")
+            if tailnet_ip and parsed.hostname != tailnet_ip:
+                raise CheckError(f"分享卡 {label} host={parsed.hostname} 不是 Tailscale 地址 {tailnet_ip}")
+        if not landing_url.startswith(f"{admin_base}/share/"):
+            raise CheckError("分享卡 landing_url 前缀与运营后台 Tailscale 地址不一致")
+        resolved = json_request("POST", f"{h5_base}/api/v1/share-cards/{token}/resolve", {})
+        if not resolved.get("valid"):
+            raise CheckError("新分享卡经 H5 Tailscale 入口解析无效")
+        return f"landing_url host={urllib.parse.urlparse(landing_url).hostname}；经 H5 入口解析 valid=true"
+
+    check("分享卡链接使用实际 Tailscale 地址（非 localhost）", share_card_tailnet_origin)
 
     # ---- 3. 顾客 → 商户业务路径（Mock 支付 + 确认 + 核销）----
     booking: dict = {}
