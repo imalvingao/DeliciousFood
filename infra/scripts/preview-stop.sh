@@ -1,7 +1,8 @@
 #!/bin/sh
 # 本地容器化验收预览停止脚本（I74-182；由 .multica/environments.toml 的 stop 调用）。
-# 停止并移除预览 compose 项目的容器/网络，但**不删除数据卷**（mysql_data/redis_data/blobs_data 保留，
-# 再次 `multica env start local-preview` 可恢复同一份数据）；不触碰既有开发/生产 compose 项目。
+# 停止 Tailscale 入口转发进程并移除预览 compose 项目的容器/网络，但**不删除数据卷**
+# （mysql_data/redis_data/blobs_data 保留，再次 `multica env start local-preview` 可恢复同一份数据）；
+# 不触碰既有开发/生产 compose 项目，也不修改 Tailscale Serve/Funnel/ACL 配置。
 
 set -eu
 
@@ -34,6 +35,30 @@ PUBLIC_BASE_URL="http://localhost:${ADMIN_PORT}"
 ADMIN_WEB_ORIGIN="${PUBLIC_BASE_URL}"
 COMPOSE_PROJECT_NAME="$PROJECT_NAME"
 export ADMIN_PORT H5_PORT SITE_ADDRESS PUBLIC_BASE_URL ADMIN_WEB_ORIGIN COMPOSE_PROJECT_NAME
+
+TAILNET_PID_FILE="$REPO_ROOT/.multica/preview-${ENV_NAME}.tailnet.pid"
+
+stop_tailnet_proxy() {
+  if [ -f "$TAILNET_PID_FILE" ]; then
+    PROXY_PID="$(tr -dc '0-9' < "$TAILNET_PID_FILE" 2>/dev/null || true)"
+    if [ -n "$PROXY_PID" ] && kill -0 "$PROXY_PID" 2>/dev/null; then
+      if ps -p "$PROXY_PID" -o command= 2>/dev/null | grep -q 'preview-tailnet-proxy\.py'; then
+        echo "[preview] 停止 Tailscale 入口转发（PID ${PROXY_PID}）..."
+        kill "$PROXY_PID" 2>/dev/null || true
+        j=0
+        while kill -0 "$PROXY_PID" 2>/dev/null && [ "$j" -lt 20 ]; do
+          sleep 0.2
+          j=$((j + 1))
+        done
+        kill -9 "$PROXY_PID" 2>/dev/null || true
+      fi
+    fi
+    rm -f "$TAILNET_PID_FILE"
+  fi
+  echo "[preview] Tailscale 入口转发已清理（仅释放本预览进程绑定的 Tailscale 端口；未修改 Serve/Funnel 配置，无持久路由残留）"
+}
+
+stop_tailnet_proxy
 
 echo "[preview] 停止 compose 项目 ${PROJECT_NAME}（保留数据卷）..."
 docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" down --remove-orphans --timeout 20
