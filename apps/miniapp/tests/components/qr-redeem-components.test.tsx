@@ -76,22 +76,25 @@ describe('QrCode 与核销码卡片（组件）', () => {
     expect(screen.getByTestId('redeem-qr-image')).toBeTruthy();
     expect(screen.getByTestId('card-status').textContent).toBe('待接单');
     expect(screen.getByTestId('redeem-countdown').textContent).toContain('后自动刷新');
-    expect(screen.getByTestId('redeem-token').textContent).toBe('rdm_token.sig');
-    expect(screen.getByTestId('redeem-qr-payload').textContent).toContain(
-      'https://shop.example.com/pages/merchant/redeem-confirm/index?code=rdm_token.sig',
-    );
+    // D5：默认不展示完整 token / 落地 URL 明文，仅保留二维码、倒计时、有效期与订单号备用提示
+    expect(screen.queryByTestId('redeem-token')).toBeNull();
+    expect(screen.queryByTestId('redeem-qr-payload')).toBeNull();
+    expect(screen.getByTestId('card').textContent).not.toContain('rdm_token.sig');
+    expect(screen.getByTestId('card').textContent).toContain('有效期至');
+    const backupHint = screen.getByTestId('card-backup-hint');
+    expect(backupHint.textContent).toContain('订单号');
+    expect(backupHint.textContent).toContain('10 分钟');
 
     fireEvent.click(screen.getByTestId('redeem-code-refresh'));
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
-  it('RedeemCodeCard 过期提示刷新，刷新中禁用按钮，showRaw=false 隐藏原始凭证', () => {
+  it('RedeemCodeCard 过期提示刷新，刷新中禁用按钮，默认隐藏原始凭证', () => {
     const onRefresh = vi.fn();
     const { rerender } = render(
       <RedeemCodeCard
         token={{ redeem_token: 'expired.token', expires_at: PAST, qr_payload: 'https://shop.example.com/x?code=expired.token' }}
         onRefresh={onRefresh}
-        showRaw={false}
         loading={false}
       />,
     );
@@ -99,6 +102,8 @@ describe('QrCode 与核销码卡片（组件）', () => {
     expect(screen.queryByTestId('redeem-token')).toBeNull();
     expect(screen.queryByTestId('redeem-qr-payload')).toBeNull();
     expect(screen.getByTestId('redeem-qr')).toBeTruthy();
+    expect(screen.getByTestId('redeem-code-backup-hint').textContent).toContain('订单号');
+    expect(screen.getByTestId('redeem-code').textContent).not.toContain('expired.token');
 
     rerender(
       <RedeemCodeCard

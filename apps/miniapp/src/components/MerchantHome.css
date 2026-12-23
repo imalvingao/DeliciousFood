@@ -503,3 +503,87 @@
 .merchant-home__bottom-bar .app-button {
   flex: 1;
 }
+
+.merchant-home__account {
+  gap: 20rpx;
+}
+
+.merchant-home__account-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.merchant-home__avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 80rpx;
+  height: 80rpx;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ff7a1a, #ff5a1f);
+  color: #ffffff;
+  font-size: 34rpx;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.merchant-home__account-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.merchant-home__account-name {
+  font-size: 31rpx;
+  font-weight: 700;
+  color: #1f1712;
+}
+
+.merchant-home__quick-links {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.merchant-home__quick-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 136rpx;
+  min-height: 84rpx;
+  box-sizing: border-box;
+  padding: 12rpx 14rpx;
+  border-radius: 20rpx;
+  background: #fff8f2;
+  border: 1px solid #f1e6db;
+  color: #1f1712;
+  font-size: 25rpx;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
+.merchant-home__quick-link--wide {
+  flex-basis: 100%;
+  min-width: 100%;
+}
+
+.merchant-home__account-guest {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.merchant-home__login-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}

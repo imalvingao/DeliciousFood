@@ -231,7 +231,7 @@ function DashboardContent() {
     : '—';
   const canRedeem = access.permissions.includes(PERM_TRADE_REDEEM);
   const paidDepositFen = useMemo(
-    () => paidOrders.reduce((sum, item) => sum + (item.payable_amount_fen ?? 0), 0),
+    () => paidOrders.reduce((sum, item) => sum + (item.deposit_amount_fen ?? 0), 0),
     [paidOrders],
   );
 
@@ -384,8 +384,9 @@ function DashboardContent() {
               <View key={order.id} className="workbench__order" data-testid={`dashboard-paid-${order.id}`}>
                 <View className="workbench__order-main">
                   <Text className="workbench__order-no">{order.booking_no}</Text>
-                  <Text className="workbench__order-meta">
-                    {order.party_size} 人 · 订金 {formatYuan(order.payable_amount_fen)} · {merchantBookingStatusLabel(order.status)}
+                  <Text className="workbench__order-meta" data-testid={`dashboard-paid-${order.id}-meta`}>
+                    {order.party_size} 人 · 合计 {formatYuan(order.items_amount_fen)} · 订金 {formatYuan(order.deposit_amount_fen)} · 到店余款{' '}
+                    {formatYuan(order.payable_amount_fen)} · {merchantBookingStatusLabel(order.status)}
                   </Text>
                 </View>
                 <View className="workbench__order-actions">
@@ -406,7 +407,9 @@ function DashboardContent() {
                 </View>
               </View>
             ))}
-            <Text className="workbench__orders-foot">待接单订金合计 {formatYuan(paidDepositFen)}（实际金额以订单详情为准）</Text>
+            <Text className="workbench__orders-foot" data-testid="dashboard-paid-deposit-total">
+              待接单订金合计 {formatYuan(paidDepositFen)}（已付订金按 deposit_amount_fen 合计，到店余款以订单详情为准）
+            </Text>
           </View>
         ) : null}
 
@@ -422,8 +425,9 @@ function DashboardContent() {
               <View key={order.id} className="workbench__order" data-testid={`dashboard-upcoming-${order.id}`}>
                 <View className="workbench__order-main">
                   <Text className="workbench__order-no">{order.booking_no}</Text>
-                  <Text className="workbench__order-meta">
-                    {order.party_size} 人 · 订金 {formatYuan(order.payable_amount_fen)} · {merchantBookingStatusLabel(order.status)}
+                  <Text className="workbench__order-meta" data-testid={`dashboard-upcoming-${order.id}-meta`}>
+                    {order.party_size} 人 · 合计 {formatYuan(order.items_amount_fen)} · 订金 {formatYuan(order.deposit_amount_fen)} · 到店余款{' '}
+                    {formatYuan(order.payable_amount_fen)} · {merchantBookingStatusLabel(order.status)}
                   </Text>
                 </View>
                 <Navigator

@@ -123,6 +123,45 @@ describe('商户核销入口（工作台 / 订单 / 手工核销 / 登录回跳�
     expect(screen.getByTestId('dashboard-action-notice').textContent).toContain('到店后仍需扫码并点击确认核销');
   });
 
+  it('工作台金额口径：列表展示合计 88.00 / 订金 17.60 / 到店余款 70.40，待接单订金合计使用 deposit_amount_fen', async () => {
+    loginAsOwner();
+    seedOrderMock({
+      id: 'paid-88',
+      booking_no: 'BK_PAID_88',
+      status: 'paid',
+      party_size: 2,
+      items_amount_fen: 8800,
+      deposit_amount_fen: 1760,
+      payable_amount_fen: 7040,
+    });
+    seedOrderMock({
+      id: 'conf-88',
+      booking_no: 'BK_CONF_88',
+      status: 'confirmed',
+      party_size: 2,
+      items_amount_fen: 8800,
+      deposit_amount_fen: 1760,
+      payable_amount_fen: 7040,
+    });
+    renderWithAuth(<MerchantDashboardPage />);
+
+    const paidMeta = await screen.findByTestId('dashboard-paid-paid-88-meta');
+    expect(paidMeta.textContent).toContain('合计 88.00 元');
+    expect(paidMeta.textContent).toContain('订金 17.60 元');
+    expect(paidMeta.textContent).toContain('到店余款 70.40 元');
+    expect(paidMeta.textContent).not.toContain('订金 70.40 元');
+
+    const upcomingMeta = await screen.findByTestId('dashboard-upcoming-conf-88-meta');
+    expect(upcomingMeta.textContent).toContain('合计 88.00 元');
+    expect(upcomingMeta.textContent).toContain('订金 17.60 元');
+    expect(upcomingMeta.textContent).toContain('到店余款 70.40 元');
+    expect(upcomingMeta.textContent).not.toContain('订金 70.40 元');
+
+    const total = screen.getByTestId('dashboard-paid-deposit-total');
+    expect(total.textContent).toContain('待接单订金合计 17.60 元');
+    expect(total.textContent).not.toContain('待接单订金合计 70.40 元');
+  });
+
   it('工作台无核销权限不展示扫码面板；看板 501 降级不影响扫码与真实订单入口', async () => {
     loginAsStaff(['content.publish']);
     const first = renderWithAuth(<MerchantDashboardPage />);

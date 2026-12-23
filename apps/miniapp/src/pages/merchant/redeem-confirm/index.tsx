@@ -29,6 +29,7 @@ import {
 } from '../../../services/errors';
 import {
   confirmMerchantOrder,
+  getBookingDetail,
   lookupRedemption,
   redeemMerchant,
   type Booking,
@@ -42,6 +43,13 @@ const route = getRoute(MERCHANT_REDEEM_CONFIRM_ROUTE_PATH);
 
 const MANUAL_REDEEM_PATH = '/pages/merchant/redeem/index';
 const STEP_LABELS = ['扫码打开', '核对订单', '确认核销'];
+const VERIFICATION_CLOCK_TOLERANCE_MS = 5000;
+
+interface PendingRedeemAttempt {
+  method: 'confirm_redeem' | 'redeem';
+  attemptedAt: number;
+  display: ApiErrorDisplay;
+}
 
 function maskCustomerName(name?: string | null): string {
   const value = (name ?? '').trim();
@@ -90,9 +98,11 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
   const [busy, setBusy] = useState(false);
   const [busyAction, setBusyAction] = useState<'redeem' | 'accept' | 'verify' | null>(null);
   const [acceptedNotice, setAcceptedNotice] = useState('');
+  const [verifiedByLookup, setVerifiedByLookup] = useState(false);
   const [step, setStep] = useState(1);
   const busyRef = useRef(false);
   const lookupSeq = useRef(0);
+  const pendingAttemptRef = useRef<PendingRedeemAttempt | null>(null);
 
   const merchantName = auth.merchantAccess.merchantName || auth.merchantAccess.merchantId || '当前商户';
   const accountName = auth.user?.nickname?.trim() || auth.user?.phone_masked || '已登录账号';
@@ -105,13 +115,94 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
   const canAct = Boolean(booking) && (canRedeem || paidAwaitingConfirm) && !isRedeemedLookup;
 
   const resetActionState = useCallback(() => {
+    pendingAttemptRef.current = null;
     setActionError(null);
     setDuplicate(null);
     setUncertain(false);
     setNoticeText('');
     setAcceptedNotice('');
     setResult(null);
+    setVerifiedByLookup(false);
   }, []);
+
+  const applyVerifiedOutcome = useCallback(
+    async (verified: RedemptionLookupResponse, attempt: PendingRedeemAttempt) => {
+      const verifiedBooking = verified.booking;
+      setLookup(verified);
+      setLookupError(null);
+      setNoticeText('');
+      if (!verifiedBooking || verifiedBooking.status !== 'redeemed') {
+        setUncertain(false);
+        setResult(null);
+        setDuplicate(null);
+        setVerifiedByLookup(false);
+        setActionError({
+          ...attempt.display,
+          message: '网络异常，重新查询后订单仍未核销；请确认网络后重试。',
+        });
+        pendingAttemptRef.current = null;
+        return;
+      }
+
+      // 查询核销详情以核对实际操作人与时间，避免把同商户其他成员已完成的核销误判为本次新成功。
+      let redemption: { redeemed_by?: string; redeemed_at?: string } | null = null;
+      try {
+        const detail = await getBookingDetail(verifiedBooking.id);
+        redemption = detail.redemption ?? null;
+      } catch (caught) {
+        if (isSessionExpiredError(caught)) {
+          auth.clearSession();
+          return;
+        }
+        // 详情读取失败时退化为使用查询结果中的核销时间做保守判断。
+      }
+
+      const redeemedAt = redemption?.redeemed_at || verifiedBooking.redeemed_at || '';
+      const redeemedBy = redemption?.redeemed_by || '';
+      const currentUserId = auth.user?.id ?? '';
+      const redeemedMs = redeemedAt ? Date.parse(redeemedAt) : Number.NaN;
+      const byOtherOperator = Boolean(redeemedBy && currentUserId && redeemedBy !== currentUserId);
+      const redeemedBeforeAttempt =
+        Number.isFinite(redeemedMs) && redeemedMs < attempt.attemptedAt - VERIFICATION_CLOCK_TOLERANCE_MS;
+
+      setUncertain(false);
+      setActionError(null);
+      setLookupError(null);
+      if (byOtherOperator || redeemedBeforeAttempt) {
+        setResult(null);
+        setVerifiedByLookup(false);
+        setSuccessMethod(attempt.method);
+        setDuplicate({
+          ...attempt.display,
+          code: 'ALREADY_REDEEMED',
+          message: byOtherOperator
+            ? `订单 ${verifiedBooking.booking_no}${
+                redeemedAt ? ` 已由同商户其他成员于 ${formatDateTime(redeemedAt)}` : ' 已由同商户其他成员'
+              }完成核销，本次不会重复核销。`
+            : `订单 ${verifiedBooking.booking_no} 已在本次操作前完成核销，本次不会重复核销。`,
+        });
+        setStep(3);
+        pendingAttemptRef.current = null;
+        return;
+      }
+
+      setDuplicate(null);
+      setSuccessMethod(attempt.method);
+      setVerifiedByLookup(true);
+      setResult({
+        booking: verifiedBooking,
+        redemption: {
+          id: `lookup-${verifiedBooking.id}`,
+          booking_id: verifiedBooking.id,
+          redeemed_by: redeemedBy || currentUserId,
+          redeemed_at: redeemedAt || new Date().toISOString(),
+        },
+      });
+      setStep(3);
+      pendingAttemptRef.current = null;
+    },
+    [auth],
+  );
 
   const runLookup = useCallback(
     async (targetCode: string, options?: { silent?: boolean }) => {
@@ -204,9 +295,12 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
     setUncertain(false);
     setNoticeText('');
     setResult(null);
+    const confirmOrder = paidAwaitingConfirm;
+    const attemptedAt = Date.now();
     try {
-      const confirmOrder = paidAwaitingConfirm;
       const data = await redeemMerchant(buildRedeemRequest(value, confirmOrder ? { confirmOrder: true } : undefined));
+      pendingAttemptRef.current = null;
+      setVerifiedByLookup(false);
       setSuccessMethod(confirmOrder ? 'confirm_redeem' : 'redeem');
       setResult(data);
       setLookup({ booking: data.booking, can_redeem: false, requires_order_confirm: false });
@@ -222,6 +316,8 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
         display.code === 'ALREADY_REDEEMED' ||
         (display.status === 409 && display.message.includes('已核销'))
       ) {
+        pendingAttemptRef.current = null;
+        setVerifiedByLookup(false);
         setDuplicate({ ...display, code: display.code || 'ALREADY_REDEEMED' });
         setLookup((prev) => {
           if (!prev) return prev;
@@ -238,6 +334,12 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
       }
       if (isUncertainError(caught, display)) {
         // 网络/服务端异常时结果不确定：先重新查询真实订单状态，绝不直接展示成功。
+        const attempt: PendingRedeemAttempt = {
+          method: confirmOrder ? 'confirm_redeem' : 'redeem',
+          attemptedAt,
+          display,
+        };
+        pendingAttemptRef.current = attempt;
         setUncertain(true);
         setActionError({
           ...display,
@@ -245,28 +347,7 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
         });
         try {
           const verified = await lookupRedemption(value);
-          setLookup(verified);
-          if (verified.booking?.status === 'redeemed') {
-            setUncertain(false);
-            setActionError(null);
-            setSuccessMethod(paidAwaitingConfirm ? 'confirm_redeem' : 'redeem');
-            setResult({
-              booking: verified.booking,
-              redemption: {
-                id: `lookup-${verified.booking.id}`,
-                booking_id: verified.booking.id,
-                redeemed_by: '',
-                redeemed_at: verified.booking.redeemed_at ?? '',
-              },
-            });
-            setStep(3);
-          } else {
-            setUncertain(false);
-            setActionError({
-              ...display,
-              message: '网络异常，重新查询后订单仍未核销；请确认网络后重试。',
-            });
-          }
+          await applyVerifiedOutcome(verified, attempt);
         } catch (verifyCaught) {
           if (isSessionExpiredError(verifyCaught)) {
             auth.clearSession();
@@ -279,13 +360,14 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
         }
         return;
       }
+      pendingAttemptRef.current = null;
       setActionError(display);
     } finally {
       busyRef.current = false;
       setBusy(false);
       setBusyAction(null);
     }
-  }, [auth, canAct, code, lookup, paidAwaitingConfirm]);
+  }, [applyVerifiedOutcome, auth, canAct, code, lookup, paidAwaitingConfirm]);
 
   const handleAcceptOnly = useCallback(async () => {
     if (!booking || busyRef.current) {
@@ -319,20 +401,44 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
   }, [auth, booking]);
 
   const handleRetryVerify = useCallback(async () => {
-    if (!code.trim() || busyRef.current) {
+    const value = code.trim();
+    if (!value || busyRef.current) {
       return;
     }
+    const attempt = pendingAttemptRef.current;
     busyRef.current = true;
     setBusy(true);
     setBusyAction('verify');
     try {
-      await runLookup(code, { silent: true });
+      const verified = await lookupRedemption(value);
+      if (attempt) {
+        await applyVerifiedOutcome(verified, attempt);
+      } else {
+        setLookup(verified);
+        setLookupError(null);
+        setUncertain(false);
+        setActionError(null);
+        setResult(null);
+        setVerifiedByLookup(false);
+        setStep(verified.booking?.status === 'redeemed' ? 3 : 2);
+      }
+    } catch (caught) {
+      if (isSessionExpiredError(caught)) {
+        auth.clearSession();
+        return;
+      }
+      const display = describeApiError(caught);
+      setUncertain(true);
+      setActionError({
+        ...display,
+        message: '网络异常，核销结果仍待核实；重新查询失败，请稍后再试，切勿重复提交。',
+      });
     } finally {
       busyRef.current = false;
       setBusy(false);
       setBusyAction(null);
     }
-  }, [code, runLookup]);
+  }, [applyVerifiedOutcome, auth, code]);
 
   const handleSwitchAccount = useCallback(() => {
     void auth.signOut();
@@ -487,7 +593,9 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
           </View>
           <Text className="redeem-confirm__success-title">核销成功</Text>
           <Text className="redeem-confirm__success-desc" data-testid="redeem-confirm-success-notice">
-            订单 {result.booking.booking_no} 已完成核销，顾客端订单状态已同步更新为“已核销”。
+            {verifiedByLookup
+              ? `订单 ${result.booking.booking_no} 已完成核销；本次提交响应丢失，已通过重新查询确认最终结果，不会重复提交或重复扣减。如非本次操作完成，可能为同商户其他成员同时核销。`
+              : `订单 ${result.booking.booking_no} 已完成核销，顾客端订单状态已同步更新为“已核销”。`}
           </Text>
           <View className="redeem-confirm__summary">
             <View className="redeem-confirm__row">
@@ -500,8 +608,17 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
               <Text className="redeem-confirm__row-label">核销方式</Text>
               <Text className="redeem-confirm__row-value" data-testid="redeem-confirm-success-method">
                 {successMethod === 'confirm_redeem' ? '确认接单并核销' : '扫码确认核销'}
+                {verifiedByLookup ? '（响应丢失，经重新查询确认）' : ''}
               </Text>
             </View>
+            {verifiedByLookup ? (
+              <View className="redeem-confirm__row">
+                <Text className="redeem-confirm__row-label">结果确认</Text>
+                <Text className="redeem-confirm__row-value" data-testid="redeem-confirm-verified-note">
+                  重新查询订单状态确认已核销，未重复提交
+                </Text>
+              </View>
+            ) : null}
             <View className="redeem-confirm__row">
               <Text className="redeem-confirm__row-label">操作人</Text>
               <Text className="redeem-confirm__row-value" data-testid="redeem-confirm-success-operator">
@@ -544,11 +661,7 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
           <Notice
             variant="warning"
             title="该订单已核销，不可重复核销"
-            message={
-              booking?.redeemed_at
-                ? `订单 ${booking.booking_no} 已于 ${formatDateTime(booking.redeemed_at)} 完成核销，本次不会重复扣减或重复核销。`
-                : duplicate.message
-            }
+            message={duplicate.message}
             code={duplicate.code || 'ALREADY_REDEEMED'}
             testId="redeem-confirm-redeemed-notice"
           />
@@ -568,7 +681,7 @@ function RedeemConfirmContent({ initialCode }: { initialCode: string }) {
         </View>
       ) : null}
 
-      {lookup && isRedeemedLookup && !result && !duplicate ? (
+      {lookup && isRedeemedLookup && !result && !duplicate && !uncertain ? (
         <View className="redeem-confirm__card redeem-confirm__card--warning" data-testid="redeem-confirm-redeemed">
           <Notice
             variant="warning"

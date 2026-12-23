@@ -11,6 +11,7 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
+import { loadE2eAuthTokens, applyAuthSession } from './auth-tokens';
 
 /**
  * I74-185 支付即出码 → 微信扫码落地 → 登录回跳保留 code → 核对并显式确认核销 闭环 E2E。
@@ -55,14 +56,6 @@ const MAIN_MENU_ITEM_ID = '01JT12MENUMAIN100000000000';
 
 const MERCHANT_USERNAME = process.env.T12_MERCHANT_USERNAME ?? 'TEST_merchant_owner';
 const MERCHANT_PASSWORD = process.env.T12_MERCHANT_PASSWORD ?? 'TEST_Merchant#Passw0rd';
-const OTHER_MERCHANT_USERNAME = process.env.I74_OTHER_MERCHANT_USERNAME ?? 'TEST_other_merchant_owner';
-const OTHER_MERCHANT_PASSWORD = process.env.I74_OTHER_MERCHANT_PASSWORD ?? 'TEST_Customer#Passw0rd';
-const CUSTOMER_USERNAME = process.env.T12_CUSTOMER_USERNAME ?? 'TEST_customer';
-const CUSTOMER_PASSWORD = process.env.T12_CUSTOMER_PASSWORD ?? 'TEST_Customer#Passw0rd';
-
-interface LoginPayload {
-  access_token: string;
-}
 
 interface BookingPayload {
   id: string;
@@ -93,6 +86,7 @@ interface BookingDetailPayload {
 let apiCtx: APIRequestContext;
 let merchantToken = '';
 let customerToken = '';
+let otherMerchantToken = '';
 
 function auth(token: string): Record<string, string> {
   return { Authorization: `Bearer ${token}` };
@@ -104,15 +98,6 @@ async function expectOk<T>(response: APIResponse, label: string): Promise<T> {
     throw new Error(`${label} 失败（HTTP ${response.status()}）：${text}`);
   }
   return JSON.parse(text) as T;
-}
-
-async function apiLogin(username: string, password: string): Promise<string> {
-  const response = await apiCtx.post('/v1/auth/login', {
-    data: { provider: 'password', username, password },
-  });
-  const payload = await expectOk<LoginPayload>(response, `登录 ${username}`);
-  expect(payload.access_token).toBeTruthy();
-  return payload.access_token;
 }
 
 async function createBookingApi(
@@ -213,15 +198,6 @@ function signExpiredRedeemToken(bookingId: string): string {
   return `${payload}.${sig}`;
 }
 
-async function loginCustomerViaUi(page: Page): Promise<void> {
-  await page.goto('/pages/customer/home/index?login=1');
-  await expect(tid(page, 'login-panel')).toBeVisible();
-  await tid(page, 'login-username').fill(CUSTOMER_USERNAME);
-  await tid(page, 'login-password').fill(CUSTOMER_PASSWORD);
-  await tid(page, 'login-submit').click();
-  await expect(tid(page, 'home-member')).toBeVisible();
-}
-
 async function loginMerchantViaUi(page: Page, username = MERCHANT_USERNAME, password = MERCHANT_PASSWORD): Promise<void> {
   await expect(tid(page, 'login-panel')).toBeVisible();
   await tid(page, 'login-username').fill(username);
@@ -294,8 +270,10 @@ async function openLandingUnauthenticated(page: Page, payload: string): Promise<
 
 test.beforeAll(async () => {
   apiCtx = await playwrightRequest.newContext({ baseURL: API_BASE });
-  merchantToken = await apiLogin(MERCHANT_USERNAME, MERCHANT_PASSWORD);
-  customerToken = await apiLogin(CUSTOMER_USERNAME, CUSTOMER_PASSWORD);
+  const cachedAuth = loadE2eAuthTokens();
+  merchantToken = cachedAuth.merchant_owner;
+  customerToken = cachedAuth.customer;
+  otherMerchantToken = cachedAuth.other_merchant_owner;
 
   // 试点白名单：创建分享卡并由顾客解析，将该顾客加入分享卡入口白名单，确保可正常下单。
   const cardResponse = await apiCtx.post('/v1/merchant/share-cards', {
@@ -319,11 +297,23 @@ test('paid 待接单：支付成功立即出码 → 扫码落地未登录 → �
   page,
   browser,
 }) => {
-  await loginCustomerViaUi(page);
+  await applyAuthSession(page, customerToken);
   // 首页设计对比：进入已登录顾客视角的商户专属主页（真实 TEST_MERCHANT 数据）
   await page.goto(`/pages/customer/home/index?merchant_id=${encodeURIComponent(MERCHANT_ID)}`);
   await expect(tid(page, 'merchant-home')).toBeVisible();
   await expect(tid(page, 'merchant-card')).toBeVisible();
+  // D1：整页统一设计；账户/预约/共创等入口整合进商户主页，旧门户/角色申请/健康检查不再渲染
+  await expect(tid(page, 'merchant-account')).toBeVisible();
+  await expect(tid(page, 'merchant-account-bookings')).toBeVisible();
+  await expect(tid(page, 'merchant-account-ideas')).toBeVisible();
+  await expect(tid(page, 'merchant-account-profile')).toBeVisible();
+  await expect(tidAll(page, 'home-member')).toHaveCount(0);
+  await expect(tidAll(page, 'home-customer-nav')).toHaveCount(0);
+  await expect(tidAll(page, 'home-guest')).toHaveCount(0);
+  await expect(tidAll(page, 'home-merchant-section')).toHaveCount(0);
+  await expect(tidAll(page, 'home-auth-checking')).toHaveCount(0);
+  await expect(tidAll(page, 'home-auth-error')).toHaveCount(0);
+  await expect(page.getByText('服务连通性')).toHaveCount(0);
   await capture(page, 'c-home');
 
   await page.goto(
@@ -362,7 +352,11 @@ test('paid 待接单：支付成功立即出码 → 扫码落地未登录 → �
   const token = tokenFromPayload(qrValue!);
   expect(token).toMatch(/^[A-Za-z0-9_-]+\.[0-9a-f]{64}$/);
   expect(token.length).toBeGreaterThan(80);
-  await expect(successCard.getByTestId('redeem-qr-payload')).toContainText(qrValue!);
+  // D5：默认隐藏完整核销凭证与二维码内容文本，仅保留二维码/倒计时/订单号备用提示
+  await expect(successCard.getByTestId('redeem-token')).toHaveCount(0);
+  await expect(successCard.getByTestId('redeem-qr-payload')).toHaveCount(0);
+  await expect(successCard.getByTestId('booking-redeem-code-backup-hint')).toContainText('订单号');
+  await expect(successCard).not.toContainText(token);
   await expect(tid(page, 'booking-success')).toContainText('订金已支付');
   await expect(tid(page, 'booking-page')).toContainText('已付预订订金');
   await expect(tid(page, 'booking-page')).toContainText('17.60 元');
@@ -458,8 +452,8 @@ test('confirmed 已确认：扫码落地 → 登录回跳 → 核对后点击确
   const scanContext = await newMobileContext(browser);
   const scanPage = await scanContext.newPage();
   try {
-    await openLandingUnauthenticated(scanPage, payload);
-    await loginMerchantViaUi(scanPage);
+    await applyAuthSession(scanPage, merchantToken);
+    await scanPage.goto(landingPath(payload));
     await expect(tid(scanPage, 'redeem-confirm-result')).toBeVisible();
     expect(new URL(scanPage.url()).searchParams.get('code')).toBe(token);
 
@@ -487,13 +481,113 @@ test('confirmed 已确认：扫码落地 → 登录回跳 → 核对后点击确
   }
 });
 
+test('D3 响应丢失：服务端已核销但响应丢失且自动复查失败 → 手动重新查询确认成功、清理旧错误且不重复提交', async ({
+  browser,
+}) => {
+  const booking = await createPaidBookingApi('TEST_I74_185_响应丢失后重查');
+  await confirmOrderApi(booking.id);
+  const payload = (await fetchRedeemTokenApi(booking.id)).qr_payload ?? '';
+  expect(payload).toContain('/pages/merchant/redeem-confirm/index?code=');
+
+  const scanContext = await newMobileContext(browser);
+  const scanPage = await scanContext.newPage();
+  let redeemPostCount = 0;
+  let redeemServerStatus = 0;
+  let loseRedeemResponse = false;
+  let droppedAutoLookup = false;
+  try {
+    await scanPage.route('**/api/v1/merchant/redemptions', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.continue();
+        return;
+      }
+      redeemPostCount += 1;
+      const response = await route.fetch();
+      redeemServerStatus = response.status();
+      // 服务端已完成核销，但故意让浏览器收不到响应，复现「响应丢失」
+      loseRedeemResponse = true;
+      await route.abort('failed');
+    });
+    await scanPage.route('**/api/v1/merchant/redemptions/lookup*', async (route) => {
+      if (loseRedeemResponse && !droppedAutoLookup) {
+        droppedAutoLookup = true;
+        await route.abort('failed');
+        return;
+      }
+      await route.continue();
+    });
+
+    await applyAuthSession(scanPage, merchantToken);
+    await scanPage.goto(landingPath(payload));
+    await expect(tid(scanPage, 'redeem-confirm-result')).toBeVisible();
+    await expect(tid(scanPage, 'redeem-confirm-submit')).toContainText('确认核销');
+
+    await tid(scanPage, 'redeem-confirm-submit').click();
+    // 自动复查也失败：进入结果待核实状态，不宣称成功
+    await expect(tid(scanPage, 'redeem-confirm-uncertain')).toBeVisible();
+    await expect(tid(scanPage, 'redeem-confirm-success')).toHaveCount(0);
+    await expect(tid(scanPage, 'redeem-confirm-verify-retry')).toBeVisible();
+    expect(redeemPostCount).toBe(1);
+    expect(redeemServerStatus).toBe(200);
+
+    // 手动重新查询成功：清除旧失败/核实中提示，展示经重查确认的成功结果，且不再次提交核销
+    await tid(scanPage, 'redeem-confirm-verify-retry').click();
+    await expect(tid(scanPage, 'redeem-confirm-success')).toBeVisible();
+    await expect(tid(scanPage, 'redeem-confirm-success-notice')).toContainText(booking.booking_no);
+    await expect(tid(scanPage, 'redeem-confirm-success-notice')).toContainText('响应丢失');
+    await expect(tid(scanPage, 'redeem-confirm-success-method')).toContainText('响应丢失，经重新查询确认');
+    await expect(tid(scanPage, 'redeem-confirm-verified-note')).toContainText('未重复提交');
+    await expect(tidAll(scanPage, 'redeem-confirm-uncertain')).toHaveCount(0);
+    await expect(tidAll(scanPage, 'redeem-confirm-action-error')).toHaveCount(0);
+    await expect(tidAll(scanPage, 'redeem-confirm-redeemed-notice')).toHaveCount(0);
+    expect(redeemPostCount).toBe(1);
+
+    const detail = await fetchCustomerBooking(booking.id);
+    expect(detail.booking.status).toBe('redeemed');
+    expect(detail.redemption?.id).toBeTruthy();
+    const merchantOrders = await listMerchantOrders('redeemed');
+    expect(merchantOrders.find((item) => item.id === booking.id)?.status).toBe('redeemed');
+    await capture(scanPage, 'm-scan-d3-requery-success');
+  } finally {
+    await scanContext.close();
+  }
+});
+
 test('手工备用入口：输入完整核销凭证；paid 直接核销被拒绝并引导确认页，confirmed 正常核销，重复提交提示已核销', async ({
   page,
 }) => {
-  await page.goto('/pages/merchant/login/index');
-  await loginMerchantViaUi(page);
+  // D2：准备 88.00 / 订金 17.60 / 到店余款 70.40 的待确认与即将开始订单，核对工作台口径与整页截图
+  const dashboardPaid = await createPaidBookingApi('TEST_I74_185_工作台待确认口径');
+  const dashboardConfirmed = await createPaidBookingApi('TEST_I74_185_工作台即将开始口径');
+  await confirmOrderApi(dashboardConfirmed.id);
+
+  await applyAuthSession(page, merchantToken);
+  await page.goto('/pages/merchant/dashboard/index');
   await expect(tid(page, 'merchant-workbench')).toBeVisible();
   await tid(page, 'dashboard-scan-panel').waitFor();
+  const paidMeta = tid(page, `dashboard-paid-${dashboardPaid.id}-meta`);
+  await expect(paidMeta).toContainText('订金 17.60 元');
+  await expect(paidMeta).toContainText('到店余款 70.40 元');
+  await expect(paidMeta).not.toContainText('订金 70.40 元');
+  const upcomingMeta = tid(page, `dashboard-upcoming-${dashboardConfirmed.id}-meta`);
+  await expect(upcomingMeta).toContainText('订金 17.60 元');
+  await expect(upcomingMeta).toContainText('到店余款 70.40 元');
+  await expect(upcomingMeta).not.toContainText('订金 70.40 元');
+  await expect(tid(page, `dashboard-paid-${dashboardPaid.id}-meta`)).toContainText('88.00 元');
+  await expect(tid(page, `dashboard-upcoming-${dashboardConfirmed.id}-meta`)).toContainText('88.00 元');
+  // 合计使用每行 deposit_amount_fen（在干净隔离库中即 17.60 元），而不是 payable_amount_fen（70.40 元）
+  const paidMetaTexts = await page
+    .locator('[data-testid^="dashboard-paid-"][data-testid$="-meta"]')
+    .filter({ visible: true })
+    .allInnerTexts();
+  const expectedDepositFen = paidMetaTexts.reduce((sum, text) => {
+    const match = text.match(/订金 ([0-9]+\.[0-9]{2}) 元/);
+    return sum + (match ? Math.round(Number(match[1]) * 100) : 0);
+  }, 0);
+  const expectedDepositText = `${(expectedDepositFen / 100).toFixed(2)} 元`;
+  await expect(tid(page, 'dashboard-paid-deposit-total')).toContainText(
+    `待接单订金合计 ${expectedDepositText}`,
+  );
   await capture(page, 'm-dashboard');
 
   // paid 待接单：手工查单可提示待接单并跳转确认页；直接核销被拒且不会自动接单
@@ -549,10 +643,7 @@ test('异常与拦截：过期/非法凭证、未支付、取消退款、无商�
   // 1) 过期凭证（使用同一测试会话密钥签发过期 token，验证服务端 TTL 校验与页面提示）
   const expiredBooking = await createPaidBookingApi('TEST_I74_185_过期凭证');
   const expiredToken = signExpiredRedeemToken(expiredBooking.id);
-  await page.goto('/pages/merchant/login/index');
-  await loginMerchantViaUi(page);
-  await expect(tid(page, 'merchant-workbench')).toBeVisible();
-
+  await applyAuthSession(page, merchantToken);
   await page.goto(`/pages/merchant/redeem-confirm/index?code=${encodeURIComponent(expiredToken)}`);
   await expect(tid(page, 'redeem-confirm-error')).toContainText('核销凭证已过期');
   await expect(tid(page, 'redeem-confirm-error')).toContainText('GONE');
@@ -589,7 +680,7 @@ test('异常与拦截：过期/非法凭证、未支付、取消退款、无商�
   const customerContext = await newMobileContext(browser);
   const customerPage = await customerContext.newPage();
   try {
-    await loginCustomerViaUi(customerPage);
+    await applyAuthSession(customerPage, customerToken);
     await customerPage.goto(`/pages/merchant/redeem-confirm/index?code=${encodeURIComponent(cancelToken)}`);
     await expect(tid(customerPage, 'merchant-apply-notice')).toBeVisible();
     await expect(tid(customerPage, 'redeem-confirm-submit')).toHaveCount(0);
@@ -601,9 +692,7 @@ test('异常与拦截：过期/非法凭证、未支付、取消退款、无商�
   const otherContext = await newMobileContext(browser);
   const otherPage = await otherContext.newPage();
   try {
-    await otherPage.goto('/pages/merchant/login/index');
-    await loginMerchantViaUi(otherPage, OTHER_MERCHANT_USERNAME, OTHER_MERCHANT_PASSWORD);
-    await expect(tid(otherPage, 'merchant-workbench')).toBeVisible();
+    await applyAuthSession(otherPage, otherMerchantToken);
     await otherPage.goto(`/pages/merchant/redeem-confirm/index?code=${encodeURIComponent(cancelToken)}`);
     await expect(tid(otherPage, 'redeem-confirm-error')).toContainText('订单不存在或不属于当前商户');
     await expect(tid(otherPage, 'redeem-confirm-error')).toContainText('NOT_FOUND');

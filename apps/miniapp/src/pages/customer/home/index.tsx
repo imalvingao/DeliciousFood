@@ -85,8 +85,10 @@ export default function CustomerHome() {
   }, []);
 
   useEffect(() => {
-    void loadHealth();
-  }, [loadHealth]);
+    if (!hasMerchantContext) {
+      void loadHealth();
+    }
+  }, [hasMerchantContext, loadHealth]);
 
   const redirectOnce = useCallback((url: string) => {
     if (redirectedRef.current) {
@@ -155,16 +157,19 @@ export default function CustomerHome() {
           shareToken={shareToken}
           merchantId={merchantIdParam}
           sessionId={sessionIdParam}
+          showLogin={showLogin}
+          onShowLogin={() => setShowLogin(true)}
+          onLoginSuccess={handleLoginSuccess}
         />
       ) : null}
 
-      {auth.status === 'checking' ? (
+      {!hasMerchantContext && auth.status === 'checking' ? (
         <View className="home__card" data-testid="home-auth-checking">
           <Text className="home__status">正在校验登录状态…</Text>
         </View>
       ) : null}
 
-      {auth.status === 'error' ? (
+      {!hasMerchantContext && auth.status === 'error' ? (
         <View className="home__card" data-testid="home-auth-error">
           <Notice
             variant="error"
@@ -183,7 +188,7 @@ export default function CustomerHome() {
         </View>
       ) : null}
 
-      {!authenticated && auth.status !== 'checking' ? (
+      {!hasMerchantContext && !authenticated && auth.status !== 'checking' ? (
         <View className="home__card" data-testid="home-guest">
           {showLogin ? (
             <LoginPanel section="customer" onSuccess={handleLoginSuccess} />
@@ -202,7 +207,7 @@ export default function CustomerHome() {
         </View>
       ) : null}
 
-      {authenticated ? (
+      {!hasMerchantContext && authenticated ? (
         <View className="home__card home__member" data-testid="home-member">
           <View className="home__member-head">
             <View className="home__avatar">
@@ -229,7 +234,7 @@ export default function CustomerHome() {
         </View>
       ) : null}
 
-      {authenticated ? (
+      {!hasMerchantContext && authenticated ? (
         <View className="home__nav" data-testid="home-customer-nav">
           <Text className="home__nav-title">顾客端</Text>
           {navRoutes.map((route) => (
@@ -245,55 +250,59 @@ export default function CustomerHome() {
         </View>
       ) : null}
 
-      <View className="home__nav" data-testid="home-merchant-section">
-        <Text className="home__nav-title">商户工作台</Text>
-        {authenticated && auth.hasMerchantAccess ? (
-          <Navigator
-            className="home__nav-item"
-            url={`/${MERCHANT_DASHBOARD_ROUTE_PATH}`}
-            data-testid="home-merchant-workbench"
-          >
-            进入商户工作台（{auth.merchantAccess.merchantName || auth.merchantAccess.merchantId}）
-          </Navigator>
-        ) : null}
-        {authenticated && !auth.hasMerchantAccess ? (
-          <Text className="home__apply-hint" data-testid="home-merchant-apply">
-            当前账号未开通商户角色；如需使用商户工作台，可申请入驻，经平台审核并授予 merchant_owner /
-            merchant_staff 角色后开放入口。
-          </Text>
-        ) : null}
-        {!authenticated && auth.status !== 'checking' ? (
-          <Navigator
-            className="home__nav-item"
-            url={`/${merchantLoginRoute.path}`}
-            data-testid="home-merchant-login"
-          >
-            {merchantLoginRoute.title}（{merchantLoginRoute.description}）
-          </Navigator>
-        ) : null}
-      </View>
-
-      <View className="home__card">
-        <Text className="home__card-title">服务连通性（GET /healthz）</Text>
-        {health.phase === 'loading' ? <Text className="home__status">检查中…</Text> : null}
-        {health.phase === 'ok' ? (
-          <Text className="home__status home__status--ok">服务正常：{health.status}</Text>
-        ) : null}
-        {health.phase === 'error' ? (
-          <View className="home__error">
-            <Text className="home__status home__status--error">{health.message}</Text>
-            <Button
-              className="home__retry"
-              size="mini"
-              onClick={() => {
-                void loadHealth();
-              }}
-            >
-              重试
-            </Button>
+      {!hasMerchantContext ? (
+        <>
+          <View className="home__nav" data-testid="home-merchant-section">
+            <Text className="home__nav-title">商户工作台</Text>
+            {authenticated && auth.hasMerchantAccess ? (
+              <Navigator
+                className="home__nav-item"
+                url={`/${MERCHANT_DASHBOARD_ROUTE_PATH}`}
+                data-testid="home-merchant-workbench"
+              >
+                进入商户工作台（{auth.merchantAccess.merchantName || auth.merchantAccess.merchantId}）
+              </Navigator>
+            ) : null}
+            {authenticated && !auth.hasMerchantAccess ? (
+              <Text className="home__apply-hint" data-testid="home-merchant-apply">
+                当前账号未开通商户角色；如需使用商户工作台，可申请入驻，经平台审核并授予 merchant_owner /
+                merchant_staff 角色后开放入口。
+              </Text>
+            ) : null}
+            {!authenticated && auth.status !== 'checking' ? (
+              <Navigator
+                className="home__nav-item"
+                url={`/${merchantLoginRoute.path}`}
+                data-testid="home-merchant-login"
+              >
+                {merchantLoginRoute.title}（{merchantLoginRoute.description}）
+              </Navigator>
+            ) : null}
           </View>
-        ) : null}
-      </View>
+
+          <View className="home__card">
+            <Text className="home__card-title">服务连通性（GET /healthz）</Text>
+            {health.phase === 'loading' ? <Text className="home__status">检查中…</Text> : null}
+            {health.phase === 'ok' ? (
+              <Text className="home__status home__status--ok">服务正常：{health.status}</Text>
+            ) : null}
+            {health.phase === 'error' ? (
+              <View className="home__error">
+                <Text className="home__status home__status--error">{health.message}</Text>
+                <Button
+                  className="home__retry"
+                  size="mini"
+                  onClick={() => {
+                    void loadHealth();
+                  }}
+                >
+                  重试
+                </Button>
+              </View>
+            ) : null}
+          </View>
+        </>
+      ) : null}
     </View>
   );
 }

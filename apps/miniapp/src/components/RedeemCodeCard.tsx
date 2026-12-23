@@ -20,7 +20,7 @@ export interface RedeemCodeCardProps {
   qrTestId?: string;
   refreshTestId?: string;
   loadingTestId?: string;
-  /** 展示原始核销码与二维码内容（用于自动化测试/无扫码设备备用） */
+  /** 仅在明确需要时展示原始核销码与二维码内容（默认隐藏，避免凭证被截图泄露；自动化测试用二维码内容属性校验） */
   showRaw?: boolean;
 }
 
@@ -40,7 +40,7 @@ export default function RedeemCodeCard({
   qrTestId = 'redeem-qr',
   refreshTestId = 'redeem-code-refresh',
   loadingTestId = 'redeem-code-loading',
-  showRaw = true,
+  showRaw = false,
 }: RedeemCodeCardProps) {
   const [now, setNow] = useState(() => Date.now());
 
@@ -91,10 +91,10 @@ export default function RedeemCodeCard({
               <Text className="redeem-code-card__raw" data-testid="redeem-qr-payload">
                 二维码内容：{token.qr_payload}
               </Text>
-              <Text className="redeem-code-card__meta">有效期至：{formatDateTime(token.expires_at)}</Text>
             </>
           ) : null}
-          <Text className="redeem-code-card__hint">
+          <Text className="redeem-code-card__meta">有效期至：{formatDateTime(token.expires_at)}</Text>
+          <Text className="redeem-code-card__hint" data-testid={`${testId}-backup-hint`}>
             动态码每 10 分钟自动刷新，请勿截图转发；无法扫码时可向店员提供订单号。
           </Text>
         </>

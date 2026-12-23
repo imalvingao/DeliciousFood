@@ -5,6 +5,7 @@ import MerchantRedeemConfirmPage from '../../src/pages/merchant/redeem-confirm';
 import { buildRedeemConfirmPath, MERCHANT_LOGIN_ROUTE_PATH } from '../../src/config/routes';
 import {
   confirmMerchantOrder,
+  getBookingDetail,
   lookupRedemption,
   redeemMerchant,
 } from '../mocks/merchant-trade-service';
@@ -247,8 +248,8 @@ describe('扫码核销确认页（组件）', () => {
     expect(redeemMerchant).not.toHaveBeenCalled();
   });
 
-  it('核销响应网络不确定：禁止直接宣告成功，提示核实并重新查询；查到已核销则展示已核销', async () => {
-    loginAsOwner();
+  it('核销响应网络不确定：自动核实失败后手动重查确认为本次核销成功，清理旧错误且不重复提交', async () => {
+    const owner = loginAsOwner();
     const booking = seedOrderMock({ id: 'booking-net', booking_no: 'BK_NET', status: 'confirmed' });
     redeemMerchant.mockRejectedValueOnce(
       new ApiError({ code: 'NETWORK_ERROR', status: 0, message: '网络连接失败' }),
@@ -263,8 +264,65 @@ describe('扫码核销确认页（组件）', () => {
     fireEvent.click(screen.getByTestId('redeem-confirm-submit'));
 
     expect(await screen.findByTestId('redeem-confirm-uncertain')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId('redeem-confirm-action-error').textContent).toContain('请稍后点击');
+    });
     expect(screen.queryByTestId('redeem-confirm-success')).toBeNull();
     expect(screen.getByTestId('redeem-confirm-verify-retry')).toBeTruthy();
+
+    const redeemedAt = new Date(Date.now() - 1000).toISOString();
+    const redeemedBooking = { ...booking, status: 'redeemed' as const, redeemed_at: redeemedAt };
+    lookupRedemption.mockResolvedValueOnce({
+      booking: redeemedBooking,
+      can_redeem: false,
+      requires_order_confirm: false,
+      reason: '订单已核销，不可重复核销',
+    });
+    getBookingDetail.mockResolvedValueOnce({
+      booking: redeemedBooking,
+      payment: null,
+      refunds: [],
+      redemption: {
+        id: 'red-own',
+        booking_id: booking.id,
+        redeemed_by: owner.user.id,
+        redeemed_at: redeemedAt,
+      },
+    } as never);
+
+    fireEvent.click(screen.getByTestId('redeem-confirm-verify-retry'));
+    const success = await screen.findByTestId('redeem-confirm-success');
+    expect(success.textContent).toContain('核销成功');
+    expect(screen.getByTestId('redeem-confirm-success-notice').textContent).toContain('响应丢失');
+    expect(screen.getByTestId('redeem-confirm-success-method').textContent).toContain(
+      '扫码确认核销（响应丢失，经重新查询确认）',
+    );
+    expect(screen.getByTestId('redeem-confirm-verified-note').textContent).toContain('未重复提交');
+    // 旧失败/核实中/已核销提示均被清理
+    expect(screen.queryByTestId('redeem-confirm-action-error')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-uncertain')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-redeemed-notice')).toBeNull();
+    expect(redeemMerchant).toHaveBeenCalledTimes(1);
+    expect(getBookingDetail).toHaveBeenCalledWith(booking.id);
+  });
+
+  it('核销响应不确定：手动重查发现已在操作前核销，不以本次成功展示且不重复提交', async () => {
+    loginAsOwner();
+    const booking = seedOrderMock({ id: 'booking-net-old', booking_no: 'BK_NET_OLD', status: 'confirmed' });
+    redeemMerchant.mockRejectedValueOnce(
+      new ApiError({ code: 'NETWORK_ERROR', status: 0, message: '网络连接失败' }),
+    );
+    openConfirmWithCode(TOKEN, 'BK_NET_OLD');
+    await screen.findByTestId('redeem-confirm-result');
+
+    lookupRedemption.mockRejectedValueOnce(
+      new ApiError({ code: 'NETWORK_ERROR', status: 0, message: '网络连接失败' }),
+    );
+    fireEvent.click(screen.getByTestId('redeem-confirm-submit'));
+    expect(await screen.findByTestId('redeem-confirm-uncertain')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId('redeem-confirm-action-error').textContent).toContain('请稍后点击');
+    });
 
     lookupRedemption.mockResolvedValueOnce({
       booking: { ...booking, status: 'redeemed', redeemed_at: '2026-12-22T11:40:00Z' },
@@ -275,6 +333,58 @@ describe('扫码核销确认页（组件）', () => {
     fireEvent.click(screen.getByTestId('redeem-confirm-verify-retry'));
     const redeemed = await screen.findByTestId('redeem-confirm-redeemed-notice');
     expect(redeemed.textContent).toContain('该订单已核销');
+    expect(redeemed.textContent).toContain('本次操作前完成核销');
+    expect(screen.queryByTestId('redeem-confirm-success')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-action-error')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-uncertain')).toBeNull();
+    expect(redeemMerchant).toHaveBeenCalledTimes(1);
+  });
+
+  it('核销响应不确定：手动重查发现由同商户其他成员核销，提示其他成员且不计为本次成功', async () => {
+    loginAsOwner();
+    const booking = seedOrderMock({ id: 'booking-net-other', booking_no: 'BK_NET_OTHER', status: 'confirmed' });
+    redeemMerchant.mockRejectedValueOnce(
+      new ApiError({ code: 'NETWORK_ERROR', status: 0, message: '网络连接失败' }),
+    );
+    openConfirmWithCode(TOKEN, 'BK_NET_OTHER');
+    await screen.findByTestId('redeem-confirm-result');
+
+    lookupRedemption.mockRejectedValueOnce(
+      new ApiError({ code: 'NETWORK_ERROR', status: 0, message: '网络连接失败' }),
+    );
+    fireEvent.click(screen.getByTestId('redeem-confirm-submit'));
+    expect(await screen.findByTestId('redeem-confirm-uncertain')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId('redeem-confirm-action-error').textContent).toContain('请稍后点击');
+    });
+
+    const redeemedAt = new Date(Date.now() - 1000).toISOString();
+    const redeemedBooking = { ...booking, status: 'redeemed' as const, redeemed_at: redeemedAt };
+    lookupRedemption.mockResolvedValueOnce({
+      booking: redeemedBooking,
+      can_redeem: false,
+      requires_order_confirm: false,
+      reason: '订单已核销，不可重复核销',
+    });
+    getBookingDetail.mockResolvedValueOnce({
+      booking: redeemedBooking,
+      payment: null,
+      refunds: [],
+      redemption: {
+        id: 'red-other',
+        booking_id: booking.id,
+        redeemed_by: 'user-someone-else',
+        redeemed_at: redeemedAt,
+      },
+    } as never);
+
+    fireEvent.click(screen.getByTestId('redeem-confirm-verify-retry'));
+    const redeemed = await screen.findByTestId('redeem-confirm-redeemed-notice');
+    expect(redeemed.textContent).toContain('同商户其他成员');
+    expect(redeemed.textContent).toContain('本次不会重复核销');
+    expect(screen.queryByTestId('redeem-confirm-success')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-action-error')).toBeNull();
+    expect(screen.queryByTestId('redeem-confirm-uncertain')).toBeNull();
     expect(redeemMerchant).toHaveBeenCalledTimes(1);
   });
 

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text } from '@tarojs/components';
+import { View, Text, Navigator } from '@tarojs/components';
 import Taro from '@tarojs/taro';
 import AppButton from './AppButton';
 import CustomerErrorNotice from './CustomerErrorNotice';
+import LoginPanel from './LoginPanel';
+import LogoutButton from './LogoutButton';
 import Notice from './Notice';
 import RuleSnapshotCard from './RuleSnapshotCard';
 import {
@@ -14,7 +16,15 @@ import {
   ideaStatusLabel,
   type CustomerErrorDisplay,
 } from '../config/customer-flow';
-import { CUSTOMER_BOOKINGS_ROUTE_PATH, CUSTOMER_IDEAS_ROUTE_PATH } from '../config/routes';
+import { orderRoles, roleLabel } from '../config/roles';
+import {
+  CUSTOMER_BOOKINGS_ROUTE_PATH,
+  CUSTOMER_IDEAS_ROUTE_PATH,
+  CUSTOMER_PROFILE_ROUTE_PATH,
+  MERCHANT_DASHBOARD_ROUTE_PATH,
+  MERCHANT_LOGIN_ROUTE_PATH,
+} from '../config/routes';
+import type { LoginResponse } from '../services/auth';
 import { useAuth } from '../services/auth-context';
 import {
   fetchMerchantToday,
@@ -31,6 +41,10 @@ interface MerchantHomeProps {
   shareToken?: string;
   merchantId?: string;
   sessionId?: string;
+  /** 商户主页上下文的登录面板展开状态（由首页在 ?login=1 时控制） */
+  showLogin?: boolean;
+  onShowLogin?: () => void;
+  onLoginSuccess?: (result: LoginResponse) => void;
 }
 
 function buildQuery(params: Record<string, string | undefined>): string {
@@ -58,7 +72,14 @@ function buildShareLink(merchantId: string, sessionId?: string, shareToken?: str
  * - 关注/取消关注商户、进入预约、进入共创提议、生成并分享当前分享卡链接；
  * - 未登录可浏览公开信息，预约/关注/共创引导先登录（复用 T08 登录面板与 RouteGuard）。
  */
-export default function MerchantHome({ shareToken, merchantId: initialMerchantId, sessionId: initialSessionId }: MerchantHomeProps) {
+export default function MerchantHome({
+  shareToken,
+  merchantId: initialMerchantId,
+  sessionId: initialSessionId,
+  showLogin = false,
+  onShowLogin,
+  onLoginSuccess,
+}: MerchantHomeProps) {
   const auth = useAuth();
   const [resolvedMerchantId, setResolvedMerchantId] = useState<string | undefined>(initialMerchantId);
   const [resolvedSessionId, setResolvedSessionId] = useState<string | undefined>(initialSessionId);
@@ -247,6 +268,111 @@ export default function MerchantHome({ shareToken, merchantId: initialMerchantId
   const depositRatioText = activeSession?.rule_snapshot?.deposit_ratio_bp
     ? formatDepositRatio(activeSession.rule_snapshot.deposit_ratio_bp)
     : null;
+  const nickname = auth.user?.nickname?.trim() || '未命名用户';
+  const roleText = orderRoles(auth.roles).map(roleLabel).join(' / ') || '顾客';
+
+  const accountCard = (
+    <View className="merchant-home__card merchant-home__account" data-testid="merchant-account">
+      {auth.status === 'checking' ? (
+        <Text className="merchant-home__status" data-testid="merchant-account-checking">
+          正在校验登录状态…
+        </Text>
+      ) : auth.status === 'error' ? (
+        <View className="merchant-home__account-guest">
+          <Notice
+            variant="error"
+            title="登录状态校验失败"
+            message={auth.error?.message ?? '请稍后重试'}
+            code={auth.error?.code}
+            testId="merchant-account-auth-error"
+          />
+          <AppButton
+            label="重试"
+            variant="secondary"
+            testId="merchant-account-auth-retry"
+            onClick={() => {
+              void auth.reload();
+            }}
+          />
+        </View>
+      ) : auth.status === 'authenticated' ? (
+        <>
+          <View className="merchant-home__account-head">
+            <View className="merchant-home__avatar">
+              <Text>{nickname.slice(0, 1)}</Text>
+            </View>
+            <View className="merchant-home__account-info">
+              <Text className="merchant-home__account-name">{nickname}</Text>
+              <Text className="merchant-home__meta">
+                {roleText}
+                {auth.user?.phone_masked ? ` · ${auth.user.phone_masked}` : ''}
+              </Text>
+            </View>
+            <LogoutButton variant="text" testId="merchant-account-logout" label="退出" />
+          </View>
+          <View className="merchant-home__quick-links" data-testid="merchant-account-links">
+            <Navigator
+              className="merchant-home__quick-link"
+              url={`/${CUSTOMER_BOOKINGS_ROUTE_PATH}`}
+              data-testid="merchant-account-bookings"
+            >
+              <Text>我的订单</Text>
+            </Navigator>
+            <View
+              className="merchant-home__quick-link"
+              role="button"
+              aria-label="共创提议"
+              data-testid="merchant-account-ideas"
+              onClick={goIdeas}
+            >
+              <Text>共创提议</Text>
+            </View>
+            <Navigator
+              className="merchant-home__quick-link"
+              url={`/${CUSTOMER_PROFILE_ROUTE_PATH}`}
+              data-testid="merchant-account-profile"
+            >
+              <Text>个人中心</Text>
+            </Navigator>
+            {auth.hasMerchantAccess ? (
+              <Navigator
+                className="merchant-home__quick-link"
+                url={`/${MERCHANT_DASHBOARD_ROUTE_PATH}`}
+                data-testid="merchant-account-workbench"
+              >
+                <Text>商户工作台</Text>
+              </Navigator>
+            ) : null}
+          </View>
+        </>
+      ) : (
+        <>
+          {showLogin ? (
+            <View className="merchant-home__login-panel" data-testid="merchant-login-panel">
+              <LoginPanel section="customer" onSuccess={onLoginSuccess} />
+            </View>
+          ) : (
+            <View className="merchant-home__account-guest">
+              <View className="merchant-home__account-info">
+                <Text className="merchant-home__account-name">登录 / 注册</Text>
+                <Text className="merchant-home__meta">登录后可预约下单、查看订单、关注商户与参与共创。</Text>
+              </View>
+              {onShowLogin ? (
+                <AppButton label="登录 / 注册" testId="merchant-login-entry" onClick={onShowLogin} />
+              ) : null}
+            </View>
+          )}
+          <Navigator
+            className="merchant-home__quick-link merchant-home__quick-link--wide"
+            url={`/${MERCHANT_LOGIN_ROUTE_PATH}`}
+            data-testid="merchant-workbench-login"
+          >
+            <Text>我是商户，进入商户工作台</Text>
+          </Navigator>
+        </>
+      )}
+    </View>
+  );
 
   return (
     <View className="merchant-home" data-testid="merchant-home">
@@ -275,6 +401,8 @@ export default function MerchantHome({ shareToken, merchantId: initialMerchantId
       ) : null}
 
       {error ? <CustomerErrorNotice display={error} title="商户主页加载失败" onRetry={() => resolvedMerchantId && void loadToday(resolvedMerchantId)} /> : null}
+
+      {!today ? accountCard : null}
 
       {today && merchant ? (
         <>
@@ -335,6 +463,8 @@ export default function MerchantHome({ shareToken, merchantId: initialMerchantId
               </Text>
             ) : null}
           </View>
+
+          {accountCard}
 
           <View className="merchant-home__section" data-testid="today-sessions">
             <View className="merchant-home__section-head">

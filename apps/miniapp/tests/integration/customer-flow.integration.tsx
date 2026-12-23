@@ -41,6 +41,20 @@ import { navigateTo, setClipboardData, setRouterParams } from '../mocks/taro';
  * 注意：登录接口按 IP 限流 10 次/分钟，本文件仅登录 2 次（商户 1 次 + 顾客 1 次）。
  */
 
+function tokenFromQrPayload(payload: string | null): string {
+  if (!payload) {
+    return '';
+  }
+  if (payload.startsWith('dfredeem://')) {
+    return payload.slice('dfredeem://'.length).split(/[/?#]/)[0] ?? '';
+  }
+  try {
+    return new URL(payload).searchParams.get('code') ?? '';
+  } catch {
+    return '';
+  }
+}
+
 const MERCHANT_ID = '01MAF23T2K52EE2575WNPDN5QX';
 const MAIN_SESSION_ID = '01JT12MAINSESS000000000000';
 const CHANGE_SESSION_ID = '01JT12CHGSESS0000000000000';
@@ -362,6 +376,10 @@ describe('T12 真实后端顾客端全流程', () => {
     expect(screen.getByText('预订成功')).toBeTruthy();
     expect(screen.getByTestId('booking-paid-hint').textContent).toContain('核销码');
     expect(await screen.findByTestId('booking-redeem-code')).toBeTruthy();
+    expect(screen.getByTestId('booking-redeem-qr').getAttribute('data-qr-value')).toContain('dfredeem://');
+    expect(screen.queryByTestId('redeem-token')).toBeNull();
+    expect(screen.queryByTestId('redeem-qr-payload')).toBeNull();
+    expect(screen.getByTestId('booking-redeem-code-backup-hint').textContent).toContain('订单号');
     const bookingNoText = screen.getByTestId('booking-success-no').textContent ?? '';
     const bookingNo = bookingNoText.replace('订单号：', '').trim();
     expect(bookingNo.length).toBeGreaterThan(8);
@@ -395,9 +413,15 @@ describe('T12 真实后端顾客端全流程', () => {
     const redeemButton = await screen.findByTestId('redeem-code-button');
     fireEvent.click(redeemButton);
     expect(await screen.findByTestId('redeem-code')).toBeTruthy();
-    const redeemToken = screen.getByTestId('redeem-token').textContent?.trim() ?? '';
+    // D5：默认隐藏完整 token / 落地 URL 文本，测试从二维码内容属性提取凭证
+    const qrPayload = screen.getByTestId('redeem-qr').getAttribute('data-qr-value');
+    const redeemToken = tokenFromQrPayload(qrPayload);
     expect(redeemToken.length).toBeGreaterThan(10);
-    expect(screen.getByTestId('redeem-qr-payload').textContent).toContain(`dfredeem://${redeemToken}`);
+    expect(qrPayload).toContain(`dfredeem://${redeemToken}`);
+    expect(screen.queryByTestId('redeem-token')).toBeNull();
+    expect(screen.queryByTestId('redeem-qr-payload')).toBeNull();
+    expect(screen.getByTestId('redeem-code').textContent).not.toContain(redeemToken);
+    expect(screen.getByTestId('redeem-code-backup-hint').textContent).toContain('订单号');
 
     // 商户核销后，订单变为已核销并出现评价入口
     await merchantRedeem(redeemToken);

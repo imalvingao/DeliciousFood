@@ -82,6 +82,76 @@ describe('商户专属主页（T12 组件）', () => {
     expect(customerService.fetchMerchantToday).not.toHaveBeenCalled();
   });
 
+  it('商户上下文未登录：旧门户/角色申请/健康检查卡片均不渲染，账户与登录入口整合进商户主页', async () => {
+    setRouterParams({ merchant_id: 'm_test_1' });
+    renderWithAuth(<CustomerHome />);
+
+    expect(await screen.findByTestId('merchant-card')).toBeTruthy();
+    expect(screen.getByTestId('merchant-account')).toBeTruthy();
+    expect(screen.getByTestId('merchant-login-guidance')).toBeTruthy();
+    expect(screen.getByTestId('merchant-login-entry')).toBeTruthy();
+    expect(screen.getByTestId('merchant-workbench-login').getAttribute('href')).toBe(
+      '/pages/merchant/login/index',
+    );
+    expect(screen.queryByTestId('home-guest')).toBeNull();
+    expect(screen.queryByTestId('login-entry')).toBeNull();
+    expect(screen.queryByTestId('home-member')).toBeNull();
+    expect(screen.queryByTestId('home-customer-nav')).toBeNull();
+    expect(screen.queryByTestId('home-merchant-section')).toBeNull();
+    expect(screen.queryByTestId('home-merchant-apply')).toBeNull();
+    expect(screen.queryByTestId('home-auth-checking')).toBeNull();
+    expect(screen.queryByTestId('home-auth-error')).toBeNull();
+    expect(screen.getByTestId('customer-home').textContent).not.toContain('服务连通性');
+  });
+
+  it('商户上下文已登录：账户卡整合订单/共创/个人中心入口，无商户角色不展示工作台入口与申请提示', async () => {
+    signInCustomer();
+    setRouterParams({ merchant_id: 'm_test_1' });
+    renderWithAuth(<CustomerHome />);
+
+    expect(await screen.findByTestId('merchant-account')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId('merchant-account-bookings').getAttribute('href')).toBe(
+        '/pages/customer/bookings/index',
+      );
+      expect(screen.getByTestId('merchant-account-profile').getAttribute('href')).toBe(
+        '/pages/customer/profile/index',
+      );
+    });
+    expect(screen.getByTestId('merchant-account-ideas')).toBeTruthy();
+    expect(screen.queryByTestId('merchant-account-workbench')).toBeNull();
+    expect(screen.queryByTestId('home-merchant-section')).toBeNull();
+    expect(screen.queryByTestId('home-customer-nav')).toBeNull();
+    expect(screen.queryByTestId('home-member')).toBeNull();
+    expect(screen.queryByTestId('home-merchant-apply')).toBeNull();
+    expect(screen.getByTestId('customer-home').textContent).not.toContain('服务连通性');
+    expect(screen.getByTestId('customer-home').textContent).not.toContain('申请入驻');
+  });
+
+  it('商户上下文已登录且具备商户角色：账户卡提供工作台入口，保留商户主页与预约/共创能力', async () => {
+    const account = seedAccount({
+      nickname: '测试商户老板',
+      roles: ['customer', 'merchant_owner'],
+      merchant_context: { merchant_id: 'm_test_1', merchant_name: 'TEST_夜宵小馆', role: 'merchant_owner' },
+    });
+    seedSession(account);
+    setRouterParams({ merchant_id: 'm_test_1' });
+    renderWithAuth(<CustomerHome />);
+
+    expect(await screen.findByTestId('merchant-card')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId('merchant-account-workbench').getAttribute('href')).toBe(
+        '/pages/merchant/dashboard/index',
+      );
+    });
+    expect(screen.getByTestId('merchant-account-bookings')).toBeTruthy();
+    expect(screen.getByTestId('merchant-account-ideas')).toBeTruthy();
+    expect(screen.getByTestId('merchant-account-profile')).toBeTruthy();
+    expect(screen.queryByTestId('merchant-login-guidance')).toBeNull();
+    expect(screen.queryByTestId('home-merchant-section')).toBeNull();
+    expect(screen.queryByTestId('home-customer-nav')).toBeNull();
+  });
+
   it('已登录：关注/取消关注、生成分享链接并上报分享事件、进入预约页与共创页', async () => {
     signInCustomer();
     setRouterParams({ share_token: 'tok_share_2' });
@@ -424,8 +494,11 @@ describe('订单列表与详情（T12 组件）', () => {
 
     fireEvent.click(screen.getByTestId('redeem-code-button'));
     expect(await screen.findByTestId('redeem-code')).toBeTruthy();
-    expect(screen.getByTestId('redeem-token').textContent).toBe('rdm_test_token_123');
-    expect(screen.getByTestId('redeem-qr-payload').textContent).toContain('dfredeem://rdm_test_token_123');
+    expect(screen.getByTestId('redeem-qr').getAttribute('data-qr-value')).toContain('dfredeem://rdm_test_token_123');
+    expect(screen.queryByTestId('redeem-token')).toBeNull();
+    expect(screen.queryByTestId('redeem-qr-payload')).toBeNull();
+    expect(screen.getByTestId('redeem-code').textContent).not.toContain('rdm_test_token_123');
+    expect(screen.getByTestId('redeem-code-backup-hint').textContent).toContain('订单号');
     expect(customerService.fetchRedeemToken).toHaveBeenCalledWith('b_test_1');
   });
 
@@ -598,8 +671,11 @@ describe('订单列表与详情（T12 组件）', () => {
     fireEvent.click(button);
     expect(await screen.findByTestId('redeem-code')).toBeTruthy();
     expect(customerService.fetchRedeemToken).toHaveBeenCalledWith('b_test_1');
-    expect(screen.getByTestId('redeem-token').textContent).toBe('rdm_test_token_123');
     expect(screen.getByTestId('redeem-qr').getAttribute('data-qr-value')).toContain('dfredeem://rdm_test_token_123');
+    expect(screen.queryByTestId('redeem-token')).toBeNull();
+    expect(screen.queryByTestId('redeem-qr-payload')).toBeNull();
+    expect(screen.getByTestId('redeem-code').textContent).not.toContain('rdm_test_token_123');
+    expect(screen.getByTestId('redeem-code-backup-hint').textContent).toContain('订单号');
 
     fireEvent.click(screen.getByTestId('open-fullscreen-redeem'));
     expect(await screen.findByTestId('redeem-fullscreen')).toBeTruthy();
