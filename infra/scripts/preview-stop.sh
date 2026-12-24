@@ -1,7 +1,7 @@
 #!/bin/sh
-# 本地容器化验收预览停止脚本（I74-182；由 .multica/environments.toml 的 stop 调用）。
+# 本地容器化验收预览停止脚本（I74-182 / I74-183 新改版复验；由 .multica/environments.toml 的 stop 调用）。
 # 停止 Tailscale 入口转发进程并移除预览 compose 项目的容器/网络，但**不删除数据卷**
-# （mysql_data/redis_data/blobs_data 保留，再次 `multica env start local-preview` 可恢复同一份数据）；
+# （mysql_data/redis_data/blobs_data 保留，再次 `multica env start local-preview` 可恢复同一份 TEST_ 数据）；
 # 不触碰既有开发/生产 compose 项目，也不修改 Tailscale Serve/Funnel/ACL 配置。
 
 set -eu
@@ -16,11 +16,6 @@ cd "$REPO_ROOT"
 COMPOSE_FILE="$REPO_ROOT/infra/docker-compose.preview.yml"
 ENV_NAME="${MULTICA_ENVIRONMENT:-local-preview}"
 ENV_FILE="$REPO_ROOT/.multica/preview-${ENV_NAME}.env"
-
-if [ ! -f "$ENV_FILE" ]; then
-  echo "[preview] 未找到运行期配置，跳过停止：$ENV_FILE"
-  exit 0
-fi
 
 if command -v shasum >/dev/null 2>&1; then
   CHECKOUT_HASH="$(printf '%s' "$REPO_ROOT" | shasum -a 256 | awk '{print substr($1,1,10)}')"
@@ -58,7 +53,13 @@ stop_tailnet_proxy() {
   echo "[preview] Tailscale 入口转发已清理（仅释放本预览进程绑定的 Tailscale 端口；未修改 Serve/Funnel 配置，无持久路由残留）"
 }
 
+# 无论运行期配置文件是否存在，都先清理本预览的 Tailscale 转发进程，避免遗留监听。
 stop_tailnet_proxy
+
+if [ ! -f "$ENV_FILE" ]; then
+  echo "[preview] 未找到运行期配置，跳过容器停止：$ENV_FILE"
+  exit 0
+fi
 
 echo "[preview] 停止 compose 项目 ${PROJECT_NAME}（保留数据卷）..."
 docker compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" down --remove-orphans --timeout 20

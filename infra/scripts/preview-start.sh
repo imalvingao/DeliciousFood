@@ -1,21 +1,26 @@
 #!/bin/sh
-# 本地容器化验收预览启动脚本（I74-182；由 .multica/environments.toml 的 Multica environment 调用）。
+# 本地容器化验收预览启动脚本（I74-182 / I74-183 新改版复验；由 .multica/environments.toml 的 Multica environment 调用）。
 #
 # 行为：
-#   1. 生成/复用运行期密钥文件 .multica/preview-<env>.env（权限 600，已 gitignore，不打印密钥）；
-#   2. 以隔离 compose 项目 + 独立数据卷构建并启动：mysql / redis / api / worker / admin-web / h5-web / caddy；
-#   3. 执行数据库迁移、生产基线种子（仅首期开关/费率）、TEST_ 隔离种子，并导入 TEST_ 顾客与营业场次/菜单/时段夹具；
-#   4. 若本机 Tailscale 已连接，启动仅绑定 Tailscale IPv4 的入口转发子进程（preview-tailnet-proxy.py），
+#   1. 核对工作树 apps/services/packages 与精确已验提交 462a552082a07264d72519d8b7e502a9cf0dd53b 一致（不合并 PR、不部署生产）；
+#   2. 生成/复用运行期密钥文件 .multica/preview-<env>.env（权限 600，已 gitignore，不打印密钥）；
+#   3. 以隔离 compose 项目 + 独立数据卷构建并启动：mysql / redis / api / worker / admin-web / h5-web / caddy；
+#      镜像标签 org.opencontainers.image.revision 记录同一已验 SHA，启动后核对 API/H5/admin 镜像版本匹配；
+#   4. 执行数据库迁移、生产基线种子（仅首期开关/费率）、TEST_ 隔离种子，并导入 TEST_ 顾客与营业场次/菜单/时段夹具；
+#      （保留既有数据卷与 TEST_ 数据，不删库、不覆盖生产）
+#   5. 若本机 Tailscale 已连接，启动仅绑定 Tailscale IPv4 的入口转发子进程（preview-tailnet-proxy.py），
 #      将同端口转发到 127.0.0.1；不启用 Funnel、不修改 Tailscale Serve 路由/ACL/账户权限；
-#   5. 预置分享卡入口与验收信息文件 .multica/preview-<env>.info（含 Tailscale 地址/分享链接，权限 600）；
-#   6. 以前台 `docker compose up` 保持运行（进程组由 daemon 托管，TTL 到期或 env stop 时由 preview-stop.sh 清理；
+#   6. 将核销二维码落地地址（REDEEM_LANDING_BASE_URL）与分享卡 PUBLIC_BASE_URL 指向实际 Tailscale H5 入口，
+#      预置分享卡入口与验收信息文件 .multica/preview-<env>.info（含版本、地址、分享链接，权限 600）；
+#   7. 以前台 `docker compose up` 保持运行（进程组由 daemon 托管，TTL 到期或 env stop 时由 preview-stop.sh 清理；
 #      Tailscale 入口转发进程与容器同属该进程组，停止/到期即释放 Tailscale 端口，无持久路由残留）。
 #
 # 端口（由 Multica 预留的 10 个动态端口中取前两个；容器发布仅绑定 127.0.0.1，另由 Tailscale 入口转发绑定 Tailscale IP）：
 #   MULTICA_PORT     = 运营后台 + API 边缘（Caddy）
 #   MULTICA_PORT + 1 = H5 顾客端/商户端（Nginx；/api 反代 API）
 #
-# 约束：仅用于本机/Tailscale 内网隔离验收预览；不打印密钥；不触碰既有 deliciousfood-dev / 生产 compose 项目与数据卷。
+# 约束：仅用于本机/Tailscale 内网隔离验收预览（HTTP / Mock 支付 / AI 降级）；不打印密钥；
+#       不触碰既有 deliciousfood-dev / 生产 compose 项目与数据卷，不宣称正式 HTTPS 或微信真机通过。
 
 set -eu
 
@@ -36,6 +41,29 @@ chmod 700 "$STATE_DIR" 2>/dev/null || true
 ENV_FILE="$STATE_DIR/preview-${ENV_NAME}.env"
 INFO_FILE="$STATE_DIR/preview-${ENV_NAME}.info"
 TAILNET_PID_FILE="$STATE_DIR/preview-${ENV_NAME}.tailnet.pid"
+
+# 预览固定构建已验提交 462a552082a07264d72519d8b7e502a9cf0dd53b（PR #28 / I74-183 改版）。
+# 预览基础设施提交仅叠加在 infra/.multica/Docs；app/services/packages 必须与该提交完全一致。
+APP_COMMIT_DEFAULT="462a552082a07264d72519d8b7e502a9cf0dd53b"
+PREVIEW_APP_COMMIT="${PREVIEW_APP_COMMIT:-$APP_COMMIT_DEFAULT}"
+PREVIEW_APP_COMMIT_SHORT="$(printf '%s' "$PREVIEW_APP_COMMIT" | cut -c1-7)"
+PREVIEW_VERSION_LABEL="I74-183 / ${PREVIEW_APP_COMMIT_SHORT}"
+IMAGE_TAG="${PREVIEW_IMAGE_TAG:-preview-i74-183-${PREVIEW_APP_COMMIT_SHORT}}"
+
+if command -v git >/dev/null 2>&1 && git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if ! git -C "$REPO_ROOT" cat-file -e "${PREVIEW_APP_COMMIT}^{commit}" 2>/dev/null; then
+    echo "[preview] 错误：本地仓库缺少已验提交 ${PREVIEW_APP_COMMIT}，无法确认构建源码版本" >&2
+    exit 1
+  fi
+  if ! git -C "$REPO_ROOT" diff --quiet "$PREVIEW_APP_COMMIT" -- \
+    apps services packages package.json pnpm-lock.yaml pnpm-workspace.yaml; then
+    echo "[preview] 错误：当前工作树 apps/services/packages 与已验提交 ${PREVIEW_APP_COMMIT} 不一致，拒绝构建" >&2
+    exit 1
+  fi
+  echo "[preview] 已核对应用源码与已验提交一致：${PREVIEW_APP_COMMIT}"
+else
+  echo "[preview] 警告：无法调用 git 核对源码版本（非 git 工作树），按约定的已验提交构建：${PREVIEW_APP_COMMIT}" >&2
+fi
 
 # 按 checkout 路径派生隔离 compose 项目名：与其他 checkout / 既有栈互不影响，重启保持同一数据卷。
 if command -v shasum >/dev/null 2>&1; then
@@ -78,16 +106,21 @@ elif [ -n "$TAILSCALE_CLI" ]; then
 fi
 
 if [ -n "$TAILNET_IP" ]; then
-  # 对外（MacPro 等 tailnet 设备）可用的同源入口；API 分享卡落地地址/媒体地址也随之使用实际 Tailscale 地址。
-  PUBLIC_BASE_URL="http://${TAILNET_IP}:${ADMIN_PORT}"
+  # 对外（MacPro 等 tailnet 设备）可用的入口：H5 是顾客/商户主入口，也是分享卡落地/媒体与核销二维码落地基址。
+  ADMIN_PUBLIC_URL="http://${TAILNET_IP}:${ADMIN_PORT}"
   H5_PUBLIC_URL="http://${TAILNET_IP}:${H5_PORT}"
 else
-  PUBLIC_BASE_URL="http://localhost:${ADMIN_PORT}"
+  ADMIN_PUBLIC_URL="http://localhost:${ADMIN_PORT}"
   H5_PUBLIC_URL="http://localhost:${H5_PORT}"
 fi
-ADMIN_WEB_ORIGIN="${PUBLIC_BASE_URL}"
+# PUBLIC_BASE_URL 用于分享卡 landing_url/image_url 与媒体 URL（H5 已反代 /media 与 /share 跳转）；
+# REDEEM_LANDING_BASE_URL 用于核销二维码 payload，必须指向 H5（不能使用运营后台端口或 localhost）。
+PUBLIC_BASE_URL="${H5_PUBLIC_URL}"
+REDEEM_LANDING_BASE_URL="${H5_PUBLIC_URL}"
+ADMIN_WEB_ORIGIN="${ADMIN_PUBLIC_URL}"
 COMPOSE_PROJECT_NAME="$PROJECT_NAME"
-export ADMIN_PORT H5_PORT SITE_ADDRESS PUBLIC_BASE_URL ADMIN_WEB_ORIGIN COMPOSE_PROJECT_NAME
+export ADMIN_PORT H5_PORT SITE_ADDRESS ADMIN_PUBLIC_URL H5_PUBLIC_URL PUBLIC_BASE_URL REDEEM_LANDING_BASE_URL ADMIN_WEB_ORIGIN COMPOSE_PROJECT_NAME
+export PREVIEW_APP_COMMIT IMAGE_TAG
 
 rand_hex() {
   od -An -N 24 -tx1 /dev/urandom | tr -d ' \n'
@@ -201,7 +234,8 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "[preview] compose 项目=${PROJECT_NAME}；本机入口 运营后台=http://localhost:${ADMIN_PORT}/；H5=http://localhost:${H5_PORT}/"
+echo "[preview] compose 项目=${PROJECT_NAME}；版本=${PREVIEW_VERSION_LABEL}（${PREVIEW_APP_COMMIT}）；镜像标签=${IMAGE_TAG}"
+echo "[preview] 本机入口 运营后台=http://localhost:${ADMIN_PORT}/；H5=http://localhost:${H5_PORT}/"
 if [ -n "$TAILNET_IP" ]; then
   echo "[preview] Tailscale 入口 IP=${TAILNET_IP}（仅 tailnet 可达；不使用 Funnel/Serve，不改 ACL）"
 else
@@ -245,10 +279,11 @@ echo "[preview] 写入 TEST_ 隔离测试种子..."
 SEED_OUT="$(compose run --rm --no-deps api /app/seed --test)"
 printf '%s\n' "$SEED_OUT"
 
-echo "[preview] 导入 TEST_ 顾客与营业场次/菜单/时段夹具（幂等，按当前时间刷新场次）..."
+echo "[preview] 导入 TEST_ 顾客、营业场次/菜单/时段及错商户夹具（幂等，按当前时间刷新场次）..."
 for sql_file in \
   apps/miniapp/tests/integration/fixtures/test-customer.sql \
-  apps/miniapp/tests/integration/fixtures/t12-customer-flow.sql
+  apps/miniapp/tests/integration/fixtures/t12-customer-flow.sql \
+  apps/miniapp/tests/integration/fixtures/i74-185-other-merchant.sql
 do
   compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot --default-character-set=utf8mb4 "$MYSQL_DATABASE"' < "$REPO_ROOT/$sql_file" >/dev/null
 done
@@ -271,6 +306,25 @@ until curl -fsS "http://127.0.0.1:${ADMIN_PORT}/healthz" >/dev/null 2>&1 &&
   sleep 2
 done
 printf ' ok\n'
+
+# 核对同一已验提交构建的 API / H5 / admin 镜像版本标签与实际 H5 产物版本，避免混用旧镜像。
+echo "[preview] 核对 API/H5/admin 镜像版本匹配（${PREVIEW_APP_COMMIT}）..."
+API_CID="$(compose ps -q api)"
+H5_CID="$(compose ps -q h5-web)"
+ADMIN_CID="$(compose ps -q admin-web)"
+API_REV="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$API_CID" 2>/dev/null || true)"
+H5_REV="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$H5_CID" 2>/dev/null || true)"
+ADMIN_REV="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ADMIN_CID" 2>/dev/null || true)"
+if [ "$API_REV" != "$PREVIEW_APP_COMMIT" ] || [ "$H5_REV" != "$PREVIEW_APP_COMMIT" ] || [ "$ADMIN_REV" != "$PREVIEW_APP_COMMIT" ]; then
+  echo "[preview] 错误：镜像版本不匹配（api=${API_REV:-<空>} h5=${H5_REV:-<空>} admin=${ADMIN_REV:-<空>}；期望 ${PREVIEW_APP_COMMIT}）" >&2
+  exit 1
+fi
+H5_VERSION_JSON="$(curl -fsS "http://127.0.0.1:${H5_PORT}/preview-version.json" 2>/dev/null || true)"
+if ! printf '%s' "$H5_VERSION_JSON" | grep -q "\"commit\":\"${PREVIEW_APP_COMMIT}\""; then
+  echo "[preview] 错误：H5 /preview-version.json 未标记已验提交 ${PREVIEW_APP_COMMIT}：${H5_VERSION_JSON}" >&2
+  exit 1
+fi
+echo "[preview] API/H5/admin 镜像版本一致：${PREVIEW_APP_COMMIT}（H5 /preview-version.json 已核对）"
 
 start_tailnet_proxy
 
@@ -312,15 +366,20 @@ curl -fsS -X POST "http://127.0.0.1:${H5_PORT}/api/v1/share-cards/${SHARE_TOKEN}
   umask 077
   if [ -n "$TAILNET_IP" ]; then TAILNET_ENABLED=1; else TAILNET_ENABLED=0; fi
   cat > "$INFO_FILE" <<EOF
+app_commit=${PREVIEW_APP_COMMIT}
+version=${PREVIEW_VERSION_LABEL}
+image_tag=${IMAGE_TAG}
 tailnet_enabled=${TAILNET_ENABLED}
 tailnet_ip=${TAILNET_IP}
-admin_url=${PUBLIC_BASE_URL}/
+admin_url=${ADMIN_PUBLIC_URL}/
 h5_url=${H5_PUBLIC_URL}/
 h5_customer_url=${H5_PUBLIC_URL}/pages/customer/home/index?share_token=${SHARE_TOKEN}
 h5_merchant_url=${H5_PUBLIC_URL}/pages/merchant/login/index
+h5_redeem_confirm_url=${H5_PUBLIC_URL}/pages/merchant/redeem-confirm/index
 admin_local_url=http://localhost:${ADMIN_PORT}/
 h5_local_url=http://localhost:${H5_PORT}/
 share_landing_url=${PUBLIC_BASE_URL}/share/${SHARE_TOKEN}
+redeem_landing_base_url=${REDEEM_LANDING_BASE_URL}
 merchant_id=${MERCHANT_ID}
 share_token=${SHARE_TOKEN}
 EOF
@@ -328,14 +387,17 @@ EOF
 chmod 600 "$INFO_FILE"
 
 echo "[preview] 验收信息（详见 .multica/preview-${ENV_NAME}.info；含测试分享链接，不打印 token）："
+echo "[preview]   版本: ${PREVIEW_VERSION_LABEL}（${PREVIEW_APP_COMMIT}）"
 if [ -n "$TAILNET_IP" ]; then
-  echo "[preview]   Tailscale 运营后台: http://${TAILNET_IP}:${ADMIN_PORT}/"
-  echo "[preview]   Tailscale H5 顾客端/商户端: http://${TAILNET_IP}:${H5_PORT}/"
+  echo "[preview]   Tailscale 运营后台: ${ADMIN_PUBLIC_URL}/"
+  echo "[preview]   Tailscale H5 顾客端/商户端: ${H5_PUBLIC_URL}/"
   echo "[preview]   本机（仅此机器可打开）: 运营后台 http://localhost:${ADMIN_PORT}/；H5 http://localhost:${H5_PORT}/"
+  echo "[preview]   核销二维码落地基址: ${REDEEM_LANDING_BASE_URL}（H5 Tailscale 地址）"
   echo "[preview]   Tailscale 地址仅绑定 tailnet 接口（非公网/LAN）；停止或 TTL 到期即释放端口，无持久 Serve 路由"
 else
-  echo "[preview]   运营后台: http://localhost:${ADMIN_PORT}/"
-  echo "[preview]   H5 顾客端/商户端: http://localhost:${H5_PORT}/"
+  echo "[preview]   运营后台: ${ADMIN_PUBLIC_URL}/"
+  echo "[preview]   H5 顾客端/商户端: ${H5_PUBLIC_URL}/"
+  echo "[preview]   核销二维码落地基址: ${REDEEM_LANDING_BASE_URL}（本机回退）"
   echo "[preview]   警告：未检测到 Tailscale IPv4，本次仅本机入口；MacPro 需启用 Tailscale 后重启环境"
 fi
 echo "[preview]   测试账号: TEST_platform_admin / TEST_merchant_owner / TEST_customer（隔离预览测试凭据）"

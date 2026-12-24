@@ -1,16 +1,17 @@
-# Multica 本机容器化验收预览环境（I74-182）
+# Multica 本机容器化验收预览环境（I74-182 / I74-183 新改版复验）
 #
 # 由 Multica daemon 托管：multica env start local-preview
 #   - 启动 infra/docker-compose.preview.yml（MySQL/Redis/API/Worker/admin-web/H5 静态服务/Caddy）
+#   - 应用源码固定构建自已验版本 462a552082a07264d72519d8b7e502a9cf0dd53b（PR #28 / I74-183 改版）
 #   - 动态端口：MULTICA_PORT = 运营后台/API 边缘；MULTICA_PORT+1 = H5 顾客端/商户端
-#   - 隔离 compose 项目与数据卷；stop/restart 不删除数据卷
+#   - 隔离 compose 项目与数据卷；stop/restart 不删除数据卷（保留现有 TEST_ 数据）
 #   - 容器入口仅发布到 127.0.0.1；同端口另由 preview-tailnet-proxy.py 仅绑定 Tailscale IPv4（100.x）供 tailnet 内设备访问
 #   - 不启用公网 Funnel、不修改 Tailscale Serve 路由/ACL/账户权限；代理随环境进程组/stop 退出，无持久路由残留
 #   - 默认 TTL 24h，到期由 daemon 停止
-# 说明：仅用于本机/Tailscale 内网验收预览（mock 支付 / AI 降级），不是生产部署配置。
+# 说明：仅用于本机/Tailscale 内网验收预览（mock 支付 / AI 降级 / HTTP），不是生产部署配置，也不宣称正式 HTTPS/微信真机通过。
 
 [environments.local-preview]
-label = "验收预览（H5 + 运营后台 + API｜本机/Tailscale）"
+label = "I74-183 验收预览（462a552｜H5 + 运营后台 + API｜本机/Tailscale）"
 start = "sh infra/scripts/preview-start.sh"
 stop = "sh infra/scripts/preview-stop.sh"
 url = "http://localhost:$MULTICA_PORT"

@@ -1,14 +1,15 @@
-# 本地容器化验收预览编排（I74-182）
+# 本地容器化验收预览编排（I74-182 / I74-183 新改版复验）
 #
 # 用途：在本机以容器栈运行 H5 顾客端/商户端 + 运营后台 + API + Worker + MySQL + Redis + 反向代理，
-#       供用户本机验收预览使用；不是生产部署配置（生产请使用 infra/docker-compose.prod.yml）。
+#       供用户本机/Tailscale 内网验收预览使用；不是生产部署配置（生产请使用 infra/docker-compose.prod.yml）。
 #
 # 与生产栈的差异（仅预览）：
 #   - 新增 h5-web：多阶段构建 apps/miniapp H5 产物，Nginx 托管 SPA 并把 /api、/v1、/media 反代到 api:8080；
 #   - APP_ENV=test、PAYMENT_PROVIDER=mock（Mock 支付，明确标记非真实支付）；
 #   - AI_PROVIDER 为空（AI 助手明确降级）；微信登录/支付参数为空（未配置，不宣称可用）；
 #   - 不包含生产备份循环服务；Caddy 使用 HTTP 站点（SITE_ADDRESS=http://:80）避免本机自签证书提示；
-#   - 端口仅绑定 127.0.0.1，动态端口由 .multica/environments.toml + preview-start.sh 分配。
+#   - 端口仅绑定 127.0.0.1，动态端口由 .multica/environments.toml + preview-start.sh 分配；
+#   - 镜像标签（org.opencontainers.image.revision）记录同一次构建的已验提交 SHA，供核对 API/H5/admin 版本匹配。
 #
 # 启动入口：multica env start local-preview（见 .multica/environments.toml 与 infra/scripts/preview-start.sh）。
 
@@ -19,6 +20,7 @@ x-app-build: &app-build
   dockerfile: infra/Dockerfile.api
   args:
     GOPROXY: ${GOPROXY:-https://goproxy.cn,https://proxy.golang.org,direct}
+    APP_REVISION: ${PREVIEW_APP_COMMIT:-unknown}
 
 x-app-env: &app-env
   APP_ENV: test
@@ -30,7 +32,10 @@ x-app-env: &app-env
   BLOB_STORE: local
   BLOB_DIR: /app/blobs
   PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?PUBLIC_BASE_URL 必填}
+  # 核销二维码编码的确认页落地地址：预览指向 H5 Tailscale/localhost 地址（不能回退到运营后台端口或 localhost）。
+  REDEEM_LANDING_BASE_URL: ${REDEEM_LANDING_BASE_URL:-}
   ADMIN_WEB_ORIGIN: ${ADMIN_WEB_ORIGIN:?ADMIN_WEB_ORIGIN 必填}
+  PREVIEW_APP_COMMIT: ${PREVIEW_APP_COMMIT:-unknown}
   AI_PROVIDER: ""
   AI_API_BASE: ""
   AI_API_KEY: ""
@@ -136,6 +141,7 @@ services:
       args:
         VITE_PRODUCT_NAME: ${PRODUCT_NAME:-夜宵共创}
         VITE_API_BASE_URL: /api
+        APP_REVISION: ${PREVIEW_APP_COMMIT:-unknown}
     image: deliciousfood-admin-web:${IMAGE_TAG:-preview}
     restart: unless-stopped
     healthcheck:
@@ -153,6 +159,7 @@ services:
       args:
         TARO_APP_PRODUCT_NAME: ${PRODUCT_NAME:-夜宵共创}
         TARO_APP_API_BASE_URL: /api
+        APP_REVISION: ${PREVIEW_APP_COMMIT:-unknown}
     image: deliciousfood-h5-web:${IMAGE_TAG:-preview}
     restart: unless-stopped
     ports:

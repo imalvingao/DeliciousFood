@@ -37,7 +37,12 @@ RUN pnpm --filter miniapp build:h5
 
 FROM nginx:1.27-alpine
 
+# 版本标识：预览环境传入确切已验提交 SHA；写入镜像标签并提供 /preview-version.json 供运行时核对。
+ARG APP_REVISION=unknown
+LABEL org.opencontainers.image.revision="${APP_REVISION}"
+
 COPY infra/nginx.h5.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/apps/miniapp/dist/h5 /usr/share/nginx/html
+RUN printf '{"app":"h5","commit":"%s"}\n' "${APP_REVISION}" > /usr/share/nginx/html/preview-version.json
 
 EXPOSE 80
