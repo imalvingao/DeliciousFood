@@ -54,7 +54,9 @@ apps/miniapp/e2e/.merchant-id
 apps/miniapp/e2e/.e2e-auth.json
 
 # ---- Multica / 运行期托管文件（不得提交） ----
-.multica/
+# 仅跟踪 .multica/environments.toml（Multica 环境声明）；运行期 env/info 文件仍忽略。
+.multica/*
+!.multica/environments.toml
 .claude/
 _in/
 CLAUDE.md

@@ -32,6 +32,10 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api \
 
 FROM alpine:3.20
 
+# 可选构建版本标识：预览环境传入已验提交 SHA，用于核对 API/Worker 镜像与 H5 镜像来自同一源码版本。
+ARG APP_REVISION=unknown
+LABEL org.opencontainers.image.revision="${APP_REVISION}"
+
 # ca-certificates：外部 HTTPS 依赖（微信/S3/AI）与 Caddy 无关；
 # tzdata：Asia/Shanghai 营业日计算；wget：容器健康检查。
 RUN apk add --no-cache ca-certificates tzdata wget \
